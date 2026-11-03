@@ -1,5 +1,5 @@
 /**
- * dsh-domain-bridge — send_to_domain delivery, the persisted inbox queue and the pause-gate reading.
+ * dsh-domain-bridge — send delivery and the persisted inbox queue.
  *
  * Split out of the single-file lib/bridge.js in v0.6.3 (pure move: no behaviour change).
  * The package entry point stays lib/bridge.js, which re-exports this module.
@@ -8,15 +8,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { PLUGIN, TRACE_ID, TRACE_ID_V041, TRACE_ID_V042, loadIndex, shortId, describe, liveTopLevel, dutyMap, stateDirs, queueScopeOf, inboxFileFor, isSessionIdLike, messageOf } from './shared.js'
+import { PLUGIN, TRACE_ID, TRACE_ID_V041, loadIndex, shortId, describe, liveTopLevel, stateDirs, stateRoot, queueScopeOf, inboxFileFor, stateFileName, isSessionIdLike, messageOf } from './shared.js'
 import { warn, tool } from './tools.js'
-// 唯一名 tmp + rename 重试的写盘通道：**复用 registrations.js 的那一份**（勿在本模块另写一套）。
+// 唯一名 tmp + rename 重试的写盘通道：**复用 fsx.js 的那一份**（勿在本模块另写一套）。
 // 固定名 `<file>.tmp` 在两进程并发重写同一队列时会静默丢写（审计 P1-02 已复现）。
 // withDomainsLock：同一个模块里的跨进程 `.lock` 通道，本模块把它改名成 withFileLock 复用（见下）。
-import { writeAtomicUnique, withDomainsLock } from './registrations.js'
-import { pausedScopesOf, pausedScopesWords, pausedTargetOf, primaryPauseHit, pausedFactsOf, pausedSendHint } from './pause.js'
-import { loadDeclarations, readOwnersBook, resolveTarget } from './declaration.js'
-import { offlineCandidateId, resolveWakeWiring, resumeSession } from './session-factory.js'
+import { writeAtomicUnique, withDomainsLock, withFileLock } from './fsx.js'
+// 1.0（T17 收尾）：暂停（pause.js）整族能力已下线，所以这里不再 import 暂停判定/文案函数。
+// 1.0（T17 收尾）：声明册（declaration.js）的 `loadDeclarations` / `readOwnersBook` / `resolveTarget`
+// 也不再 import —— `send` 的「岗位 → 负责人」只认账本（见下面的 resolveTargetByLedger）。
+import { dutiesOf, describeSelf, resolvePostByLedger } from './identity.js'
+import { offlineCandidateId, optionalService, resolveWakeWiring, resumeSession } from './session-factory.js'
+// 1.0（T17 收尾）：`岗位 → 负责人` 的唯一真值是 `posts.json`；回执里的岗位形状用 `postInfo()`
+// （统一投影，2.0 起住在 posts.js，不再本文件各留一份）。
+import { readBook, postInfo } from './posts.js'
 
 export const INBOX_PENDING = 'pending'
 export const INBOX_DELIVERED = 'delivered'
@@ -42,49 +47,8 @@ export const INBOX_DELIVERING = 'delivering'
  */
 export const DELIVERING_STALE_MS = 5 * 60 * 1000
 
-/**
- * 跨进程 `.lock` 通道（读-改-写用）。**与 registrations.js:171-238 同一份实现，不复制**：
- * `withDomainsLock(domainsFile, fn)` 的语义本来就只是"给一个文件路径，按 `<file>.lock` 用 `wx`
- * 独占（已存在必 EEXIST）+ 锁内 pid 判死接管 + `finally` 释放"，与"域名册"无关，所以这里只做
- * 一次改名导出（照抄 65 行锁逻辑会分叉——同源注释挡不住分叉）。
- *
- * 契约（与 withDomainsLock 逐字相同）：回 `{ok, value, reason, error}`，**永不抛**；
- * `fn` 抛错 ⇒ `{ok:false, reason:'function-threw'}`，锁照样在 finally 释放。
- * **不可重入**：同一进程对同一个文件嵌套取锁会等到超时（15 次 × 20ms ⇒ `reason:'locked'`），
- * 所以处理函数体内**绝不允许**再取同一把锁（见 updateInboxStatus / writeDomainStateAtomic）。
- * 遗留：竞争告警文案沿用 registrations.js 的「域名册锁」字样（同一个函数；改文案要动
- * registrations.js，本次任务不允许）。
- */
-export function withFileLock(file, fn) {
-  let locked = withDomainsLock(file, fn)
-  // Windows 实测补丁：`wx` 撞上"对方**刚**删掉的那把锁"时报 EPERM/EACCES，而 registrations.js 的
-  // lockContention() 只在"此刻还看得见锁文件"时才算争用 ⇒ 极小概率把一次正常争用误判成
-  // `lock-failed`（2×20 条队列实测遇到 1/40：EPERM … open '<inbox>.lock'）。这里只对**这一类
-  // 瞬时 IO 错**做有界重试（≤3 次 × 25ms）；锁的实现/语义仍是 registrations.js 那一份，没有第二套。
-  for (let attempt = 0; attempt < 3 && !locked.ok && locked.reason === 'lock-failed' && transientLockError(locked.error); attempt++) {
-    sleepMs(25)
-    locked = withDomainsLock(file, fn)
-  }
-  return locked
-}
-
-/** 只认 Windows 上"抢锁时目录项正在变"这一类瞬时错误（EPERM/EACCES/EBUSY）；别的错照实回。 */
-function transientLockError(error) {
-  return /EPERM|EACCES|EBUSY/i.test(String(error ?? ''))
-}
-
-/** 同步小睡（不烧 CPU）：与 registrations.js 的 sleepSync 同款，只有几行，不构成第二套锁。 */
-function sleepMs(ms) {
-  if (!(ms > 0)) return
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  } catch {
-    const end = Date.now() + ms
-    while (Date.now() < end) {
-      /* 兜底忙等：正常路径不会走到这里 */
-    }
-  }
-}
+// 2.0（T16 收尾）：`withFileLock` 已搬到 `fsx.js`（通用文件锁，与「队列」这个业务概念无关）。
+// 这里不再留第二份实现——同名函数从 fsx.js 导入即可。
 
 /** JSONL read: one object per line; a broken line is skipped, never fatal. */
 export function readInboxLines(file) {
@@ -110,29 +74,108 @@ export function readInboxLines(file) {
   return { records, existed: true, error: broken ? `${broken} 行读不懂（已跳过）` : null }
 }
 
+/**
+ * F-20/F-21（2026-10-25）：给队列记录补上**文件内单调递增的 `seq`**。
+ *
+ * 为什么需要它：原来"最新一条"是按 `at` 字符串倒序取的，同毫秒入队时 `at` 全相等，
+ * 稳定排序保留的其实是**文件行序（由旧到新）** ⇒ "最新"成了最早那条（F-21：撤错一条；
+ * F-20：smoke 约 20% 概率随机变红）。
+ *
+ * 口径（向后兼容）：
+ *   · 行里已有合法 `seq`（有限正整数）⇒ 原样信任；
+ *   · 老行没有 `seq` ⇒ 用**文件内行序**补齐（第 1 行 = 1、第 2 行 = 2…），
+ *     所以升级后老队列的先后关系与升级前完全一致，不丢消息、不改语义；
+ *   · 混合文件（老行 + 新行）：缺 seq 的行取"上一行 seq + 1"，保证不会与已有 seq 撞号。
+ * 只改内存里的副本，**不在这里写盘**（第一次 status 变更时由 rewriteInbox 顺带落盘）。
+ * 返回 `{rows, lastSeq}`：`rows` 每条都带 `seq`，`lastSeq` 是文件内最大 seq（空文件 = 0）。
+ */
+export function assignInboxSeq(records) {
+  let last = 0
+  const rows = (Array.isArray(records) ? records : []).map((record) => {
+    const raw = Number(record?.seq)
+    const explicit = Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : null
+    const seq = explicit === null ? last + 1 : explicit
+    if (seq > last) last = seq
+    return { ...record, seq }
+  })
+  return { rows, lastSeq: last }
+}
+
+/** 记录的 seq（读不懂 ⇒ 0：老行在读取时已补齐，这里只做兜底）。 */
+export function inboxSeqOf(record) {
+  const seq = Number(record?.seq)
+  return Number.isFinite(seq) && seq > 0 ? seq : 0
+}
+
+/**
+ * 队列先后顺序（「最新一条」的**唯一**口径；升序，负数表示 a 更早）。
+ *
+ *   · **同一个队列文件内**：只看 `seq` —— 这是唯一能区分"同毫秒"的单调量；
+ *   · **跨队列**：每个文件各自从 1 递增，seq 之间没有可比性 ⇒ 先比 `at`，再比 seq、key、id
+ *     兜底。兜底这几步只为"同毫秒也不再用稳定排序碰运气"，不假装跨文件有全局序号。
+ *
+ * 入参可以是记录本身，也可以是 `{key, record}` 包装（list_domain_queue / withdraw 用的是后者）。
+ */
+export function compareInboxOrder(a, b) {
+  const ra = a && typeof a === 'object' && a.record ? a.record : a
+  const rb = b && typeof b === 'object' && b.record ? b.record : b
+  const ka = String((a && a.key) ?? ra?.key ?? '')
+  const kb = String((b && b.key) ?? rb?.key ?? '')
+  if (ka && kb && ka === kb) {
+    const delta = inboxSeqOf(ra) - inboxSeqOf(rb)
+    if (delta !== 0) return delta
+  }
+  const byAt = String(ra?.at ?? '').localeCompare(String(rb?.at ?? ''))
+  if (byAt !== 0) return byAt
+  const bySeq = inboxSeqOf(ra) - inboxSeqOf(rb)
+  if (bySeq !== 0) return bySeq
+  const byKey = ka.localeCompare(kb)
+  if (byKey !== 0) return byKey
+  return String(ra?.id ?? '').localeCompare(String(rb?.id ?? ''))
+}
+
 export function loadInbox(stateDir, key) {
   const file = inboxFileFor(stateDir, key)
   const read = readInboxLines(file)
-  const records = read.records.map((record) => ({ ...record, key: record.key ?? String(key) }))
+  const { rows, lastSeq } = assignInboxSeq(read.records)
+  const records = rows.map((record) => ({ ...record, key: record.key ?? String(key) }))
   return {
     file,
     existed: read.existed,
     error: read.error,
     records,
+    lastSeq,
     total: records.length,
     pending: records.filter((record) => record.status === INBOX_PENDING).length,
   }
 }
 
-/** Append ONE message line. O_APPEND keeps concurrent enqueues from clobbering each other. */
+/**
+ * Append ONE message line. `seq` 在**锁内**分配（读 max(seq) → +1 → 追加），
+ * 所以两个进程/两路 drain 同时入队也不会拿到同一个号。
+ *
+ * 并发模型：沿用既有的**每队列文件一把锁**（`withFileLock` ⇒ `<inbox>.lock`，与
+ * updateInboxStatus / claimInboxDelivery 同一个通道），不另发明计数器文件：
+ *   · 每个队列文件内部独立递增 ⇒ 不需要跨进程的全局计数器，也不会有"计数器与队列不同步"的第二份真相；
+ *   · 锁粒度＝单个队列，多个岗位互不拖慢；锁内只有"读一行文件 + 追加一行"（队列很小）；
+ *   · 老队列不用迁移：`loadInbox()` 已按行序补齐 seq。
+ * 拿不到锁 ⇒ 如实回 `{ok:false}`（绝不裸写：裸写会让两条拿到同一个 seq）。
+ */
 export function appendInboxRecord(stateDir, key, record) {
   const file = inboxFileFor(stateDir, key)
-  try {
+  const locked = withFileLock(file, () => {
+    const inbox = loadInbox(stateDir, key)
+    const next = { ...record, seq: inbox.lastSeq + 1 }
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.appendFileSync(file, JSON.stringify(record) + '\n', 'utf8')
-    return { ok: true, file, error: null }
-  } catch (error) {
-    return { ok: false, file, error: messageOf(error) }
+    fs.appendFileSync(file, JSON.stringify(next) + '\n', 'utf8')
+    return { ok: true, file, error: null, record: next, seq: next.seq }
+  })
+  if (locked.ok) return locked.value
+  return {
+    ok: false,
+    file,
+    reason: locked.reason === 'locked' ? 'locked' : 'lock-failed',
+    error: locked.error ?? locked.reason ?? 'queue-lock-failed',
   }
 }
 
@@ -146,7 +189,7 @@ export function rewriteInbox(stateDir, key, records) {
   const body = records.map((record) => JSON.stringify(record)).join('\n') + (records.length ? '\n' : '')
   try {
     // 唯一名 tmp（`<file>.<pid>.<rand>.tmp`）+ rename 重试 ≤10 次 × 10ms：与
-    // registrations.js:281-308 的 writeAtomicUnique **同款，勿各写一套**。
+    // fsx.js 的 writeAtomicUnique **同款，勿各写一套**。
     // 旧写法（固定名 `<file>.tmp` + 单次 rename）在并发重写同一队列时会 ENOENT 或
     // 静默覆盖别人的整表（审计 P1-02 已复现）。
     const written = writeAtomicUnique(file, body)
@@ -242,7 +285,7 @@ export function claimInboxDelivery(stateDir, key, id, options) {
 /** Every queue file in the store, keyed by lower-cased domain key (dir read, degrades). */
 export function loadInboxes(stateDir) {
   const dir = stateDirs(stateDir).inbox
-  const out = { dir, byKey: new Map(), error: null, degraded: [] }
+  const out = { dir, byKey: new Map(), error: null, degraded: [], inferredKeys: 0, missingKeys: 0 }
   let names = []
   try {
     names = fs.readdirSync(dir)
@@ -255,16 +298,54 @@ export function loadInboxes(stateDir) {
     const read = readInboxLines(path.join(dir, name))
     // 有读不懂的行 ⇒ 如实列出来（降级不静默），但能读的行照样用。
     if (read.error) out.degraded.push({ file: String(name), error: read.error })
-    for (const record of read.records) {
-      if (!record || typeof record !== 'object' || Array.isArray(record)) continue
-      const key = typeof record.key === 'string' && record.key ? record.key : null
+    const { rows } = assignInboxSeq(read.records)
+    // F-22（2026-10-25）：缺 `key` 的行**不再静默跳过**。
+    // 取舍：文件名是 `k-<sanitize 后的键>-<sha1>.jsonl`（`:`→`_`、截断 60 字符），**已经丢了原始键**，
+    // 从文件名硬猜只会造出一个查不到的假键（比"看不见"更难排查）。所以这里按"能验证才补"：
+    //   · 同文件里有别的行带 key，且该 key 算出来的文件名**正好等于本文件名** ⇒ 缺 key 的行归到它
+    //     （记录进 degraded，`keySource:'sibling'`，回执里看得见）；
+    //   · 验证不了 ⇒ 不猜，进 degraded（`keySource:null`），至少人能看见"有行没被收下"。
+    let fileKey = null
+    for (const record of rows) {
+      const candidate = typeof record.key === 'string' && record.key ? record.key : null
+      if (candidate && inboxFileNamesFor(candidate).includes(String(name))) {
+        fileKey = candidate
+        break
+      }
+    }
+    let missingKey = 0
+    for (const record of rows) {
+      const ownKey = typeof record.key === 'string' && record.key ? record.key : null
+      if (!ownKey) missingKey += 1
+      const key = ownKey ?? fileKey
       if (!key) continue
       const bucket = out.byKey.get(key.toLowerCase()) || []
       bucket.push(record)
       out.byKey.set(key.toLowerCase(), bucket)
+      if (!ownKey) out.inferredKeys += 1
+    }
+    if (missingKey) {
+      out.missingKeys += missingKey
+      out.degraded.push({
+        file: String(name),
+        error: `${missingKey} 行缺 key（${
+          fileKey ? `已按同文件其它行的 key 补成 ${fileKey}` : '无法从文件名反推，已跳过'
+        }）`,
+        keySource: fileKey ? 'sibling' : null,
+        rows: missingKey,
+      })
     }
   }
   return out
+}
+
+/** 一个 key 可能对应的队列文件名（domains/inbox 两侧都用同一套命名；只用于"验证"文件名，不做反推）。 */
+function inboxFileNamesFor(key) {
+  const real = queueScopeOf(key)
+  const scopes = new Set([real, 'domain', 'session'])
+  const names = []
+  for (const scope of scopes) names.push(stateFileName(key, scope) + '.jsonl')
+  return names
 }
 
 /**
@@ -278,7 +359,7 @@ export function queuedRecord({ self, key, mode, envelope, text, replyTo, at, pau
     id: randomUUID(),
     at: at ?? new Date().toISOString(),
     key: String(key ?? ''),
-    // v0.4.2：`scope` 记的是**这条队列所属目标自身的 scope**（域键 ⇒ domain；会话 id ⇒ session），
+    // v0.4.2：`scope` 记的是**这条队列所属目标自身的 scope**（岗位键 ⇒ domain；会话 id ⇒ session），
     // **不是**"当初被哪一级拦下"——能不能投只看它目标当下的 OR 判定（与由谁拦下无关）。
     // 当初的拦截级别另存 `pausedByScopes`（纯取证，不参与判定）。
     scope: queueScopeOf(key),
@@ -305,12 +386,12 @@ export function queuedRecord({ self, key, mode, envelope, text, replyTo, at, pau
  */
 export function domainEnvelope({ self, text, replyKey, mode, label }) {
   const who = self?.id ?? '未知会话'
-  const domains = self?.domains?.length ? `（域 ${self.domains.join('/')}）` : ''
+  const domains = self?.domains?.length ? `（岗位 ${self.domains.join('/')}）` : ''
   return [
     `【${label} · 来自 ${who}${domains}】`,
     String(text ?? ''),
     '',
-    `（投递方式：${PLUGIN} ${mode}｜回复请用 send_to_domain，target=${replyKey}）`,
+    `（投递方式：${PLUGIN} ${mode}｜回复请用 send，target=${replyKey}）`,
   ].join('\n')
 }
 
@@ -347,13 +428,13 @@ export function domainMessage({ self, envelope }) {
 // --------------------------------------------------------------- delivery (single exit)
 
 /**
- * 唯一的投递出口：send_to_domain 与 v0.3.6 的「停机通知」都走这里，**不另造一套**。
+ * 唯一的投递出口：send 与 v0.3.6 的「停机通知」都走这里，**不另造一套**。
  * `mode` 三选一（其余一律按 followup 处理，与 v0.3.3 的 else 分支一致）：
  *   steer  = 插到最近 step 边界（会唤醒）
  *   inject = 只塞上下文，不唤醒、不跑模型、零成本
  *   followup = 排一条普通下一轮 prompt 并唤醒
  * payload 必须是 domainMessage() 造出的**完整 v4 用户消息**（形状警示见 domainMessage 的注释）。
- * 本函数**不吞异常**：send_to_domain 的抛错行为与 v0.3.3 逐字一致；需要降级的调用方自己包 try。
+ * 本函数**不吞异常**：send 的抛错行为与 v0.3.3 逐字一致；需要降级的调用方自己包 try。
  */
 export function deliverToAgent(agent, mode, payload) {
   if (mode === 'steer') {
@@ -371,287 +452,401 @@ export function deliverToAgent(agent, mode, payload) {
   return { ok: true, reason: null }
 }
 
-// ------------------------------------------- v0.4.0 resume: replay the queue of a paused domain
+// ---------------------------------------------- v0.9.x mode:'auto'（按 intent 自己判档）
 
 /**
- * 恢复（`set_domain_state(state='active')`）时把队列里 pending 的消息按**原 mode** 重新投递。
+ * send 的 `mode` 新增第四档 `auto`：**插件自己判档**，调用方不必先知道对方在不在跑回合。
  *
- * 三条硬规矩：
- *  ① **唤醒是"允许尝试"，不是"绝不碰"**（v0.4.1 改）：目标没有活 Agent 时先**尝试**拉活，
- *     但拉活必须**带接线**（`resolveWakeWiring` + `resumeSession`）。v0.4.0 之所以写成"绝不 resume"，
- *     是因为当时裸 resume（只有 `{resumeSessionId}`）拉起来的会话跑回合 100ms 内就崩
- *     （`prompt variable "{{model}}" has no value for this assembly (section "deployment:persona-prefix")`）——
- *     那是**权宜之计**，v0.4.1 把接线补上后改成：**人显式调 active 时允许尝试唤醒**；
- *     唤不起来（没接线 / resume 失败 / 拉起来也没有 Agent）⇒ 消息**保留 pending** 并如实回报。
- *     ⚠️ 这不改变「暂停的域不会被**别人**自动叫醒」：只有人显式把域设回 `active` 才走这条。
- *  ② 信封用的是**入队时冻结**的那一份，v4 形状统一由 domainMessage() 组装（source.kind 是本插件名，
- *     绝不是 'plugin'）；投递出口复用 deliverToAgent()，不另造一套。
- *  ③ 每条只落一次状态：成功 ⇒ delivered；没有对应方法/抛错 ⇒ failed（带原因）；离线 ⇒ 保持 pending。
+ * 判档表（`resolveAutoMode`）：
+ *   - 空闲（判不出在跑）⇒ 一律 `followup`。**刻意不用 steer**：steer 插在 step 边界上会打散前缀缓存，
+ *     对一条已经停下来的会话更是毫无意义；
+ *   - 在跑 + `intent='correct'` ⇒ `steer`（中途纠偏）；
+ *   - 在跑 + `intent='task'`（默认）⇒ `followup`（排下一轮）；
+ *   - 在跑 + `intent='context'` ⇒ `inject`（只进 inbox、不跑回合、零成本）。
+ *
+ * 「在不在跑」是**只读近似**（见 `isLikelyRunning`）：插件只知道在线/离线，权威状态要 harness 事件，
+ * 所以这里读**会话存档尾部**。失败方向永远是"空闲"——错判成 steer 会把前缀缓存打散，错判成 followup
+ * 只是多排一轮，代价小得多。为此判定**先按事件时间（其次序号）排序**（`orderEventsByTime`）：
+ * 存档数组不保证有序，倒序输入曾把已收尾的回合判成在跑（实测 ASC=false / DESC=true ⇒ 误发 steer）。
  */
+export const SEND_MODE_AUTO = 'auto'
+/** intent 三档；不传/认不出的值一律 `'task'`（与「mode 不传＝followup」同一个口径：新参数不放严）。 */
+export const SEND_INTENTS = ['correct', 'task', 'context']
+/** 「最近 N 秒内还有写入」的新鲜窗口：90 s 覆盖一次带长工具调用的 step，又不至于把闲置会话当在跑。 */
+export const AUTO_RUNNING_FRESH_MS = 90 * 1000
+/** 出现这些事件＝回合**明显**还在推进（tool/call 之后必然还有 tool/result + 下一 step）。 */
+const IN_TURN_EVENT_TYPES = new Set([
+  'turn/start',
+  'step/start',
+  'step/end',
+  'request/header',
+  'assistant/attempt',
+  'assistant/message',
+  'tool/call',
+  'tool/result',
+])
+
+export function normalizeIntent(raw) {
+  const intent = String(raw ?? '').trim().toLowerCase()
+  return SEND_INTENTS.includes(intent) ? intent : 'task'
+}
+
+/**
+ * 事件顺序归一（P1-2）：**先排成升序再看"最后一条"**，判定不依赖读回来的数组顺序。
+ *
+ * 为什么要排：`classifyRunningEvidence()` 的判据是「最后一个回合有没有 `turn/end`」＋「最后一条事件是什么」，
+ * 而存档/`listEvents()` 回给插件的数组**不保证有序**。实测同一份事件数组：
+ * 升序 ⇒ `running:false`（正确），**倒序 ⇒ `running:true`**（把已收尾的回合判成在跑）——
+ * 于是 `intent:'correct'` 会发 steer、把前缀缓存打散，正好与"失败方向永远是空闲"相反。
+ *
+ * 排序口径（尽量只依赖数据本身）：
+ *   ① 每条都有 `time` ⇒ 按 `time` 升序；② 否则每条都有 `seq` ⇒ 按 `seq` 升序；
+ *   ③ 两者都凑不齐 ⇒ **原样返回**并标 `ordered:false`（没有可比较的依据就既不猜、也不假装排过）。
+ * 相等时保持读入顺序（Node 的 sort 是稳定排序）。
+ */
+export function orderEventsByTime(events) {
+  const list = Array.isArray(events) ? events : []
+  const timeOf = (event) => {
+    const value = Number(event?.time)
+    return Number.isFinite(value) && value > 0 ? value : null
+  }
+  const seqOf = (event) => {
+    const value = Number(event?.seq)
+    return Number.isFinite(value) ? value : null
+  }
+  const allTime = list.length > 0 && list.every((event) => timeOf(event) !== null)
+  const allSeq = list.length > 0 && list.every((event) => seqOf(event) !== null)
+  if (allTime) {
+    return { events: list.slice().sort((a, b) => timeOf(a) - timeOf(b)), ordered: true, by: 'time' }
+  }
+  if (allSeq) {
+    return { events: list.slice().sort((a, b) => seqOf(a) - seqOf(b)), ordered: true, by: 'seq' }
+  }
+  return { events: list, ordered: false, by: null }
+}
+
+/**
+ * 纯函数：给一串**会话事件记录**（有 `{type, seq, time}` 就够）判"这个会话现在像不像在跑回合"。
+ * 判据（按优先顺序）：
+ *   ⓪ **先按事件时间（其次序号）排成升序**，见 `orderEventsByTime()`——倒序输入不得改变结论；
+ *   ① 没有事件 ⇒ 空闲（空存档/读不到都走这里）；
+ *   ② **最后一个回合已经 `turn/end`** ⇒ 空闲。哪怕它 1 秒前刚结束也照样算空闲——那是"刚跑完"，不是"还在跑"；
+ *   ③ 回合没收到 `turn/end` 时：最后一条是进行中的事件类型 ⇒ 在跑；否则看新鲜窗口，
+ *      最近 `freshMs` 内还有事件 ⇒ 在跑（回合开着且还在写盘）；
+ *   ④ 其余一律空闲。
+ * `evidence` 是给人看的一句话依据，直接进回执的 `runningEvidence`——必须让人一眼看出"为什么这么判"。
+ */
+export function classifyRunningEvidence(events, { now = Date.now(), freshMs = AUTO_RUNNING_FRESH_MS } = {}) {
+  const raw = Array.isArray(events) ? events : []
+  const windowMs = Number.isFinite(freshMs) && freshMs > 0 ? freshMs : AUTO_RUNNING_FRESH_MS
+  const windowWords = `${Math.round(windowMs / 1000)} s`
+  if (!raw.length) return { running: false, evidence: '存档里读不到事件（空存档或读失败）⇒ 按空闲处理' }
+  const { events: list, ordered } = orderEventsByTime(raw)
+  // 排不了序 ⇒ 判不出"最后一条"是谁。按"失败方向永远是空闲"处理：错判 followup 只是多排一轮，
+  // 错判 steer 会把前缀缓存打散。这里必须偏向空闲，而不是拿读入顺序赌一把。
+  if (!ordered) {
+    return {
+      running: false,
+      evidence: '事件缺时间/序号，判不出先后顺序 ⇒ 按空闲处理（失败方向永远是空闲，避免误发 steer）',
+    }
+  }
+  let openTurn = false
+  for (const event of list) {
+    const type = String(event?.type ?? '')
+    if (type === 'turn/start') openTurn = true
+    else if (type === 'turn/end') openTurn = false
+  }
+  const last = list[list.length - 1] ?? {}
+  const lastType = String(last?.type ?? '') || '（无类型）'
+  const lastTime = Number(last?.time)
+  const ageMs = Number.isFinite(lastTime) && lastTime > 0 ? Math.max(0, Number(now) - lastTime) : null
+  const agoWords = ageMs === null ? '时间未知' : ageMs < 1000 ? `${Math.round(ageMs)} ms 前` : `${Math.round(ageMs / 1000)} s 前`
+  if (!openTurn) {
+    return { running: false, evidence: `最后一个回合已收尾（没有未结束的 turn/start；最后一条=${lastType}，${agoWords}）⇒ 空闲` }
+  }
+  if (IN_TURN_EVENT_TYPES.has(lastType)) {
+    return { running: true, evidence: `回合没收尾（turn/start 之后没有 turn/end），最后一条是 ${lastType}（${agoWords}）⇒ 在跑` }
+  }
+  if (ageMs !== null && ageMs <= windowMs) {
+    return {
+      running: true,
+      evidence: `回合没收尾，最后一条是 ${lastType}（${agoWords}，落在 ${windowWords} 新鲜窗口内）⇒ 在跑`,
+    }
+  }
+  return {
+    running: false,
+    evidence: `回合没收尾，但最后一条 ${lastType} 已是 ${agoWords}（超过 ${windowWords} 新鲜窗口，可能卡住或早已闲置）⇒ 按空闲处理`,
+  }
+}
+
+/**
+ * 只读近似：这个会话「现在像不像在跑回合」。**永不抛错**，读不到一律 `running:false`。
+ * 数据源是宿主的 `sessionQuery`（纯读）：优先 `listEvents()`（轻量，只有 `{type,seq,time,surface}`），
+ * 没有它就退 `readSession().events`；两个都没有 ⇒ 空闲。
+ * ⚠️ 这里**不**去问 agent 对象、也**不**改任何状态：权威的"在不在跑"只有 harness 事件知道，
+ *    插件侧拿到的最多是一个存档尾部的近似。
+ */
+export async function isLikelyRunning(ctx, sessionId, options = {}) {
+  const id = String(sessionId ?? '').trim()
+  if (!id) return { running: false, source: 'no-session-id', evidence: '拿不到目标会话 id ⇒ 按空闲处理' }
+  const query = optionalService(
+    ctx,
+    'sessionQuery',
+    (service) => Boolean(service) && (typeof service.listEvents === 'function' || typeof service.readSession === 'function'),
+  )
+  if (!query) {
+    return { running: false, source: 'no-service', evidence: '没有 sessionQuery 服务（读不到存档）⇒ 按空闲处理' }
+  }
+  let events = null
+  let source = 'listEvents'
+  try {
+    if (typeof query.listEvents === 'function') {
+      events = await query.listEvents(id)
+    } else {
+      source = 'readSession'
+      const snapshot = await query.readSession(id)
+      events = snapshot?.events
+    }
+  } catch (error) {
+    return { running: false, source: 'read-failed', evidence: `读会话存档失败（${messageOf(error)}）⇒ 按空闲处理` }
+  }
+  return { ...classifyRunningEvidence(events, options), source }
+}
+
+/** intent + 是否在跑 ⇒ 实际档位（判档表见 SEND_MODE_AUTO 的注释）。 */
+export function resolveAutoMode({ intent, running }) {
+  if (!running) return 'followup'
+  const wanted = normalizeIntent(intent)
+  if (wanted === 'correct') return 'steer'
+  if (wanted === 'context') return 'inject'
+  return 'followup'
+}
+
+/**
+ * `mode='auto'` 的**唯一判档入口**：读一次存档近似 + 按 intent 出档，回执要的四个字段一起给。
+ * 判成什么、为什么判成，全部如实写在返回值里（`resolvedBy` 只有 'auto-idle' / 'auto-running' 两种）。
+ */
+export async function resolveAutoDelivery(ctx, sessionId, intent) {
+  const probe = await isLikelyRunning(ctx, sessionId)
+  const wanted = normalizeIntent(intent)
+  return {
+    intent: wanted,
+    resolvedMode: resolveAutoMode({ intent: wanted, running: probe.running }),
+    resolvedBy: probe.running ? 'auto-running' : 'auto-idle',
+    runningEvidence: probe.evidence,
+  }
+}
+
+// 1.0（T17 收尾）：原本这里挂着「恢复时重投队列」的 JSDoc（它描述的函数早已删除，且是暂停能力的一部分），
+// 现在只留下解析失败的理由表：1.0 没有"恢复重投"这条路，队列里也不会再有被暂停拦下的消息。
 export const RESOLVE_FAILURE_HINTS = {
-  'missing-target': 'target 必填：域（asr / misas:asr）或会话 id（sess-xxxxxxxx 或完整 id）。',
+  'missing-target': 'target 必填：岗位（asr / misas:asr）或会话 id（sess-xxxxxxxx 或完整 id）。',
   'ambiguous-session-id': '这个 id 片段命中多个在线会话，本工具不猜：请改用**完整** session id 再发一次。',
-  'multiple-online-for-domain':
-    '同一域有多个在线会话：按体系口径这是违规状态，请人工裁决（并回一个负责人），本工具不擅自挑一个。',
-  unreachable: '该域/会话当前没有在线窗口（离线不排队）。可先用 list_domain_sessions 看谁在线。',
+  unreachable: '该岗位/会话当前没有在线窗口（离线不排队）。可先用 board 看谁在线。',
+  // 1.0（T16a-1 断账）：岗位以 `posts.json` 为真值后的四类拒绝。
+  'post-vacant': '该岗位是空岗（`ownerSessionId` 为空）：先 `claim` 再发，或直接按会话 id 投递。',
+  'post-terminated': '该岗位已终结（墓碑）：名字退出活跃集合，消息不再投给任何人。',
+  'post-not-found': '账本里没有这个岗位：先 `post` 开岗 + `claim` 认领；要直投某条会话请用会话 id。',
+  'ambiguous-post': '裸名在多个项目里都有岗位：请写全「项目:名字」再发（本工具不猜）。',
+  'ledger-owner-offline': '该岗位的负责人当前不在线（离线不排队，本工具不替你挑人）：可等它上线，或用会话 id 直投。',
+  // 1.0（T17 收尾）：账本读不懂 ⇒ 不做所有权判断（fail-closed），而不是猜一个人投出去。
+  'ledger-unreadable': '账本（posts.json）读不懂 ⇒ 不做所有权判断、本次不投递。请先修好账本，或按会话 id 直投。',
+}
+
+/** 1.0：由账本（posts.json）裁决出来的拒绝理由——回执要额外带上岗位形状。 */
+const LEDGER_RESOLVE_REASONS = [
+  'post-vacant',
+  'post-terminated',
+  'post-not-found',
+  'ambiguous-post',
+  'ledger-owner-offline',
+]
+
+
+/**
+ * **1.0 的 target 解析器**：① 会话 id（精确/短号/片段）② 账本岗位 ③ 如实说没有。
+ *
+ * 与旧 `declaration.resolveTarget()` 的区别就一条：**不读旧声明册、也不按"索引标注"猜人**。
+ * 旧口径的四步（声明优先 → 声明离线就报 declared-owner-offline → 没声明退回 index-label → 多在线报警）
+ * 全部下线：1.0 的 `claim` 只写 `posts.json`、不写声明册，任何"从索引标注推断谁在岗"的路径都会给出
+ * 与账本不同的第二个答案（体系主 2026-11-02：查不到就是查不到）。
+ *
+ * 保留的三条细节（都是真机踩过的坑）：
+ *   ① `sess…` / `session-…` 形态的 target **不参与岗位解析**——它可能指向一条离线会话，
+ *      拿去查岗位必然 miss，会把"这人不在线"错报成"这个岗位不存在"；
+ *   ② 账本可读却没有这个岗位 ⇒ `post-not-found`（带 hint 指向 post + claim）；
+ *   ③ 只有**在线行**里才找得到负责人；负责人不在线就如实 `ledger-owner-offline`，不挑人顶上。
+ */
+export function resolveTargetByLedger(rows, rawTarget, book) {
+  const target = String(rawTarget ?? '').trim()
+  if (!target) return { ok: false, reason: 'missing-target' }
+  const needle = target.toLowerCase()
+  const online = Array.isArray(rows) ? rows : []
+  const candidates = online.map((row) => row.info)
+
+  // ① 会话 id：与 v0.1 行为逐字一致（精确 / 含片段 / 短号三种命中都算）。
+  const byId = online.filter((row) => {
+    const id = String(row?.info?.id ?? '').toLowerCase()
+    const short = String(row?.info?.shortId ?? '').toLowerCase()
+    return (id && (id === needle || id.includes(needle))) || (short && short === needle)
+  })
+  if (byId.length === 1) return { ok: true, row: byId[0], matchedBy: 'session-id' }
+  if (byId.length > 1) return { ok: false, reason: 'ambiguous-session-id', candidates: byId.map((r) => r.info) }
+
+  // ② 会话 id 形态但不在线 ⇒ 如实报"没有在线窗口"，不把它当岗位去查（见上面细节①）。
+  if (isSessionIdLike(target)) return { ok: false, reason: 'unreachable', candidates }
+
+  // ③ 账本岗位解析（唯一真值）。账本文件不存在时 book 为 null ⇒ 一律 miss ⇒ post-not-found。
+  const lookup = resolvePostByLedger(book, target)
+  if (lookup.status === 'ambiguous') {
+    return {
+      ok: false,
+      reason: 'ambiguous-post',
+      candidates: lookup.candidates,
+      hint: '裸名在多个项目里都有岗位：请写全「项目:名字」再发（本工具不猜）。',
+    }
+  }
+  if (lookup.status === 'terminated') {
+    return {
+      ok: false,
+      reason: 'post-terminated',
+      post: postInfo(lookup.post),
+      hint: '该岗位已**终结**（墓碑）：名字退出活跃集合，消息不再投给任何人。',
+    }
+  }
+  if (lookup.status === 'hit') {
+    const post = lookup.post
+    const owner = String(post?.ownerSessionId ?? '').trim()
+    if (!owner) {
+      return {
+        ok: false,
+        reason: 'post-vacant',
+        post: postInfo(post),
+        hint: '该岗位是**空岗**（没有负责人）：先 `claim` 它，或直接按会话 id 投递（send 不会替你找人）。',
+      }
+    }
+    const ownerRow = online.find((row) => String(row?.info?.id ?? '') === owner)
+    if (ownerRow) return { ok: true, row: ownerRow, matchedBy: 'ledger', post: postInfo(post) }
+    // 有负责人但那条会话不在线：如实拒绝（离线不排队），**不挑人顶上**。
+    return {
+      ok: false,
+      reason: 'ledger-owner-offline',
+      post: postInfo(post),
+      declaredOwner: {
+        sessionId: owner,
+        key: post.postId ?? null,
+        note: post.note ?? null,
+        since: post.since ?? null,
+        updatedAt: post.since ?? null,
+      },
+      candidates,
+      hint: '该岗位的负责人（账本里的 ownerSessionId）当前不在线：离线不排队，本工具不替你挑人。',
+    }
+  }
+
+  // ④ 账本里没有这个岗位：如实说没有，**绝不**按索引标注猜一个人投。
+  return {
+    ok: false,
+    reason: 'post-not-found',
+    candidates,
+    hint: '账本（posts.json）里没有这个岗位 ⇒ 不按"索引标注"猜人投递。请先 `post` 开岗 + `claim` 认领。',
+  }
 }
 
 export function buildSendTool(ctx, config) {
   return tool(
-    'send_to_domain',
-    '把一条消息**投递**给一个在线会话。target 填**域**（如 asr）或**会话 id**（sess-xxxxxxxx 或完整 id）。解析顺序：① 会话 id 直接寻址；② **在任声明优先**——该域有声明且声明会话在线就投给它（matchedBy="declaration"）；③ 命中声明但声明会话离线 ⇒ **不投递**，reason="declared-owner-offline"，回报声明人 + 索引标注为该域且在线的人，由调用者决定；④ 该域没有声明 ⇒ 退回索引标注（matchedBy="index-label"，并提示补声明）；⑤ 索引标注有多个在线 ⇒ 报警，不擅自挑一个。默认 mode="followup"：等于往对方窗口里放一条普通消息，会唤醒对方开一轮；对方正在跑时用 mode="steer" 做中途纠偏；mode="inject" 只塞上下文不唤醒（**＝入队：不跑回合；对方要等到"下一次有人用到它"的那一轮才会看到**）。**目标离线不排队、明确报不可达**；要走通离线目标必须显式传 wake，且 **wake 只认完整 session id（短号 sess-xxxxxxxx 拉不活）**。dryRun=true 只解析与回报，不真投递。wake（v0.3.4 起，**默认关**＝保持「离线不排队」）：wake 传 probe 只把目标从「存档里有、但没加载」拉活并回报结果，**不投递任何消息、不跑任何一轮**（用于真机验证）；wake 传 true **已启用（v0.3.6）**＝先拉活再投，**投下去之后发生什么取决于 mode**：mode=inject ⇒ **零成本入队**（进对方 inbox、**不跑回合**，等它下一次有人用到的那一轮才被读到，可能一直没人读）；mode=followup/steer ⇒ **真唤醒并跑一轮**（有成本、当场就动）。只有显式传 wake 才生效。⚠️ **入队不持久**：未读的 inject 消息在 **dsh 退出/重启时会被整体取消**（2026-10-12 真机：三个不同会话的待读注入在同一秒全部 `canceled`、当时没有任何 turn 启动）⇒ 要保证对方真的处理，请用 `mode=followup`。⚠️⚠️ **v0.4.1 起这个坑已修（`{{model}}` 唤醒 bug）**：v0.3.4~v0.4.0 拉活时**裸传** `{resumeSessionId}`，拉起来的会话 `agent.options.model` 是 `undefined`，而 deployment persona 段写着 `{{model}}` ⇒ `turn/start` 后 **100 ms 内** `turn/end{kind:"error"}`、什么都没干。现在拉活会把接线一起接好：**provider/model 分级取源**（① 宿主全局默认模型 `ctx.agentDefaultModel.currentSelection()` ⇒ ② 该会话存档里最近一条 `request/header` 的 config ⇒ ③ 都没有就**不传、绝不猜**），并 best-effort 装 `setup`（模型选择 + 把该会话的 agentPreset 挂回去）。**回执如实报明用了哪条路**：`wakeWiring:{agentOptions:"ctx.agentDefaultModel"|"session-header"|"none", setup:"applied"|"skipped"|"failed", setupError}`（`wake:"probe"` 也带这个字段，用来预览"真拉活会用哪条路"）。**取不到接线时绝不裸拉**：要真跑回合的档（`followup`/`steer`，即 mode≠`inject`）**一律拒绝拉活**，回 `reason:"no-wake-wiring"` + hint 指替代路（`create_domain_session`，或让人在 GUI 点开那条会话）；`mode:"inject"` 不跑回合、`wake:"probe"` 只探测，两者不受这道安全门影响。这道安全门**不看 `force`**（`force` 放行的是「暂停」这条政策，不是它）。`probe` 档本来就不跑回合，所以以前也发现不了那个坑。注意：重启后「列表里有」≠「在线」，只有被「用到」的会话才有活 Agent。**v0.4.0 起「已暂停」｜v0.4.2 推广到四级**：暂停是**政策轴**（人给、可逆），`set_domain_state` 支持 `scope` 取 domain / session（主＝单会话暂停）/ project / global——域级键＝`项目:域`（**要求已有在任声明**），会话级键＝完整会话 id，项目级键＝项目名小写，全局＝唯一键 `*`（按/解都要 `confirm:true` 防误触）。判定是 **OR 叠加**：任一级被按下就拦，回执给出**全部**命中级别（`pausedScopes` / `pausedByScopes`）；**两端都查**（接收端：目标域键 / 目标会话 / 目标会话的项目 / global；发送端：本会话 / 本会话的项目 / global），**刻意不含**「本会话自己持有的域被暂停」。暂停**不改在任身份**（声明册里 sessionId 一个字节不动）。暂停期间本工具**不投递、也不替你找人顶上**：消息**落到插件自己的落盘队列**（`<stateDir>/inbox/<key>.jsonl`，一行一条，dsh 重启不丢；**入队键＝被投递目标自身的键**——目标是域就落域键、是会话 id 就落会话键），回执明说「被谁在何时按下 ＋ 已入队（可撤回）」，`reason=domain-paused`、`queued=true`（**绝不会**再笼统报 `unreachable`，也**绝不会**静默降级换人）。`wake` 也一并被拦（`wakeBlocked=domain-paused`：把已按下的目标拉活正是暂停要禁止的事）。要撤回：`withdraw_domain_message(id=…)`；要恢复：`set_domain_state(scope=…, domain=…, state=active)`——恢复时**重新评估 OR**：只重投「现在不再被任何一级压着」的 pending，仍被别的级压着的**保持 pending** 并如实报（`drain.stillPausedBy`）。真要越过暂停：传 `force=true`（回执带 `pausedOverride`，暂停状态本身不变；这道 force **不看**拉活接线那道安全门）。**边界**：插件只管插件介导的路径——人自己点开那条会话、或宿主自己 resume，插件拦不住，那正是「人工手动唤起」。',
+    'send',
+    '把一条消息**投递**给一个在线会话。target 填**岗位**（如 asr）或**会话 id**（sess-xxxxxxxx 或完整 id）。解析顺序（1.0：**账本 `state/posts.json` 是唯一真值**）：① 会话 id 直接寻址（matchedBy="session-id"，永远优先）；② 岗位 ⇒ 在账本里查（matchedBy="ledger"）：空岗回 post-vacant、已终结回 post-terminated、裸名跨项目重名回 ambiguous-post（带候选）、有主但负责人离线回 ledger-owner-offline（默认会按 `autoWake` 先尝试拉活再投）；③ 账本里查不到 ⇒ post-not-found。**本工具不按"索引标注"或旧声明册猜人**：查不到就是查不到，请先 `post` 开岗 + `claim` 认领。默认 mode="followup"：等于往对方窗口里放一条普通消息，会唤醒对方开一轮；mode="steer" 做中途纠偏（**只在对方真在跑时才有意义**）；mode="inject" 只塞上下文不唤醒（**＝入队：不跑回合；对方要等到"下一次有人用到它"的那一轮才会看到**）。**不确定对方在不在跑就用 mode="auto"**：插件按 intent 自己判档（离线语义不变、也不会替你唤活），判成了什么/为什么这么判在回执的 resolvedMode/resolvedBy/intent/runningEvidence 里；判档表与取舍见 mode 参数说明。**目标离线不排队、明确报不可达**；要走通离线目标必须显式传 wake，且 **wake 只认完整 session id（短号 sess-xxxxxxxx 拉不活）**。dryRun=true 只解析与回报，不真投递。wake（v0.3.4 起，**默认关**＝保持「离线不排队」）：wake 传 probe 只把目标从「存档里有、但没加载」拉活并回报结果，**不投递任何消息、不跑任何一轮**（用于真机验证）；wake 传 true **已启用（v0.3.6）**＝先拉活再投，**投下去之后发生什么取决于 mode**：mode=inject ⇒ **零成本入队**（进对方 inbox、**不跑回合**，等它下一次有人用到的那一轮才被读到，可能一直没人读）；mode=followup/steer ⇒ **真唤醒并跑一轮**（有成本、当场就动）。只有显式传 wake 才生效。⚠️ **入队不持久**：未读的 inject 消息在 **dsh 退出/重启时会被整体取消**（2026-10-12 真机：三个不同会话的待读注入在同一秒全部 `canceled`、当时没有任何 turn 启动）⇒ 要保证对方真的处理，请用 `mode=followup`。⚠️⚠️ **v0.4.1 起这个坑已修（`{{model}}` 唤醒 bug）**：v0.3.4~v0.4.0 拉活时**裸传** `{resumeSessionId}`，拉起来的会话 `agent.options.model` 是 `undefined`，而 deployment persona 段写着 `{{model}}` ⇒ `turn/start` 后 **100 ms 内** `turn/end{kind:"error"}`、什么都没干。现在拉活会把接线一起接好：**provider/model 分级取源**（① 宿主全局默认模型 `ctx.agentDefaultModel.currentSelection()` ⇒ ② 该会话存档里最近一条 `request/header` 的 config ⇒ ③ 都没有就**不传、绝不猜**），并 best-effort 装 `setup`（模型选择 + 把该会话的 agentPreset 挂回去）。**回执如实报明用了哪条路**：`wakeWiring:{agentOptions:"ctx.agentDefaultModel"|"session-header"|"none", setup:"applied"|"skipped"|"failed", setupError}`（`wake:"probe"` 也带这个字段，用来预览"真拉活会用哪条路"）。**取不到接线时绝不裸拉**：要真跑回合的档（`followup`/`steer`，即 mode≠`inject`）**一律拒绝拉活**，回 `reason:"no-wake-wiring"` + hint 指替代路（`create_domain_session`，或让人在 GUI 点开那条会话）；`mode:"inject"` 不跑回合、`wake:"probe"` 只探测，两者不受这道安全门影响。`probe` 档本来就不跑回合，所以以前也发现不了那个坑。注意：重启后「列表里有」≠「在线」，只有被「用到」的会话才有活 Agent。（1.0 起「暂停」这一族能力已整体下线：set_domain_state / /pause / /resume 都不再注册，本工具也不会因为" 目标被暂停而拒绝、降级或落盘入队。）',
     {
-      target: { type: 'string', description: '域（asr / misas:asr / …）或会话 id（sess-xxxxxxxx 或完整 session id）' },
+      target: { type: 'string', description: '岗位（asr / misas:asr / …）或会话 id（sess-xxxxxxxx 或完整 session id）' },
       message: { type: 'string', description: '要投递的正文（纯文本）' },
-      mode: { type: 'string', description: 'followup（默认，普通下一轮，会唤醒对方开一轮）| steer（对方正在跑时中途纠偏）| inject（＝入队：不跑回合，消息进对方 inbox，对方"下次有人用到它"的那一轮才读到）' },
+      mode: { type: 'string', description: 'followup（默认，普通下一轮，会唤醒对方开一轮）| steer（对方**正在跑**时中途纠偏；空闲会话用它会打散前缀缓存，别这么用）| inject（＝入队：不跑回合，消息进对方 inbox，对方"下次有人用到它"的那一轮才读到）| auto（**不确定对方在不在跑时用这个**：插件用"会话存档尾部"只读近似判断——空闲一律 followup（不用 steer）；在跑时按 intent 判档：correct⇒steer、task⇒followup、context⇒inject；读不到存档退化成 followup（安全方向）；离线仍是离线语义，auto 不会替你唤活）' },
+      intent: { type: 'string', description: "只对 mode='auto' 有意义：'correct'（纠偏，判成在跑时用 steer）| 'task'（默认，派活，用 followup）| 'context'（只补上下文，判成在跑时用 inject）。不传＝'task'，认不出的值也按 'task'。" },
       dryRun: { type: 'boolean', description: 'true = 只解析目标并回报，不真投递（默认 false）' },
       wake: { type: 'string', description: "v0.3.4 起可选：'' / 'false' ＝ 不叫醒（默认，保持「离线不排队」）｜'probe' ＝ 只把目标从存档拉活并回报（不投递、不跑模型；真机验证用）｜'true' ＝ **已启用（v0.3.6）**：先拉活再投；**投后行为看 mode**——inject＝零成本入队（不跑回合，对方「下次有人用到它」的那一轮才读到，可能一直没人读），followup/steer＝真唤醒跑一轮（有成本、当场就动）。**v0.4.1**：拉活会带上接线（provider/model 分级取源 + best-effort setup），回执带 `wakeWiring` 说明用的是哪条路；**取不到接线时，会真跑回合的档一律拒绝拉活**（`reason:'no-wake-wiring'`，不会裸拉——裸拉起来 100ms 内就崩），`mode:'inject'` 与 `wake:'probe'` 不受影响。另：**wake 只认完整 session id**，短号拉不活（回 no-wake-candidate）。只有显式传才生效。" },
+      autoWake: {
+        type: 'boolean',
+        description:
+          '可选（1.0，默认 true）：**岗位有主但负责人离线时，先把它拉活再投**（不抢焦点、不写 ui-open）。' +
+          '只对账本裁决出来的「岗位有主但负责人离线」生效；显式按会话 id 投递**不会**被它拉活。' +
+          '传 false ＝ 本次不自动拉活，回执仍是「负责人离线」（与本刀之前逐字一致）。' +
+          '拉活失败会如实回 `woke.reason`（如 no-wake-wiring），**不会**假装已投递。',
+      },
       replyTo: { type: 'string', description: '可选：希望对方回复时使用的寻址键（默认自动填入本会话 id）' },
-      force: { type: 'boolean', description: 'v0.4.0 可选：默认 false。目标被**任一级**（域/主/项目/全局，OR 叠加）按下时，投递会被拦下并**入落盘队列**；显式传 force=true ＝ 明知已暂停仍要放行（照常投递、不入队，wake 也一并放行）。对**未暂停**的目标是个无害的空操作（行为与 v0.3.6 逐字一致）。' },
+      // 1.0（T17 收尾）：1.0 没有「暂停」能力，`force`（"明知已暂停仍放行"）这个开关随之删除。
+      // （bridge.js 注册层原本就把它剥掉；现在连定义都不再声明，工具面与实现一致。）
     },
     async (args, exec) => {
       const index = loadIndex(config.indexFile)
-      // ── F-04（鲁棒性审计 2026-10-23）：**所有权敏感路径必须 fail-closed**。
-      // 旧行为：域名册读不懂时 loadDeclarations 把它折成"空册" ⇒ 下面的「声明优先」解析退化成
-      // matchedBy=index-label（或 unreachable），干跑/真投都照走 —— 等于册子坏了当没人在任。
-      // 现在：target 是**域名/项目形态**（要查"谁在任"）⇒ 一律拒绝并说明原因；`sess-…` / `session-…`
-      // 形态的 target 直接按会话 id 寻址、不做所有权判断，因此不受这条限制（否则会误伤正常直投）。
-      const ownersBook = readOwnersBook(config.domainsFile)
       const wantedTarget = String(args.target ?? '').trim()
-      if (!ownersBook.ok && wantedTarget && !isSessionIdLike(wantedTarget)) {
+      // ── 1.0（T17 收尾）：账本是**唯一**真值，一次读出、全程复用（解析 / 叫醒 / 回执都用这一份）。
+      const ledger = readBook(stateRoot(config.stateDir))
+      const book = ledger.ok ? ledger.book : null
+      // ── F-04（鲁棒性审计 2026-10-23）：**所有权敏感路径必须 fail-closed**。
+      // 判定源从旧声明册换成账本（1.0 的唯一真值）：账本读不懂 ⇒ 不知道谁在任 ⇒ 不做所有权判断、不投递。
+      // 旧行为（册子读不懂时按索引标注猜一个人顶上）已随 0.8 兜底一起删除，所以这里只能拒绝。
+      // target 是**会话 id 形态**时不做所有权判断，不受这条限制（否则会误伤正常直投）。
+      if (!ledger.ok && wantedTarget && !isSessionIdLike(wantedTarget)) {
         warn(
-          `[${TRACE_ID}] 拒绝投递：域名册读不懂（${ownersBook.file}）：${ownersBook.detail}` +
+          `[${TRACE_ID}] 拒绝投递：账本读不懂（${ledger.file}）：${ledger.error}` +
             ` ⇒ 不做所有权判断，target=${wantedTarget} 按 fail-closed 拒绝。`,
         )
         return {
           delivered: false,
           queued: false,
           ...(args.dryRun === true ? { dryRun: true } : {}),
-          reason: 'domains-unreadable',
-          detail: ownersBook.detail,
+          reason: 'ledger-unreadable',
+          detail: ledger.error,
           target: wantedTarget,
-          declarationsFile: config.domainsFile,
-          self: describe(exec?.agent, index),
+          ledgerFile: ledger.file,
+          self: describeSelf(exec?.agent, index, config),
           hint:
-            '域名册读不懂（' + ownersBook.detail + '）⇒ 本次**不做所有权判断、不投递**（旧行为会在册子坏掉时按索引标注照投，绕过在任声明）。' +
-            '请先人工修好 ' + config.domainsFile + ' 再发。文件不存在＝正常空册，不会被这条拦住；按会话 id 直投（sess-… / session-…）也不受影响。',
+            '账本读不懂（' + ledger.error + '）⇒ 本次**不做所有权判断、不投递**：不知道岗位归谁，就不能猜一个人顶上。' +
+            '请先人工修好 ' + ledger.file + ' 再发。账本文件不存在＝正常空账本，不会被这条拦住；按会话 id 直投（sess-… / session-…）也不受影响。',
         }
       }
-      const declarations = ownersBook.ok ? ownersBook.book : loadDeclarations(config.domainsFile)
-      const duties = dutyMap(declarations)
+      // v0.8.18（R13）：在任表统一由 dutiesOf() 产出（1.0 起只读账本 `posts.json`）。
+      const duties = dutiesOf(config)
       const self = describe(exec?.agent, index, duties)
 
-      // ── v0.4.0/v0.4.2：暂停拦截必须发生在**叫醒之前**。wake 的用途是把离线目标拉活，而"已暂停"
-      // 的语义正是"不许把它拉活"；写在投递点就等于绕过了这条政策。
-      // v0.4.2：这里是**唯一的 OR 判定入口**，而且**两端都查**——接收端（目标域键/目标会话/
-      // 目标会话的项目/global）与发送端（本会话/本会话的项目/global）。
-      const rowsEarly = liveTopLevel(ctx, index, duties)
-      const pauseEval = pausedTargetOf(config, declarations, args.target, { ctx, rows: rowsEarly, self, index })
-      const pausedOverride = pauseEval.hits.length > 0 && args.force === true
-      const unresolvedNote = pauseEval.unresolved.length ? { unresolved: pauseEval.unresolved } : {}
-      // v0.4.2（降级不静默）：状态文件读不懂 ⇒ 不拦，但**必须**把文件名带出来（只在非空时出现，
-      // 这样"什么都没坏"的投递回执仍是 v0.3.6 的键集）。
-      const unreadableNote = pauseEval.unreadable.length
-        ? { unreadableStateFiles: pauseEval.unreadable }
-        : {}
-      if (pauseEval.hits.length > 0 && !pausedOverride) {
-        const pausedRows = rowsEarly
-        const queueKey = pauseEval.queueKey
-        const inbox = loadInbox(config.stateDir, queueKey)
-        const facts = pausedFactsOf({
-          config,
-          declarations,
-          ctx,
-          rows: pausedRows,
-          evaluated: pauseEval,
-          domainKey: pauseEval.domainKey,
-          fallbackKey: queueKey,
-        })
-        const wakeRawEarly = String(args.wake ?? '').trim().toLowerCase()
-        const wakeEarly =
-          wakeRawEarly === 'probe' ? 'probe' : ['true', 'yes', 'wake', 'on', '1'].includes(wakeRawEarly) ? 'on' : 'off'
-        const pausedFacts = {
-          scope: facts.scope,
-          domain: facts.domain,
-          queueKey,
-          queueScope: queueScopeOf(queueKey),
-          derivedState: facts.derivedState,
-          online: facts.online,
-          paused: true,
-          pausedAt: facts.pausedAt,
-          pausedBy: facts.pausedBy,
-          pauseNote: facts.pauseNote,
-          matchedBy: facts.matchedBy,
-          sessionId: facts.sessionId,
-          pending: inbox.pending,
-          pausedScopes: facts.pausedScopes,
-          pausedByScopes: facts.pausedByScopes,
-          pausedNotice: facts.pausedNotice,
-        }
-        warn(
-          `[${TRACE_ID_V042}] 拦截投递：target=${String(args.target ?? '')} 被 ${facts.pausedScopes.join('+')} 压着` +
-            `（${pausedScopesWords(pauseEval.hits)}）；入队键=${queueKey}，mode=${String(args.mode ?? 'followup')}，` +
-            `wake=${wakeEarly} ⇒ 不投递、不找人顶上。`,
-        )
-        // 探测档：只回答"能不能拉活"。已暂停 ⇒ **不拉**（要拉得显式 force），也不入队（probe 从不投递）。
-        if (wakeEarly === 'probe') {
-          return {
-            delivered: false,
-            probe: true,
-            queued: false,
-            reason: 'domain-paused',
-            target: String(args.target ?? ''),
-            ...pausedFacts,
-            ...unresolvedNote,
-          ...unreadableNote,
-            wakeBlocked: 'domain-paused',
-            // v0.4.1：probe 回执恒带 wakeWiring（这里一个都没接 ⇒ 如实报 none/skipped）。
-            wakeWiring: { agentOptions: 'none', setup: 'skipped', setupError: null },
-            woke: {
-              attempted: false,
-              sessionId: null,
-              via: 'domain-paused',
-              ok: false,
-              reason: 'domain-paused',
-              error: null,
-              ms: 0,
-              liveBefore: false,
-              liveAfter: false,
-              wakeWiring: { agentOptions: 'none', setup: 'skipped', setupError: null },
-            },
-            onlineTopLevel: pausedRows.map((row) => row.info),
-            declarationsFile: config.domainsFile,
-            self,
-            hint:
-              `探测档 + 已暂停：target 被 ${pausedScopesWords(pauseEval.hits)} 压着，` +
-              `所以**没有去拉活**——把已被按下的目标拉活正是暂停要禁止的事。要强行拉活：force=true（同时也会照常投递）。`,
-          }
-        }
-        const mode = String(args.mode ?? 'followup').toLowerCase()
-        const text = String(args.message ?? '')
-        const replyKey = String(args.replyTo ?? self.id ?? '')
-        const envelope = domainEnvelope({ self, text, replyKey, mode, label: '域间消息' })
-        const record = queuedRecord({
-          self,
-          key: queueKey,
-          mode,
-          envelope,
-          text,
-          replyTo: replyKey,
-          pausedByScopes: facts.pausedByScopes,
-        })
-        if (args.dryRun === true) {
-          return {
-            delivered: false,
-            dryRun: true,
-            queued: false,
-            reason: 'domain-paused',
-            target: String(args.target ?? ''),
-            ...pausedFacts,
-            ...unresolvedNote,
-          ...unreadableNote,
-            wakeBlocked: wakeEarly === 'off' ? null : 'domain-paused',
-            wouldQueue: {
-              key: queueKey,
-              scope: queueScopeOf(queueKey),
-              domain: facts.domain,
-              mode,
-              envelope,
-              from: self.id ?? null,
-              withdrawable: true,
-              file: inbox.file,
-            },
-            declarationsFile: config.domainsFile,
-            self,
-            hint:
-              `演练：**没有投递、也没有写队列**。真跑的话这条消息会以 pending 落进 ${inbox.file}（入队键＝${queueKey}），` +
-              `可用 withdraw_domain_message 撤回；恢复要先解开**按着它的每一级**（见 pausedByScopes），` +
-              `恢复时会重新评估 OR。`,
-          }
-        }
-        const enqueued = appendInboxRecord(config.stateDir, queueKey, record)
-        if (!enqueued.ok) {
-          return {
-            delivered: false,
-            queued: false,
-            reason: 'queue-write-failed',
-            error: enqueued.error,
-            target: String(args.target ?? ''),
-            ...pausedFacts,
-            ...unresolvedNote,
-          ...unreadableNote,
-            wakeBlocked: wakeEarly === 'off' ? null : 'domain-paused',
-            queueFile: enqueued.file,
-            declarationsFile: config.domainsFile,
-            self,
-            hint:
-              `target 已被按下（${pausedScopesWords(pauseEval.hits)}），本该把这条消息落盘入队，` +
-              `但**写队列失败**（${enqueued.error}）⇒ 消息**没有入队、也没有投递**。请修好磁盘权限后重试；` +
-              `本次什么都没落地，别以为它排上了。`,
-          }
-        }
-        return {
-          delivered: false,
-          queued: true,
-          reason: 'domain-paused',
-          target: String(args.target ?? ''),
-          ...pausedFacts,
-          ...unresolvedNote,
-          ...unreadableNote,
-          wakeBlocked: wakeEarly === 'off' ? null : 'domain-paused',
-          queue: {
-            id: record.id,
-            at: record.at,
-            mode,
-            key: queueKey,
-            scope: queueScopeOf(queueKey),
-            domain: facts.domain,
-            status: INBOX_PENDING,
-            pending: inbox.pending + 1,
-            total: inbox.total + 1,
-            file: enqueued.file,
-            withdrawable: true,
-            withdrawTool: 'withdraw_domain_message',
-          },
-          declarationsFile: config.domainsFile,
-          self,
-          hint: pausedSendHint(
-            { ...facts, key: facts.domain ?? queueKey, queueKey, pending: inbox.pending + 1, pausedHits: pauseEval.hits },
-            record.id,
-          ),
-        }
-      }
+      // ── v0.9.x：`mode='auto'` 的判档。**这里只做归一化**——真正的判档要等解析出目标（拿到会话 id）之后，
+      // 因为离线目标根本没有"在不在跑"可言（离线仍是离线语义，auto 也不会替人唤活）。
+      // `modeRequested` 的归一化口径与 v0.3.3 逐字一致：只把 'auto' 当新值，其余原样（未知值仍落到 followup）。
+      const modeRequested = String(args.mode ?? 'followup').toLowerCase()
+      const intentRequested = normalizeIntent(args.intent)
+      // 没投递/没判档时也要让人看见"我为什么没判"：这里统一说清"目标没在线投递"。
+      const autoOfflineNote =
+        modeRequested === SEND_MODE_AUTO
+          ? {
+              intent: intentRequested,
+              resolvedMode: null,
+              resolvedBy: 'offline',
+              runningEvidence: '本次没有在线投递（目标离线/不可达/只探测）：不判档、也不替你唤活——wake 仍是显式参数',
+            }
+          : {}
 
-      // ── v0.4.0：force=true + 已暂停 ＝ 显式放行。只在此时出现；未暂停的域是空对象
-      // （保证「非暂停域行为与 v0.3.6 逐字一致」——连一个键都不多）。
-      const overrideNote = pausedOverride
-        ? {
-            pausedOverride: true,
-            pausedOverrideDomain: primaryPauseHit(pauseEval.hits)?.key ?? pauseEval.queueKey,
-            pausedOverrideScopes: pausedScopesOf(pauseEval.hits),
-            pausedOverrideHint:
-              `⚠️ 明知目标被 ${pausedScopesWords(pauseEval.hits)} 压着，你传了 force=true ⇒ 本次按你的意思**放行**` +
-              `（照常投递/拉活，**不入队**）。暂停本身没有被解除：要恢复请把**按着它的每一级**都解开` +
-              `（见 pausedByScopes；域级＝set_domain_state(domain=…, state='active')，global＝` +
-              `set_domain_state(scope='global', state='active', confirm=true)）。`,
-          }
-        : {}
+      // ── 1.0（T17 收尾）：**暂停拦截整段删除**。
+      // 1.0 没有「已暂停」这套能力（set_domain_state / /pause / /resume 全部下线），所以
+      // 「目标被按下 ⇒ 不投递、只落盘入队、force 才放行」这条政策不再存在。
+      // 现在 send 只按事实轴说话：目标在线就按 mode 投，离线就如实报离线（不排队、不替人找人）。
 
-      // ── v0.3.4：叫醒必须发生在**解析之前**。原因：resolveTarget 只在"在线行"里找目标，
-      // 离线会话连"目标"都算不上（直接 unreachable），声明负责人离线也直接
-      // declared-owner-offline —— 把叫醒写在投递点等于死代码。
+      // ── v0.3.4：叫醒必须发生在**解析之前**。原因：解析只在"在线行"里找目标，离线会话连
+      // "目标"都算不上（直接 unreachable），岗位有主但负责人离线也直接 ledger-owner-offline ——
+      // 把叫醒写在投递点等于死代码。
       const wakeRaw = String(args.wake ?? '').trim().toLowerCase()
       const wakeMode = wakeRaw === 'probe' ? 'probe' : ['true', 'yes', 'wake', 'on', '1'].includes(wakeRaw) ? 'on' : 'off'
       // v0.4.1 安全门：只有「真会跑回合」的档才强制要接线（inject 不跑回合、probe 不投递）。
       // mode 的归一化口径与 deliverToAgent 一致：steer=steer、inject=inject、其余一律 followup（跑回合）。
-      const modeEarly = String(args.mode ?? 'followup').toLowerCase()
+      // v0.9.x：`auto` 在这里**按"会跑回合"处理**（它可能解析成 steer/followup）——安全门只许更严不许更松；
+      // 万一它最终解析成 inject，那也只是白要求了一次接线，不会裸拉。
+      const modeEarly = modeRequested
       const wakeRunsTurn = modeEarly !== 'inject'
-      // v0.4.2：复用暂停判定那一刻的在线行（同一轮里没有任何东西会改变"谁在线"，
-      // 除非下面真的拉活成功——那时会重取）。
-      let rows = rowsEarly
+      // 在线行：这一轮里只有"真的拉活成功"才会改变"谁在线"（那时下面会重取）。
+      let rows = liveTopLevel(ctx, index, duties)
       let woke = null
       if (wakeMode !== 'off') {
-        const candidate = offlineCandidateId(args.target, declarations)
+        // 1.0（T17 收尾）：叫醒候选只认完整会话 id（不再看旧声明册，见 offlineCandidateId 的注释）。
+        const candidate = offlineCandidateId(args.target)
         if (candidate.id) {
           const wiring = await resolveWakeWiring(ctx, candidate.id)
           woke = await resumeSession(ctx, candidate.id, wiring, {
@@ -677,7 +872,8 @@ export function buildSendTool(ctx, config) {
       }
 
       // ── v0.4.1：要真跑回合、却拼不出 provider/model ⇒ **明确拒绝拉活**，一次 resume 都不调。
-      // （`force` 放行的是「暂停」这条政策，不是这道安全门：裸拉起来 100ms 后就崩，放行等于骗人。）
+      // 1.0 的 send 没有 force 开关（暂停能力已下线），这道门只拒绝、没有任何放行路径：
+      // 裸拉起来 100ms 后就崩，放行等于骗人。
       if (wakeMode === 'on' && woke && woke.reason === 'no-wake-wiring') {
         warn(
           `[${TRACE_ID_V041}] 拒绝拉活：${String(args.target ?? '')} ⇒ 候选=${woke.sessionId}，mode=${modeEarly}，` +
@@ -691,10 +887,7 @@ export function buildSendTool(ctx, config) {
           woke,
           wakeWiring: woke.wakeWiring,
           onlineTopLevel: rows.map((row) => row.info),
-          declarationsFile: config.domainsFile,
-          ...overrideNote,
-          ...unresolvedNote,
-          ...unreadableNote,
+          ...autoOfflineNote,
           self,
           hint:
             `**没有拉活**：这次 mode='${modeEarly}' 真会跑回合，而拉活必须先接好 provider/model —— ` +
@@ -709,7 +902,61 @@ export function buildSendTool(ctx, config) {
         }
       }
 
-      const resolved = resolveTarget(rows, args.target, declarations, ctx, index)
+      // ── 1.0（T17 收尾）：解析**只看账本**。声明册参数（及 0.8 的"索引标注猜人"兜底）已整段删除，
+      // 所以这里不再有"账本读不懂就退回旧顺序"的分叉：读不懂在入口就被 fail-closed 拦下了。
+      let resolved = resolveTargetByLedger(rows, args.target, book)
+
+      // ── 1.0 A 案（2026-11-02 用户拍板）：**岗位有主但负责人离线 ⇒ 默认先拉活再投**。
+      // 为什么现在敢这么做：`wake:'probe'` 真机实测证明宿主本来就支持（`ctx.agents.resume()`），
+      // 不需要人点窗口；"没打开的会话 = 离线 = 离线不排队"不再是必然。
+      //
+      // 边界（刻意收窄，别扩大）：
+      //   ① 只对**账本裁决**出来的 `ledger-owner-offline` 生效（旧声明册那条 `declared-owner-offline` 已删除）；
+      //   ② **显式按会话 id 投递且离线**不动——否则"随便发个 id 就把老会话拉起来"；
+      //   ③ 复用 `wake:'true'` 那条实现（同一个 resolveWakeWiring + agents.resume），不另写一套；
+      //   ④ **绝不切前台**：`ui-open.json` 只在 create 成功时写，这里一个字节都不碰；
+      //   ⑤ `already-live` 直接复用（resumeSession 自己判，不会反复拉同一会话）；
+      //   ⑥ **只在显式 wake 没被要求时**才自动拉活：`wake:'probe'` 承诺"不投递、不跑回合"，
+      //      `wake:'true'` 已经自己拉过一次——两种情况都别再插一手（否则 probe 就不 probe 了）。
+      const autoWakeWanted =
+        wakeMode === 'off' &&
+        resolved.reason === 'ledger-owner-offline' &&
+        args.autoWake !== false &&
+        config.autoWakeOnPostOwner !== false
+      if (autoWakeWanted) {
+        const ownerId = String((resolved.post && resolved.post.ownerSessionId) || '')
+        const wiringAuto = await resolveWakeWiring(ctx, ownerId)
+        // 与显式 wake 同一道安全门：要真跑回合却拼不出 provider/model ⇒ 一次都不拉（裸拉 100ms 内崩）。
+        const wokeAuto = await resumeSession(ctx, ownerId, wiringAuto, { requireWiring: wakeRunsTurn })
+        wokeAuto.via = wokeAuto.via ? `${wokeAuto.via}+ledger-owner` : 'ledger-owner'
+        woke = wokeAuto
+        if (wokeAuto.ok) {
+          // 拉活了才重取在线行（只读，但会创建对象）—— 然后**重新解析一次**同一个 target。
+          rows = liveTopLevel(ctx, index, duties)
+          const again = resolveTargetByLedger(rows, args.target, book)
+          if (again.ok) resolved = again
+        }
+        if (!resolved.ok) {
+          // 拉活没成/没拉到人 ⇒ **如实报**。不许报成"已投递"，也不许静默退回"离线不排队"。
+          const why = wokeAuto.ok ? 'ledger-owner-still-offline' : wokeAuto.reason || 'wake-failed'
+          return {
+            delivered: false,
+            reason: why,
+            ...(resolved.post ? { post: resolved.post } : {}),
+            woke: wokeAuto,
+            target: String(args.target ?? ''),
+            onlineTopLevel: rows.map((row) => row.info),
+            ...autoOfflineNote,
+            self,
+            hint:
+              `该岗位有负责人（${ownerId || '未知'}），本次按 1.0 的 A 案**尝试先把它拉活再投**，但没成：${why}。` +
+              (wokeAuto.reason === 'no-wake-wiring'
+                ? '取不到 provider/model 接线 ⇒ 按规矩**不裸拉**（裸拉会在 100ms 内崩）；可改用 mode=inject（只入队不跑回合），或让人在 GUI 点开那条会话。'
+                : '离线不排队；可重试、换人，或用 mode=inject 入队。') +
+              '（传 autoWake:false 可关掉本次自动拉活。）',
+          }
+        }
+      }
 
       if (wakeMode === 'probe') {
         // 探测档：只回报"能不能把它从存档拉活"，**不投递任何消息、不跑任何一轮**。
@@ -726,10 +973,7 @@ export function buildSendTool(ctx, config) {
           resolved: resolved.ok ? resolved.row.info : null,
           resolveReason: resolved.ok ? null : resolved.reason,
           onlineTopLevel: rows.map((row) => row.info),
-          declarationsFile: config.domainsFile,
-          ...overrideNote,
-          ...unresolvedNote,
-          ...unreadableNote,
+          ...autoOfflineNote,
           self,
           hint:
             woke && woke.ok
@@ -744,29 +988,18 @@ export function buildSendTool(ctx, config) {
         const base = {
           delivered: false,
           reason: resolved.reason,
-          ...overrideNote,
-          ...unresolvedNote,
-          ...unreadableNote,
+          ...autoOfflineNote,
           self,
         }
-        if (resolved.reason === 'declared-owner-offline') {
+        // 1.0（T17 收尾）：`declared-owner-offline` / `ambiguous-declarations` 两个分支随旧声明册解析一起删除
+        // —— 1.0 的解析器只从账本出结论，不可能再回这两个理由。
+        // 账本口径的四类拒绝——把岗位形状带出来，让人一眼看清是"空岗/终结/不存在/重名"。
+        if (LEDGER_RESOLVE_REASONS.includes(resolved.reason)) {
           return {
             ...base,
-            declaredOwner: resolved.declaredOwner,
-            otherOnlineWithIndexLabel: resolved.otherOnlineWithIndexLabel,
+            ...(resolved.post ? { post: resolved.post } : {}),
             onlineTopLevel: resolved.candidates ?? [],
-            declarationsFile: config.domainsFile,
-            hint:
-              '该域的在任声明负责人当前不在线（离线不排队，本工具不替你挑人）。这里只回报「谁在任」+「索引标注恰好是这个域、当前在线的人」：要投给谁由你决定——可用 send_to_domain(target=<会话id>) 直投，或先 claim_domain(force:true) 交接。',
-          }
-        }
-        if (resolved.reason === 'ambiguous-declarations') {
-          return {
-            ...base,
-            declarations: resolved.declarations,
-            onlineTopLevel: resolved.candidates ?? [],
-            declarationsFile: config.domainsFile,
-            hint: '同名域有多条在任声明：请用「项目:域」的完整写法指定是哪一个（本工具不猜）。',
+            hint: resolved.hint ?? RESOLVE_FAILURE_HINTS[resolved.reason] ?? null,
           }
         }
         return {
@@ -779,11 +1012,24 @@ export function buildSendTool(ctx, config) {
       const targetInfo = resolved.row.info
       const text = String(args.message ?? '')
       const replyKey = String(args.replyTo ?? self.id ?? '')
-      const mode = String(args.mode ?? 'followup').toLowerCase()
+      // ── v0.9.x：`auto` 在这里才判——此刻才拿到**目标会话 id**。判档是只读近似，永不抛错。
+      // 判成什么、为什么判成，全部进回执（resolvedMode / resolvedBy / intent / runningEvidence）。
+      const autoVerdict =
+        modeRequested === SEND_MODE_AUTO ? await resolveAutoDelivery(ctx, targetInfo.id, intentRequested) : null
+      const mode = autoVerdict ? autoVerdict.resolvedMode : modeRequested
+      const autoNote = autoVerdict
+        ? {
+            intent: autoVerdict.intent,
+            resolvedMode: autoVerdict.resolvedMode,
+            resolvedBy: autoVerdict.resolvedBy,
+            runningEvidence: autoVerdict.runningEvidence,
+          }
+        : {}
       // Shared builder (v0.3): create_domain_session builds its startup message the same way.
-      const envelope = domainEnvelope({ self, text, replyKey, mode, label: '域间消息' })
+      const envelope = domainEnvelope({ self, text, replyKey, mode, label: '岗位间消息' })
       const resolution = { matchedBy: resolved.matchedBy }
-      if (resolved.declaration) resolution.declaration = resolved.declaration
+      // （1.0 T17）`resolution.declaration` 随旧声明册解析一起删除：1.0 只可能命中会话 id 或账本岗位。
+      if (resolved.post) resolution.post = resolved.post
       if (resolved.hint) resolution.hint = resolved.hint
 
       if (args.dryRun === true) {
@@ -793,9 +1039,7 @@ export function buildSendTool(ctx, config) {
           wouldDeliverTo: targetInfo,
           ...resolution,
           mode,
-          ...overrideNote,
-          ...unresolvedNote,
-          ...unreadableNote,
+          ...autoNote,
           self,
           envelope,
         }
@@ -817,9 +1061,7 @@ export function buildSendTool(ctx, config) {
           reason: 'unreachable-race',
           target: targetInfo,
           ...(wokeAtDelivery ? { woke: wokeAtDelivery } : {}),
-          ...overrideNote,
-          ...unresolvedNote,
-          ...unreadableNote,
+          ...autoOfflineNote,
           self,
           hint: wokeAtDelivery
             ? wokeAtDelivery.reason === 'no-wake-wiring'
@@ -839,9 +1081,7 @@ export function buildSendTool(ctx, config) {
           delivered: false,
           reason: attempt.reason,
           target: targetInfo,
-          ...overrideNote,
-          ...unresolvedNote,
-          ...unreadableNote,
+          ...autoNote,
           self,
         }
       }
@@ -850,14 +1090,13 @@ export function buildSendTool(ctx, config) {
         delivered: true,
         mode,
         ...resolution,
+        ...autoNote,
         target: targetInfo,
         // v0.4.1: 只在这一轮**真的拉过活**（liveBefore=false 且成功）时才多这个键 ——
         // 目标本来就在线时，回执与 v0.3.6 逐字一致（一个键都不多）。
+        // 1.0 A 案：自动拉活（ledger-owner-offline → 先拉活再投）也走这里；`via` 里带 ledger-owner 标记。
         ...(woke && woke.attempted && !woke.liveBefore ? { woke } : {}),
         ...(wokeAtDelivery ? { wokeAtDelivery } : {}),
-        ...overrideNote,
-        ...unresolvedNote,
-          ...unreadableNote,
         self,
         note: '已接受进对方 inbox（本调用只返回"已送达"，不会返回对方的回复；对方会另发一条消息回来）。',
       }

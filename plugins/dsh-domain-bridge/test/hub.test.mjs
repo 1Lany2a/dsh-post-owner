@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { hubFileDef, hubDirOf, hubRouteDefs, registerHubRoutes } from '../lib/core/hub.js'
+import { fileURLToPath } from 'node:url'
+import { hubFileDef, hubDirOf, hubRouteDefs, registerHubRoutes, packageSpaceDir } from '../lib/core/hub.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-'))
 let passed = 0
@@ -45,11 +46,69 @@ const remote = (host) => ({ headers: { host }, method: 'GET' })
   ok(hubFileDef('v9-tokens.css').type.startsWith('text/css'), 'v9-tokens.css 必须是 text/css')
 }
 
-// 2. 目录优先级：显式 spaceDir > <home>/space > ''（拿不到就不猜路径）
+// 2. 目录优先级：显式 spaceDir > <home>/space > 包内 space（v0.8.19 最后一级）> ''（拿不到就不猜）
 {
   ok(hubDirOf({ spaceDir: 'D:\\x\\y', home: 'D:\\x' }) === 'D:\\x\\y', '显式 spaceDir 优先')
-  ok(hubDirOf({ home: path.join(root, 'home') }) === path.join(root, 'home', 'space'), '缺省 <home>/space')
   ok(hubDirOf({}) === '', '既没 spaceDir 也没 home ⇒ 空串（不猜）')
+
+  // ② <home>/space 里真有 hub.html ⇒ 它胜出，包内那份不许抢（既有语义不变）
+  const homeA = path.join(root, 'homeA')
+  fs.mkdirSync(path.join(homeA, 'space'), { recursive: true })
+  fs.writeFileSync(path.join(homeA, 'space', 'hub.html'), '<!doctype html><title>home hub</title>', 'utf8')
+  ok(hubDirOf({ home: homeA }) === path.join(homeA, 'space'), '缺省 <home>/space（有 hub.html 时胜出）')
+
+  // ③ v0.8.19 / V02-B：包内 space 回退。**两条分支都用夹具无条件真跑**（P1-5）：
+  //    以前这里用 `if (包内有 space/)` 决定跑哪些断言 ⇒ 仓库 50 条、部署 48 条，
+  //    少掉的两条正好是"包内回退"这条新功能（部署目录没有 space/ 就跳过 = 假绿）。
+  //    现在通过 `bundledSpaceDir` 注入夹具，仓库与部署跑出**相同用例数**。
+  ok(
+    packageSpaceDir() === path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'space'),
+    `包内目录必须由插件根相对解析（<plugin root>/space，实际 ${packageSpaceDir()}）`,
+  )
+  const homeB = path.join(root, 'homeB')
+  fs.mkdirSync(path.join(homeB, 'space'), { recursive: true })
+
+  // 分支一：包内目录里有 hub.html ⇒ 回退到它，并且真的把页面发出去
+  const bundledOk = path.join(root, 'bundled-ok')
+  fs.mkdirSync(bundledOk, { recursive: true })
+  fs.writeFileSync(path.join(bundledOk, 'hub.html'), '<!doctype html><title>bundled hub</title>', 'utf8')
+  ok(
+    hubDirOf({ home: homeB, bundledSpaceDir: bundledOk }) === bundledOk,
+    `<home>/space 里没有 hub.html ⇒ 回退包内 space（实际 ${hubDirOf({ home: homeB, bundledSpaceDir: bundledOk })}）`,
+  )
+  const bundledRoutes = hubRouteDefs({ home: homeB, bundledSpaceDir: bundledOk })
+  const bundledHub = fakeRes()
+  await bundledRoutes.find((route) => route.path.endsWith('/hub')).handler({ ...LOCAL }, bundledHub)
+  ok(bundledHub.out.status === 200, '回退到包内 space 后 /hub 必须 200')
+  ok(
+    String(bundledHub.out.body).includes('<title>bundled hub</title>'),
+    '回退后发出的必须是包内那份真页面，而不是空态',
+  )
+
+  // 分支二：包内目录也没有 hub.html（npm 包形态：package.json 的 files 白名单不含 space/）
+  //         ⇒ 保持旧语义回 <home>/space，让空态文案指向要放文件的地方
+  const bundledEmpty = path.join(root, 'bundled-empty')
+  fs.mkdirSync(bundledEmpty, { recursive: true })
+  ok(
+    hubDirOf({ home: homeB, bundledSpaceDir: bundledEmpty }) === path.join(homeB, 'space'),
+    `包内没有 space ⇒ 仍回 <home>/space（旧语义，不猜；实际 ${hubDirOf({ home: homeB, bundledSpaceDir: bundledEmpty })}）`,
+  )
+  const emptyRoutes = hubRouteDefs({ home: homeB, bundledSpaceDir: bundledEmpty })
+  const emptyHub = fakeRes()
+  await emptyRoutes.find((route) => route.path.endsWith('/hub')).handler({ ...LOCAL }, emptyHub)
+  ok(emptyHub.out.status === 200 && String(emptyHub.out.body).includes('待部署'), '包内缺席时应回可执行空态（200 + 待部署）')
+
+  // 不传 override 时仍走真实的 packageSpaceDir()——生产行为一字不改（这里只断言"口径一致"，
+  // 不断言那个目录到底存不存在，所以仓库/部署两支都能过）
+  const defaultDir = hubDirOf({ home: homeB })
+  const realBundled = (() => {
+    try {
+      return fs.statSync(path.join(packageSpaceDir(), 'hub.html')).isFile() ? packageSpaceDir() : path.join(homeB, 'space')
+    } catch {
+      return path.join(homeB, 'space')
+    }
+  })()
+  ok(defaultDir === realBundled, `未传 override 时的回退口径必须与 packageSpaceDir() 的实际可用性一致（实际 ${defaultDir}）`)
 }
 
 // 3. 路由表：6 条 exact，路径固定（不接子路径）

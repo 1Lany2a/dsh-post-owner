@@ -7,13 +7,18 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { TRACE_ID, TRACE_ID_V042, TRACE_ID_V061, loadIndex, emptyIndex, shortId, describe, liveTopLevel, dutyMap, textOf, normalizeModelConfig, ownerCliRef, isFullSessionId, messageOf, dirLabelOf } from './shared.js'
+import { TRACE_ID, TRACE_ID_V042, TRACE_ID_V061, loadIndex, emptyIndex, shortId, describe, liveTopLevel, dutyMap, textOf, normalizeModelConfig, isFullSessionId, stateRoot, messageOf, dirLabelOf } from './shared.js'
 import { warn, tool } from './tools.js'
-import { loadInbox, domainEnvelope, domainMessage } from './messaging.js'
-import { pausedScopesWords, pausedTargetOf, pausedFactsOf, pausedCreateHint } from './pause.js'
-import { loadDeclarations, readOwnersBook, declarationInfo, splitDomainTarget, projectFromCwd, matchDeclaration, labelMatches, declareNewOwner, existingOwnerInfo, domainAlreadyOwnedHint, domainOwnedOverrideHint } from './declaration.js'
-import { readRegistrations, upsertRegistration } from './registrations.js'
+import { domainEnvelope, domainMessage } from './messaging.js'
+// 1.0（T16a-1 断账）：不再 import `domainAlreadyOwnedHint` / `domainOwnedOverrideHint`
+// ——"建会话顺手接手/覆盖"那套话术随 `allowExistingOwner` 一起删掉了。
+// 2.0（T16 收尾）：`resolveModelSessionTarget()` 也换到账本了 —— 至此本文件**一次都不读旧声明册/
+// 注册册**。旧的四步解析（声明优先 → 声明的会话不在线 → 按索引标注猜人 → 多在线报警）全部下线：
+// 1.0 的 `claim` 只写 `posts.json`，任何"从索引标注推断谁在岗"的路径都会给出与账本不同的第二个答案。
+import { splitDomainTarget, projectFromCwd, dutiesOf, resolvePostByLedger } from './identity.js'
+import { readBook, postInfo } from './posts.js'
 import { buildHandoffCard, cardFromBrief, handoffTaskText } from './handoff-card.js'
+import { successorBrief } from './successor-text.js'
 
 export function getSessionController(ctx) {
   try {
@@ -197,12 +202,12 @@ export function minuteStamp(date) {
 
 /** 形如 `[docs] 2026-10-12 23:30 · 一句话简介`：时间戳前置，简介吃剩下的字节预算。 */
 export function domainSessionTitle(domain, summary, date) {
-  const prefix = '[' + String(domain ?? '域') + '] ' + minuteStamp(date) + ' · '
+  const prefix = '[' + String(domain ?? '岗位') + '] ' + minuteStamp(date) + ' · '
   const budget = TITLE_MAX_BYTES - utf8Bytes(prefix)
   return prefix + clipToBytes(summary, budget > 4 ? budget : 0)
 }
 
-/** 主会话层的标题：`【体系】2026-10-20 23:30 · 一句话` / `【项目】…`（不写成域的 `[system]` 形状）。 */
+/** 主会话层的标题：`【体系】2026-10-20 23:30 · 一句话` / `【项目】…`（不写成岗位的 `[system]` 形状）。 */
 export function mainLayerTitle(layer, summary, date) {
   const prefix = (layer === 'system' ? '【体系】' : '【项目】') + minuteStamp(date) + ' · '
   const budget = TITLE_MAX_BYTES - utf8Bytes(prefix)
@@ -315,21 +320,153 @@ export function markRetired(ctx, target, trigger) {
 }
 
 /**
- * 找出"调用者其实想投、但它现在没有活 Agent"的那个会话 id（只给叫醒用）。
- * 只在这两种情况下给 id，其余一律 null —— 叫醒不做任何猜测：
- *   ① target 命中**唯一一条在任声明** ⇒ 用声明里的 sessionId（活不活都行，resumeSession 自己会判
- *      already-live）；② target 本身就是**完整会话 id**（`session-<uuid>` 或裸 uuid）⇒ 原样返回。
+ * v0.9.0（2026-10-28，D1）：「退役顺手降档」——能降就降，拿不到就如实说。
+ *
+ * 权限不是配置，是**会话日志里的事件**（`permission/preset` / `sandbox/mode` / `approval/policy`），
+ * 写入口就是 `permissionPresets.set(session, name)`；它要一个 **Session 对象**，所以只有目标仍 live
+ * 时才降得动（窗口关着 / 离线 ⇒ 拿不到句柄，如实回 `no-session-handle`）。
+ *
+ * ⚠️ 三个必须记住的边界：
+ *   ① `read-only` 档**自带 approval=ask** ⇒ 光降 sandbox 不够，必须**同时**把 approval 压成 `never`
+ *      （否则模型还能申请 escalation 让人点同意）。approval 没压下去 ⇒ 本函数**不报** `permissionDowngraded`。
+ *   ② 只影响该会话**后续回合**：正在跑的那一轮不会被打断。
+ *   ③ **不是硬隔离**：只约束走 ctx.fs / bash / pwsh 的工具；插件自己用 node:fs 写盘绕得过去，
+ *      人也随时能手动改回来 —— 所以两道闸（core/retire.js）不能省，降档只是加成。
+ *
+ * 永不抛：拿不到句柄 / 服务缺失 / set 抛错都降级成 `{permissionDowngraded:false, reason, hint}`，
+ * **绝不**让退役整体失败（调用方先写判据、再调本函数、最后只把结果写进回执）。
+ */
+export function downgradeRetiredSession(ctx, target) {
+  const out = {
+    attempted: true,
+    permissionDowngraded: false,
+    preset: null,
+    approval: null,
+    method: null,
+    reason: null,
+    error: null,
+    hint: null,
+  }
+  try {
+    const agent = liveAgentOf(ctx, target)
+    const session = sessionOf(agent)
+    if (!session) {
+      return {
+        ...out,
+        reason: 'no-session-handle',
+        hint:
+          '拿不到目标会话的 Session 对象（窗口关着 / 已离线）⇒ 权限档没动：' +
+          '**只收回了协作命令，它的写盘能力没被收回**（要收获得等它被拉活，或人在面板上手动改）。',
+      }
+    }
+
+    // ── ① sandbox → read-only。首选权限档服务；部署里没配 `read-only` 档时直接写 sandbox 事件
+    //      （同一个 durable representation，不是第二套机制）。
+    let presetOk = false
+    let presetReason = null
+    let presetError = null
+    const presets = getPermissionPresets(ctx)
+    if (!presets) {
+      presetReason = 'permissionPresets-unavailable'
+    } else {
+      try {
+        presets.resolve('read-only')
+        presets.set(session, 'read-only')
+        presetOk = true
+        out.preset = 'read-only'
+        out.method = 'preset'
+      } catch (error) {
+        try {
+          if (typeof session.append === 'function') {
+            session.append('sandbox/mode', { mode: 'read-only' })
+            presetOk = true
+            out.preset = 'read-only'
+            out.method = 'direct-sandbox-event'
+          } else {
+            presetReason = 'read-only-not-available'
+          }
+        } catch (inner) {
+          presetReason = 'set-failed'
+          presetError = messageOf(inner)
+        }
+      }
+    }
+
+    // ── ② approval → never（**必须**，见边界 ①）。有 `approval` 服务就用它的 setPolicy（会顺手
+    //      给会话注入一条「策略已变」的消息，让模型当场看到）；没有就直接写 approval/policy 事件。
+    let approvalOk = false
+    let approvalReason = null
+    let approvalError = null
+    try {
+      let approval = null
+      try {
+        approval = typeof ctx?.get === 'function' ? ctx.get('approval') : ctx?.approval
+      } catch {
+        approval = null
+      }
+      if (approval && typeof approval.setPolicy === 'function') {
+        approval.setPolicy(agent, 'never')
+        approvalOk = true
+        out.approval = 'never'
+      } else if (typeof session.append === 'function') {
+        session.append('approval/policy', { policy: 'never' })
+        approvalOk = true
+        out.approval = 'never'
+      } else {
+        approvalReason = 'approval-unavailable'
+      }
+    } catch (error) {
+      approvalReason = 'approval-set-failed'
+      approvalError = messageOf(error)
+    }
+
+    if (presetOk && approvalOk) {
+      warn(
+        `[${TRACE_ID_V042}] 退役降档：${String(target)} ⇒ sandbox=read-only（${out.method}）＋ approval=never。` +
+          `只影响后续回合；正在跑的那一轮不中断；人仍可手动改回。`,
+      )
+      return {
+        ...out,
+        permissionDowngraded: true,
+        reason: null,
+        hint:
+          '已把它的权限档降到 read-only 并把 approval 压成 never（只影响**后续**回合；正在跑的那一轮不中断；' +
+          '人随时能手动改回来）。⚠️ 这不是硬隔离：插件自己写盘不走会话权限档，所以命令/工具两道闸仍然有效。',
+      }
+    }
+    const reason = presetReason || approvalReason || 'downgrade-incomplete'
+    warn(`[${TRACE_ID_V042}] 退役降档失败：${String(target)} ⇒ ${reason}（退役本身照常成功，判据已写）。`)
+    return {
+      ...out,
+      permissionDowngraded: false,
+      reason,
+      error: presetError || approvalError || null,
+      hint:
+        `权限档**没降成**（${reason}）⇒ 它的写盘能力没被收回，**只收回了协作命令**。` +
+        '要收就得等它被拉活后重试，或人在面板上手动改。',
+    }
+  } catch (error) {
+    return { ...out, reason: 'downgrade-failed', error: messageOf(error), hint: '降档整体失败（退役本身不受影响）：写盘能力没被收回，只收回了协作命令。' }
+  }
+}
+
+/**
+ * 找出"调用者其实想投、但它现在没有活 Agent"的那个会话 id（只给**显式 wake** 用）。
+ *
+ * 1.0（T17 收尾）：旧实现先读**在任声明册**（`matchDeclaration`）。声明册不再是真值，那段删掉；
+ * **也不拿账本在这里补一个"岗位 → 负责人"**：显式 `wake` 的公开契约一直是
+ * 「只认完整 session id」（短号拉不活），而"岗位有主但负责人离线 ⇒ 先拉活再投"是 `autoWake`/A 案
+ * 那条独立路径（它自己从账本拿 ownerSessionId，不经过本函数）。在这里顺手扩一个能力＝改工具面，
+ * 没被要求，所以只做减法。
+ *
+ * 只在这一种情况下给 id：target 本身就是**完整会话 id**（`session-<uuid>` 或裸 uuid）⇒ 原样返回。
  * ⚠️ 短号（sess-xxxxxxxx）**不能**直接 resume：`sessionController.resume` 要完整 id，喂短号会抛
  *    ApiSessionNotFound。这里**故意不猜、也不去索引里反查前缀**（避免猜错把别的会话拉起来）。
  */
-export function offlineCandidateId(rawTarget, declarations) {
+export function offlineCandidateId(rawTarget) {
   const target = String(rawTarget ?? '').trim()
   if (!target) return { id: null, why: 'missing-target' }
-  const colon = target.indexOf(':')
-  const domainPart = (colon === -1 ? target : target.slice(colon + 1)).trim()
-  const declared = matchDeclaration(declarations, target, domainPart)
-  if (declared.status === 'declared') return { id: declared.entry.sessionId || null, why: 'declaration' }
-  if (declared.status === 'ambiguous') return { id: null, why: 'ambiguous-declarations' }
+  // 完整会话 id 形态 ⇒ 原样返回（短号 / 岗位名一律不猜）。
   if (/^(session-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)) {
     return { id: target, why: 'session-id' }
   }
@@ -815,9 +952,17 @@ export async function applySessionModel(ctx, sessionId, wanted) {
 }
 
 /**
- * Resolve a set_model / list_models target to ONE session id: full session id | short/partial
- * session id (live rows) | declaration key (owner session, online or not) | index label.
- * Read-only and never guesses between candidates.
+ * 把 set_model / list_models 的 target 解析成**唯一**一个会话 id。只读、永不猜。
+ *
+ * 2.0（T16 收尾）：解析顺序换成 1.0 的模型——
+ *   ① 完整会话 id（`session-…`）⇒ 直接用（最明确的形态，不查任何账）；
+ *   ② 账本岗位（`项目:岗位` / 裸岗位名）⇒ 负责人的会话 id（**唯一真值**；
+ *      空岗回 `post-vacant`、已终结回 `post-terminated`、跨项目重名回 `ambiguous-posts`）；
+ *   ③ 活会话里的短号 / 片段匹配（`sess-xxxxxxxx` 或 id 片段）⇒ 唯一命中才收；
+ *   ④ 都没有 ⇒ `target-unresolved`（**不再**按"索引标注"猜人）。
+ *
+ * 旧实现读旧声明册（`loadDeclarations` / `matchDeclaration`）、并在最后退回 `index-label`——
+ * 那两步在 1.0 都会给出与账本不同的第二个答案，已整段删除。
  */
 export function resolveModelSessionTarget(ctx, config, rawTarget) {
   const target = textOf(rawTarget)
@@ -825,37 +970,52 @@ export function resolveModelSessionTarget(ctx, config, rawTarget) {
   if (isFullSessionId(target)) return { ok: true, sessionId: target, matchedBy: 'session-id', target }
 
   const index = loadIndex(config.indexFile)
-  const declarations = loadDeclarations(config.domainsFile)
-  const duties = dutyMap(declarations)
+  // 在任表只走一个出口（账本优先；账本缺席时退旧册，那是升级窗口）。
+  let duties = new Map()
+  try {
+    duties = dutiesOf(config)
+  } catch {
+    duties = new Map()
+  }
   let rows = []
   try {
     rows = liveTopLevel(ctx, index, duties)
   } catch {
     rows = []
   }
-  const colon = target.indexOf(':')
-  const domainPart = (colon === -1 ? target : target.slice(colon + 1)).trim()
-  const declared = matchDeclaration(declarations, target, domainPart)
-  if (declared.status === 'ambiguous') {
-    return {
-      ok: false,
-      reason: 'ambiguous-declarations',
-      declarations: declared.entries.map((entry) => declarationInfo(entry, declarations)),
+
+  // ② 账本岗位 → 负责人。会话 id 形态的 target 不参与这一步（拿去查岗位必然 miss，
+  //    会把"这人不在线"错报成"这个岗位不存在"）。
+  if (!isSessionIdLike(target)) {
+    const bookRead = readBook(stateRoot(config.stateDir))
+    if (!bookRead.ok) {
+      // 账本读不懂 ⇒ 不知道岗位归谁。**不猜、也不假装岗位不存在**（与 send 的 fail-closed 同口径）。
+      return { ok: false, reason: 'ledger-unreadable', error: bookRead.error }
     }
-  }
-  if (declared.status === 'declared') {
-    const info = declarationInfo(declared.entry, declarations)
-    if (!info.sessionId) return { ok: false, reason: 'declaration-without-session', declaration: info }
-    return {
-      ok: true,
-      sessionId: info.sessionId,
-      matchedBy: 'declaration',
-      target: info.key ?? target,
-      declaration: info,
-      online: rows.some((row) => row.info.id === info.sessionId),
+    if (bookRead.book) {
+      const hit = resolvePostByLedger(bookRead.book, target)
+      if (hit.status === 'ambiguous') {
+        return { ok: false, reason: 'ambiguous-posts', candidates: (hit.candidates || []).map((post) => postInfo(post)) }
+      }
+      if (hit.status === 'terminated') {
+        return { ok: false, reason: 'post-terminated', post: postInfo(hit.post) }
+      }
+      if (hit.status === 'hit') {
+        const owner = textOf(hit.post.ownerSessionId)
+        if (!owner) return { ok: false, reason: 'post-vacant', post: postInfo(hit.post) }
+        return {
+          ok: true,
+          sessionId: owner,
+          matchedBy: 'post',
+          target: `${hit.post.project}:${hit.post.name}`,
+          post: postInfo(hit.post),
+          online: rows.some((row) => row.info.id === owner),
+        }
+      }
     }
   }
 
+  // ③ 短号 / 片段：只在本轮活会话里找，唯一命中才收。
   const needle = target.toLowerCase()
   const byId = rows.filter((row) => {
     const id = String(row.info.id ?? '').toLowerCase()
@@ -867,26 +1027,13 @@ export function resolveModelSessionTarget(ctx, config, rawTarget) {
     return { ok: false, reason: 'ambiguous-session-id', candidates: byId.map((row) => row.info) }
   }
 
-  const byDomain = rows.filter((row) => labelMatches(row, domainPart, target))
-  if (byDomain.length === 1) {
-    return {
-      ok: true,
-      sessionId: byDomain[0].info.id,
-      matchedBy: 'index-label',
-      target,
-      hint: '该域无在任声明，本次按索引标注解析，建议补声明（claim_domain）。',
-    }
-  }
-  if (byDomain.length > 1) {
-    return { ok: false, reason: 'multiple-online-for-domain', candidates: byDomain.map((row) => row.info) }
-  }
   return {
     ok: false,
     reason: 'target-unresolved',
     candidates: rows.map((row) => row.info),
     hint:
-      `「${target}」既不是完整会话 id，也没有命中在任声明 / 在线会话。` +
-      `可写会话 id（session-<uuid> / sess-xxxxxxxx）或域键（项目:域 / 短名）。`,
+      `「${target}」既不是完整会话 id，也没有命中账本里的岗位 / 在线会话。` +
+      `可写会话 id（session-<uuid> / sess-xxxxxxxx）或岗位键（项目:岗位 / 短名）。`,
   }
 }
 
@@ -1193,11 +1340,11 @@ export async function sessionModelState(ctx, config, rawSession) {
 export function buildListModelsTool(ctx, config) {
   return tool(
     'list_models',
-    '**列出宿主当前可路由的模型目录**（v0.6.1 模型分派）。首选 `await ctx.sessionController.modelCatalog()`（**它是 async**；v0.6.1 修掉了 v0.6.0 少 await 导致 groups 恒空的 bug）；**groups 为空（或形状不认识）就退 `ctx.llm.listProviders()` + `listModels(provider)`**；两个来源都空 ⇒ 如实回 `{ok:true, source:"empty", groups:[], rawKeys:[…], note:"catalog-empty"}`（**不假装有内容**，rawKeys/attempts 供诊断）。`source` 如实写实际用了哪个来源（`sessionController.modelCatalog` / `llm` / `empty`）。可选 `session`：会话 id（`session-…` / `sess-…`）或域键（`项目:域` / 短名）——给了就额外读该会话的 `modelSelection` 投影（① `sessionController.projections({sessionId}, signal)`，活会话与存档会话都能读；② 退路＝活 Session 对象 + `sessionProjections.stateOf(session,"modelSelection")`），回执带 `session:{target,lastUsed,pending,source}`（`source:"sessionController.projections"` 那条路的 `pending` 是宿主 wire 视图的 `next`＝`pending ?? lastUsed`）；读不到就**不给 `session`**、改成如实报 `sessionRead:{ok:false,reason,tried,failures?}`，不报错。纯读：不改任何会话、不改全局默认。',
+    '**列出宿主当前可路由的模型目录**（v0.6.1 模型分派）。首选 `await ctx.sessionController.modelCatalog()`（**它是 async**；v0.6.1 修掉了 v0.6.0 少 await 导致 groups 恒空的 bug）；**groups 为空（或形状不认识）就退 `ctx.llm.listProviders()` + `listModels(provider)`**；两个来源都空 ⇒ 如实回 `{ok:true, source:"empty", groups:[], rawKeys:[…], note:"catalog-empty"}`（**不假装有内容**，rawKeys/attempts 供诊断）。`source` 如实写实际用了哪个来源（`sessionController.modelCatalog` / `llm` / `empty`）。可选 `session`：会话 id（`session-…` / `sess-…`）或岗位键（`项目:岗位` / 短名）——给了就额外读该会话的 `modelSelection` 投影（① `sessionController.projections({sessionId}, signal)`，活会话与存档会话都能读；② 退路＝活 Session 对象 + `sessionProjections.stateOf(session,"modelSelection")`），回执带 `session:{target,lastUsed,pending,source}`（`source:"sessionController.projections"` 那条路的 `pending` 是宿主 wire 视图的 `next`＝`pending ?? lastUsed`）；读不到就**不给 `session`**、改成如实报 `sessionRead:{ok:false,reason,tried,failures?}`，不报错。纯读：不改任何会话、不改全局默认。',
     {
       session: {
         type: 'string',
-        description: '可选：想看它当前模型选择的会话 id（session-… / sess-…，可短号）或域键（项目:域 / 短名）。不给＝只列目录。',
+        description: '可选：想看它当前模型选择的会话 id（session-… / sess-…，可短号）或岗位键（项目:岗位 / 短名）。不给＝只列目录。',
       },
     },
     async (args, exec) => {
@@ -1262,11 +1409,11 @@ export function buildListModelsTool(ctx, config) {
 export function buildSetModelTool(ctx, config) {
   return tool(
     'set_model',
-    '**改某个会话的模型（下一轮请求生效；跑着的 step 不换）**（v0.6.0 模型分派）。`target` 缺省＝调用者自己（拿不到调用者会话就报错要求显式传）；`target` 可写会话 id（`session-…` / `sess-…`）或域键（`项目:域` / 短名 ⇒ 走域名册解析成负责人会话）。执行顺序固定：**先记下宿主全局默认 → `selectModel` → 把全局默认恢复成刚记下的值**（`selectModel` 的副作用是在后台把这个选择写成全局默认）。回执如实写 `{ok, sessionId, target, applied:"next-request", previous, globalDefault:{before, after, restored}}`；恢复失败也照写 `restored:false` + 错误原因，绝不假装成功。传了 `reasoningEffort` 才一起传（不发明默认值）。`selectModel` 抛错时把宿主失败码原样带回（如 `session/writer-held`）。**子代理没有独立模型**（继承父会话实时路由），这里改不了它；本工具能改的只有会话级选择。宿主没有 `selectModel` ⇒ `{ok:false, reason:"api-unavailable"}`，不抛错。**目标是调用者自己时必须显式传 `allowSelf: true`**（否则回 `{ok:false, reason:"self-target-needs-allowSelf"}` 且一次服务都不调用）——改自己的模型会打断前缀缓存、让上下文重算，代价高，不默认允许。',
+    '**改某个会话的模型（下一轮请求生效；跑着的 step 不换）**（v0.6.0 模型分派）。`target` 缺省＝调用者自己（拿不到调用者会话就报错要求显式传）；`target` 可写会话 id（`session-…` / `sess-…`）或岗位键（`项目:岗位` / 短名 ⇒ 走在任声明册解析成负责人会话）。执行顺序固定：**先记下宿主全局默认 → `selectModel` → 把全局默认恢复成刚记下的值**（`selectModel` 的副作用是在后台把这个选择写成全局默认）。回执如实写 `{ok, sessionId, target, applied:"next-request", previous, globalDefault:{before, after, restored}}`；恢复失败也照写 `restored:false` + 错误原因，绝不假装成功。传了 `reasoningEffort` 才一起传（不发明默认值）。`selectModel` 抛错时把宿主失败码原样带回（如 `session/writer-held`）。**子代理没有独立模型**（继承父会话实时路由），这里改不了它；本工具能改的只有会话级选择。宿主没有 `selectModel` ⇒ `{ok:false, reason:"api-unavailable"}`，不抛错。**目标是调用者自己时必须显式传 `allowSelf: true`**（否则回 `{ok:false, reason:"self-target-needs-allowSelf"}` 且一次服务都不调用）——改自己的模型会打断前缀缓存、让上下文重算，代价高，不默认允许。',
     {
       target: {
         type: 'string',
-        description: '可选：会话 id（session-… / sess-…，可短号）或域键（项目:域 / 短名，解析到负责人会话）。不给＝调用者自己。',
+        description: '可选：会话 id（session-… / sess-…，可短号）或岗位键（项目:岗位 / 短名，解析到负责人会话）。不给＝调用者自己。',
       },
       provider: { type: 'string', description: '必填：provider id（见 list_models 的 groups[].provider）。' },
       model: { type: 'string', description: '必填：model id（见 list_models 的 groups[].models[].id）。' },
@@ -1307,7 +1454,7 @@ export function buildSetModelTool(ctx, config) {
               reason: 'target-unknown',
               requested,
               self,
-              hint: '没有传 target，也拿不到调用者自己的会话 id（exec.agent 缺失）⇒ 请显式传 target（会话 id 或域键）。',
+              hint: '没有传 target，也拿不到调用者自己的会话 id（exec.agent 缺失）⇒ 请显式传 target（会话 id 或岗位键）。',
             }
           }
         } else {
@@ -1490,27 +1637,167 @@ function briefTextOf(value) {
   return null
 }
 
+// --------------------------------------------------- G-07: identity booking + safe permissions
+
+/** 没有可用配置时的安全缺省权限档（v0.6.4 起代码缺省就是它；G-07 起「全盘写」永不缺省给）。 */
+export const FALLBACK_PERMISSION_PRESET = 'workspace-write'
+/** 唯一需要人明确选择的权限档：全盘写 + 免审批。 */
+export const DANGER_PERMISSION_PRESET = 'danger-full-access'
+
+/**
+ * 解析这次建会话到底给哪个权限档，并**如实标出来源**（G-07 第 2 条）：
+ *   · `args.permissionPreset` 给了具体档 ⇒ `source:'explicit'`（人/调用方显式选的）；
+ *   · 没给 ⇒ 部署配置 `config.domainSessionPreset`（`source:'default-config'`）；
+ *   · 部署配置也没给（或给的是 ``/none/keep/skip）⇒ `source:'fallback'` + `workspace-write`。
+ *
+ * **安全收紧**：部署配置里写 `danger-full-access` 也**不会**被自动采用——它必须由调用方显式传
+ * `permissionPreset:'danger-full-access'` 才生效（向导页里还要再勾一次二次确认）。否则一个
+ * "本机配置写死了全盘写" 会让每次后台建会话都默默拿到最高权限（G-07 实测就是这个形态）。
+ * 显式关掉（`''/none/keep/skip`）⇒ `preset:null`（不动宿主档），沿用 v0.3.3 语义。
+ * 永不抛；返回对象全是 JSON 安全值。
+ */
+export function resolveCreatePermission(args, config) {
+  const given = args ? args.permissionPreset : undefined
+  // 用「原始值」判「配置里明确关掉了这一步」：`''/none/keep/skip` 在 v0.3.3 起就是「不动宿主档」，
+  // 不能被安全缺省逻辑悄悄改成 workspace-write（那是仅适用于"没配"的兜底）。
+  const configuredProvided =
+    Boolean(config) && config.domainSessionPreset !== undefined && config.domainSessionPreset !== null
+  const rawConfigured = configuredProvided ? String(config.domainSessionPreset) : ''
+  const configured = rawConfigured.trim() || null
+  if (given !== undefined && given !== null) {
+    if (offSwitch(given)) {
+      return {
+        preset: null,
+        source: 'explicit',
+        configured,
+        requested: false,
+        danger: false,
+        reason: 'skipped-by-request',
+        notice: null,
+      }
+    }
+    const preset = String(given).trim()
+    return {
+      preset,
+      source: 'explicit',
+      configured,
+      requested: true,
+      danger: preset === DANGER_PERMISSION_PRESET,
+      reason: null,
+      notice:
+        preset === DANGER_PERMISSION_PRESET
+          ? 'danger-full-access = 全盘写 + 免审批：调用方**显式选择**了这个档（向导页里还要再勾一次二次确认）。'
+          : null,
+    }
+  }
+  if (configuredProvided && offSwitch(rawConfigured)) {
+    return {
+      preset: null,
+      source: 'default-config',
+      configured: rawConfigured,
+      requested: false,
+      danger: false,
+      reason: 'skipped-by-config',
+      notice: `部署配置 domainSessionPreset=${rawConfigured} 明确关掉了这一步 ⇒ 不动宿主默认档。`,
+    }
+  }
+  if (configured) {
+    if (configured === DANGER_PERMISSION_PRESET) {
+      return {
+        preset: FALLBACK_PERMISSION_PRESET,
+        source: 'fallback',
+        configured,
+        requested: true,
+        danger: false,
+        reason: null,
+        notice:
+          `部署配置 domainSessionPreset=${DANGER_PERMISSION_PRESET} **没有被自动采用**：全盘写必须显式选择` +
+          `（向导页里还要再勾一次二次确认）。本次按 ${FALLBACK_PERMISSION_PRESET} 设。`,
+      }
+    }
+    return {
+      preset: configured,
+      source: 'default-config',
+      configured,
+      requested: true,
+      danger: false,
+      reason: null,
+      notice: null,
+    }
+  }
+  return {
+    preset: FALLBACK_PERMISSION_PRESET,
+    source: 'fallback',
+    configured,
+    requested: true,
+    danger: false,
+    reason: null,
+    notice: null,
+  }
+}
+
+/** 权限来源的大白话（回执 hint 用；不改变 `permission.source` 的机器读值）。 */
+export function permissionSourceWords(source) {
+  if (source === 'explicit') return '你/调用方显式选的'
+  if (source === 'default-config') return '部署配置 domainSessionPreset 给的'
+  return '安全缺省（部署配置没给可用档、或给的是全盘写时不自动采用）'
+}
+
+/**
+ * G-07 第 1 条：把**刚建出来的**会话身份写进对应的那本账（同一把锁里读-改-写，复用
+ * registrations.js 的 `withDomainsLock` + `writeDomainsAtomic`，不造第二套写盘通道）：
+ *   · `layer='domain'` ⇒ `owners[key]`；
+ *   · `layer='project'|'system'` ⇒ `registrations[key]`。
+ *
+ * `force:true`（调用方传了 `allowExistingOwner:true`，换届向导就是这样）＝按既有 force 语义**接手**，
+ * 前任写进 `note` 留痕；**绝不静默覆盖**。检查在写之前读同一把锁里做（写与判断原子）。
+ * 回执形状固定（全是 JSON 安全值），`ok:false` 时带 `reason`/`error`/`hint`，调用方据此**绝不假装成功**。
+ */
+export function noBookingForCreatedSession(options = {}) {
+  const what = options && typeof options === 'object' ? options : {}
+  const layer = what.layer === 'system' || what.layer === 'project' ? what.layer : 'domain'
+  return {
+    book: layer === 'domain' ? 'owners' : 'registrations',
+    layer,
+    key: textOf(what.key) || null,
+    sessionId: textOf(what.sessionId) || null,
+    force: false,
+    ok: true, // 没有失败——这是我们**故意不做**
+    written: false,
+    deprecated: true,
+    conflict: false,
+    outcome: 'deprecated',
+    owner: null,
+    previousOwner: null,
+    reason: 'claim-deprecated',
+    error: null,
+    note:
+      'claim 已废弃：建会话只负责"把一条会话真的建出来"，**不记账、不改在任身份**。' +
+      '岗位属于账本（posts.json）：请在新会话里走 `claim`，或由具备覆盖权限的会话代认领。',
+  }
+}
+
 export function buildCreateSessionTool(ctx, config) {
   return tool(
     'create_domain_session',
-    '**开一个新的顶层会话（域会话）并把一条开工任务排进去**。走宿主服务 `ctx.sessionController.create()`（dsh-api-session-controller/lib/index.js:686-714：**只要给 cwd 就够**；不给 sessionId 时宿主自己生成 `session-<uuid>`）。v0.3.2 起让这条会话**抬眼可见**：① 先按 cwd 在宿主 Workspace 注册表里找一个**已存在**的工作区（`resolveByPath`，纯读、**绝不新建分组**），命中就传 `{workspaceId}`（宿主会把它挂进那个分组），未命中或拿不到注册表就退回 v0.3.1 的 `{cwd}`；② 建完再 `pinSession(sessionId)` 把它**置顶**到它所属分组最上方。找不到的排障顺序：那个分组若**折叠**就先点组名展开（折叠组一行都不渲染），再不行用左侧栏**搜索框输 cwd 的目录名**，或把排序方式切成「最近更新」。**本工具仍不能把它翻到前台**——宿主侧根本没有 Host→Renderer 导航通道，只能由人点一下那一条（或由渲染层客户端插件代点）。**v0.3.3 起建完还会顺手做两件事**（都能单独关掉，失败只影响那一步、不影响 `created`）：① 把沙箱/审批档设成 `permissionPreset`（不给＝用配置 `domainSessionPreset`，缺省 `workspace-write`——后台域会话无人值守不该卡在「等人点同意」，但要全盘写权限必须自己显式配 `danger-full-access`）；② 把标题设成 `title`（不给＝自动生成「[域] 2026-10-12 23:30 · 任务首句」，时间戳前置、≤80 字节；命名会 pin 标题、之后不再有 LLM 自动标题，对域会话无损失——它的首条消息是插件投递的，本来就不触发自动命名）。参数：`domain`（必填，`asr` 或 `项目:域`）、`task`（必填，要排给新会话的纯文本任务）、`brief?`（可选，**交接卡内容**：字符串或对象，≤2KB，落盘到 `<stateDir>/handoff/`；给了它、又没给 `task` ⇒ 任务自动变成固定短模板「核身份 → 只读这张卡 → 回报三行 → 本轮不改文件」；不给则自动从 PROJECT.md 的 §当前状态/§下一步 各前 3 条生成）、`project?`（短名 domain 时补项目；缺省用本会话 cwd 的目录名小写）、`cwd?`（新会话的工作目录；缺省用调用方会话的 cwd；相对路径会被宿主进程按自身 cwd 解析，建议给绝对路径）、`claim?`（默认 false；true = 建完把该域的「在任声明」指向新会话；**该域已有别的负责人时不覆盖**，如实回报冲突并给出换人办法）、`allowExistingOwner?`（默认 false；**v0.3.6 起：无论 claim 与否，本工具都会先读域名册**，回执常带 `existingOwner`（谁在任 / 是否在线 / 是否还在会话索引里）。该域**已有负责人**、你又没传 `claim:true`、也没传 `allowExistingOwner:true` ⇒ **不建会话**，回 `{created:false, reason=domain-already-owned, existingOwner, hint}`——这是为了防止同一个域起两条活会话并发改同一批文档（2026-10-12 docs 域事故）；传 `true` ＝ 明知已有负责人仍要再开一条，回执会带 `warning=domain-already-owned`，风险自负）、`pin?`（默认 **true**；`false` = 跳过置顶）、`permissionPreset?`（可选：建完立刻给这个会话设的权限档名，`read-only`／`workspace-write`／`danger-full-access`；`none`/`keep`/`skip`/空 ＝ 不动）、`title?`（可选：标题原文；`none`/`keep`/`skip`/空 ＝ 不命名）、`dryRun?`（默认 false；true 只回报"将会建哪个 cwd 的会话、排什么任务"、将设什么标题与权限档，**绝不真建**）、`agentPreset?`（可选，逐字透传给宿主的 `agentPreset`）。**v0.6.0 模型分派**：`model?`（`{provider, model, reasoningEffort?}`）＝建完立刻给新会话铺的模型（宿主 `create` 不收模型参数 ⇒ 建完调 `selectModel`）；不给＝用配置 `domainSessionModel`；都没有＝继承全局默认（保持旧行为）。铺模型同样是「先记全局默认 → 改 → 恢复」，回执带 `modelApplied:{ok, provider, model, source, error?}`；建会话本身失败时**一个模型都不改**。任何一步失败都**不抛错**，一律回报 `{created:false, reason}`。****v0.4.0 起「已暂停」｜v0.4.2 推广到四级**：目标被**任一级**按下（`scope` 取 `domain` / `session`（主＝单会话）/ `project` / `global`，**OR 叠加**）时**直接拒绝**：`created:false` / `reason=domain-paused`（冻结的历史字面量）/ `pausedScopes` / `pausedByScopes` / `scope` / `derivedState`，并且**绝不调用宿主 create**（`dryRun` 也一样，只报告"会被拒绝"）——暂停期间不新开、也不唤醒，这正是"暂停"的意义。判定**两端都查**：接收端（将新建的那个域键 / 它的项目 / 它的负责人会话 / global）＋发送端（本会话 / 本会话的项目 / global）。恢复后再建：`set_domain_state(scope=…, domain=…, state=active)`。暂停**不改在任身份**（声明册里 sessionId 不动），它与下面 F1 的「已有负责人」是两条**独立**的闸，本工具**先判暂停、再判负责人**。',
+    '**开一个新的顶层会话（负责人）并把一条开工任务排进去**。走宿主服务 `ctx.sessionController.create()`（dsh-api-session-controller/lib/index.js:686-714：**只要给 cwd 就够**；不给 sessionId 时宿主自己生成 `session-<uuid>`）。v0.3.2 起让这条会话**抬眼可见**：① 先按 cwd 在宿主 Workspace 注册表里找一个**已存在**的工作区（`resolveByPath`，纯读、**绝不新建分组**），命中就传 `{workspaceId}`（宿主会把它挂进那个分组），未命中或拿不到注册表就退回 v0.3.1 的 `{cwd}`；② 建完再 `pinSession(sessionId)` 把它**置顶**到它所属分组最上方（**v0.8.20 起这一步默认不做**：插件自动化建的会话全部抢占顶部位会让侧栏失去主次，只有显式 `pin:true` 才置顶）。找不到的排障顺序：那个分组若**折叠**就先点组名展开（折叠组一行都不渲染），再不行用左侧栏**搜索框输 cwd 的目录名**，或把排序方式切成「最近更新」。**本工具仍不能把它翻到前台**——宿主侧根本没有 Host→Renderer 导航通道，只能由人点一下那一条（或由渲染层客户端插件代点）。**v0.3.3 起建完还会顺手做两件事**（都能单独关掉，失败只影响那一步、不影响 `created`）：① 把沙箱/审批档设成 `permissionPreset`（不给＝部署配置 `domainSessionPreset`，没有配置就 `workspace-write`；回执的 `permission.source` 会写清 `explicit` / `default-config` / `fallback`。**G-07 安全收紧**：`danger-full-access` 永不被缺省采用，必须显式选择，向导页里还要再勾一次二次确认）；② 把标题设成 `title`（不给＝自动生成「[岗位] 2026-10-12 23:30 · 任务首句」，时间戳前置、≤80 字节；命名会 pin 标题、之后不再有 LLM 自动标题，对负责人无损失——它的首条消息是插件投递的，本来就不触发自动命名）。参数：`domain`（必填，`asr` 或 `项目:岗位`）、`task`（必填，要排给新会话的纯文本任务）、`brief?`（可选，**交接卡内容**：字符串或对象，≤2KB，落盘到 `<stateDir>/handoff/`；给了它、又没给 `task` ⇒ 任务自动变成固定短模板「核身份 → 只读这张卡 → 回报三行 → 本轮不改文件」；不给则自动从 PROJECT.md 的 §当前状态/§下一步 各前 3 条生成）、`project?`（短名 domain 时补项目；缺省用本会话 cwd 的目录名小写）、`cwd?`（新会话的工作目录；缺省用调用方会话的 cwd；相对路径会被宿主进程按自身 cwd 解析，建议给绝对路径）、`claim?`（**1.0 已废弃**：建会话**不记账、不改在任身份**，传了也不会让新会话得到岗位；回执的 `claim` 段会标 `deprecated:true / wrote:false` 并指路）、`pin?`（默认 **false**；`true` = 建完置顶）、`permissionPreset?`（可选：建完立刻给这个会话设的权限档名，`read-only`／`workspace-write`／`danger-full-access`；`none`/`keep`/`skip`/空 ＝ 不动）、`title?`（可选：标题原文；`none`/`keep`/`skip`/空 ＝ 不命名）、`dryRun?`（默认 false；true 只回报"将会建哪个 cwd 的会话、排什么任务"、将设什么标题与权限档，**绝不真建**）、`agentPreset?`（可选，逐字透传给宿主的 `agentPreset`）。**v0.6.0 模型分派**：`model?`（`{provider, model, reasoningEffort?}`）＝建完立刻给新会话铺的模型（宿主 `create` 不收模型参数 ⇒ 建完调 `selectModel`）；不给＝用配置 `domainSessionModel`；都没有＝继承全局默认（保持旧行为）。铺模型同样是「先记全局默认 → 改 → 恢复」，回执带 `modelApplied:{ok, provider, model, source, error?}`；建会话本身失败时**一个模型都不改**。任何一步失败都**不抛错**，一律回报 `{created:false, reason}`。****v0.4.0 起「已暂停」｜v0.4.2 推广到四级**：目标被**任一级**按下（`scope` 取 `domain` / `session`（主＝单会话）/ `project` / `global`，**OR 叠加**）时**直接拒绝**：`created:false` / `reason=domain-paused`（冻结的历史字面量）/ `pausedScopes` / `pausedByScopes` / `scope` / `derivedState`，并且**绝不调用宿主 create**（`dryRun` 也一样，只报告"会被拒绝"）——暂停期间不新开、也不唤醒，这正是"暂停"的意义。判定**两端都查**：接收端（将新建的那个岗位键 / 它的项目 / 它的负责人会话 / global）＋发送端（本会话 / 本会话的项目 / global）。恢复后再建：`set_domain_state(scope=…, domain=…, state=active)`。暂停**不改在任身份**（声明册里 sessionId 不动）。**1.0 起本工具不再判「已有负责人」**：岗位归谁只看 `posts.json`，建会话不改变它——拿岗走 `claim` / `handoff`。',
     {
       layer: {
         type: 'string',
         description:
-          "可选（v0.8.5）：这条会话属于哪一层 —— `domain`（默认，域会话）/ `project`（项目主会话）/ `system`（体系主会话）。" +
-          '**主会话换届必须显式传 layer**：域层写 owners、主会话层写 registrations，两本账不同。' +
+          "可选（v0.8.5）：这条会话属于哪一层 —— `domain`（默认，负责人）/ `project`（项目主会话）/ `system`（体系主会话）。" +
+          '**主会话换届必须显式传 layer**：岗位层写 owners、主会话层写 registrations，两本账不同。' +
           '不传＝`domain`，行为与以前逐字一致。',
       },
-      domain: { type: 'string', description: '域短名（asr）或「项目:域」（misas:asr）。layer=system 时用「项目:system」，layer=project 时用「项目:main」（都给短名也行，按层规整）。' },
-      task: { type: 'string', description: '要排给新会话的纯文本开工任务（以完整 v4 用户消息排进它的 inbox 并唤醒它开一轮）。v0.8.4 起插件会在它前面自动加一句**身份摘要**（「你是 `<项目>:<域>` 的负责人」或「你要接手它、当前在任 X」），原文一字不改跟在分隔线之后——新会话第一轮就知道自己是谁，不必先点 `/register`。**显式传 task 时以你给的为准**（`brief` 只负责把卡落盘，绝不覆盖它）。' },
+      domain: { type: 'string', description: '岗位短名（asr）或「项目:岗位」（misas:asr）。layer=system 时用「项目:system」，layer=project 时用「项目:main」（都给短名也行，按层规整）。' },
+      task: { type: 'string', description: '要排给新会话的纯文本开工任务（以完整 v4 用户消息排进它的 inbox 并唤醒它开一轮）。v0.8.4 起插件会在它前面自动加一句**身份摘要**（「你是 `<项目>:<岗位>` 的负责人」或「你要接手它、当前在任 X」），原文一字不改跟在分隔线之后——新会话第一轮就知道自己是谁，不必先点 `/register`。**显式传 task 时以你给的为准**（`brief` 只负责把卡落盘，绝不覆盖它）。' },
       brief: {
         description:
           '可选（v0.9.x「换届交接瘦身」）：**交接卡内容**——这是接任者**第一轮唯一需要读的材料**，≤2KB。' +
-          '给字符串就原样落盘；给对象就 JSON 化后落盘（超 2KB 按字节截断）。落盘到 `<stateDir>/handoff/<项目-域>.md`（同时写一份同名 .json 机器读版本）。' +
+          '给字符串就原样落盘；给对象就 JSON 化后落盘（超 2KB 按字节截断）。落盘到 `<stateDir>/handoff/<项目-岗位>.md`（同时写一份同名 .json 机器读版本）。' +
           '**传了 brief 又没传 task** ⇒ 开工任务自动变成固定短模板（≤300 字）：「核身份 → 只读这张卡 → 回报三行 → 本轮不改文件」；传了 task 则 task 优先，brief 只落盘。' +
           '**不传 brief 也不传 task** ⇒ 自动从 cwd 的 `PROJECT.md`（§当前状态 / §下一步 各前 3 条）生成卡并套用同一份短模板；`PROJECT.md` 读不到时才回 `missing-task`。' +
-          '卡片只写 `<stateDir>/handoff/`，不写 `_registry`、不写域名册；生成失败会如实回报并把任务退回老文案。',
+          '卡片只写 `<stateDir>/handoff/`，不写 `_registry`、不写在任声明册；生成失败会如实回报并把任务退回老文案。',
       },
       model: {
         type: 'object',
@@ -1522,22 +1809,34 @@ export function buildCreateSessionTool(ctx, config) {
         description:
           '可选（v0.6.0）：建完立刻给新会话铺的模型（宿主 create 不收模型参数 ⇒ 建完调 selectModel）。不给＝用配置 domainSessionModel；都没有＝继承全局默认（保持旧行为）。',
       },
-      project: { type: 'string', description: '可选：domain 为短名时用它补成「项目:域」；不给则取本会话 cwd 的目录名小写' },
+      project: { type: 'string', description: '可选：domain 为短名时用它补成「项目:岗位」；不给则取本会话 cwd 的目录名小写' },
       cwd: { type: 'string', description: '可选：新会话的工作目录；不给则用调用方会话的 cwd（建议绝对路径）' },
-      claim: { type: 'boolean', description: 'true = 建完把该域的在任声明指向新会话（已有别的负责人时不覆盖，只回报冲突）' },
-      allowExistingOwner: { type: 'boolean', description: '默认 false：该域已有负责人、又没传 claim:true 时**拒绝新建**（created:false / reason:domain-already-owned），避免同一个域起两条活会话互相覆盖。true = 明知已有负责人仍要再开一条（回执带 warning:domain-already-owned 与 existingOwner；风险：两条会话可能同时改同一批文档）。' },
-      pin: { type: 'boolean', description: '默认 true = 建完把新会话置顶到它所属分组的最上方（左侧栏抬眼可见）；false = 跳过置顶（不想多一条置顶行时用；用户可点该行「…」→取消置顶来撤销）。置顶失败不影响 created:true。' },
+      claim: {
+        type: 'boolean',
+        description:
+          '**已废弃（1.0）**：建会话**不记账、不改在任身份**，所以传 claim 不会让新会话得到岗位；' +
+          '回执的 `claim` 段会如实标 `deprecated:true / wrote:false` 并指路。' +
+          '要拿岗：空岗走 `claim` 工具，有人在岗走 `handoff`，**以 posts.json 为准**（`board` 可查）。',
+      },
+      /* 1.0（T16a-1）：`allowExistingOwner` 与 `retire` **已删除**。
+        理由：它们描述的是"建会话顺手接手 / 顺手把前任硬退役"，而 1.0 里换人走 `handoff`、
+        退役不是动作（岗位只有空/在岗/终结三态）。收下参数却不生效＝骗模型，比不提供更坏。 */
+      /* v0.8.20：默认**不置顶**（2026-10-26 用户反馈：插件自动化建出来的会话全部顶在最上面，
+         左侧栏会被这些"机器开的会话"挤满，反而找不到自己正在用的那几条）。
+         置顶是"抬眼可见"的手段，不是默认礼仪；要就显式传 true。 */
+      pin: { type: 'boolean', description: '默认 **false** = 不置顶（插件自动化建的会话不抢顶部位）；true = 建完把它置顶到所属分组最上方（左侧栏抬眼可见）。置顶失败不影响 created:true。' },
       dryRun: { type: 'boolean', description: 'true = 只回报将会建哪个 cwd 的会话、排什么任务，绝不真建（默认 false）' },
       agentPreset: { type: 'string', description: '可选：透传给宿主 sessionController.create 的 agentPreset（真实字段名就是 agentPreset，没有 preset 这个参数；不给则由宿主的默认 preset 决定）' },
-      permissionPreset: { type: 'string', description: "可选：建完立刻把这个会话的权限档设成它（部署里可用 read-only / workspace-write / danger-full-access）。不给＝用配置 domainSessionPreset（缺省 workspace-write；要全权须自己显式配置 danger-full-access）；给 ''/none/keep/skip ＝ 不动，保持宿主默认的 workspace-write+ask。" },
-      title: { type: 'string', description: '可选：新会话的标题原文（会被压成单行并截到 80 字节）。不给＝自动生成「[域] 2026-10-12 23:30 · 任务首句」（时间戳前置）；给 \'\'/none/keep/skip ＝ 不命名，保持宿主行为。' },
+      permissionPreset: { type: 'string', description: "可选：建完立刻把这个会话的权限档设成它（read-only / workspace-write / danger-full-access）。不给＝用配置 domainSessionPreset；部署配置也没有就按 workspace-write（回执的 permission.source 会写清是 explicit / default-config / fallback）。⚠️ G-07 起 `danger-full-access` 永不被**缺省**采用：部署配置里写它也不采用，必须由这里（或换届向导里勾选二次确认后）显式选择；给 ''/none/keep/skip ＝ 不动，保持宿主默认档。" },
+      permissionPresetConfirm: { type: 'boolean', description: '可选：`danger-full-access`（全盘写 + 免审批）的二次确认标记。换届向导会在页面上要求人再勾一次；工具侧显式传 permissionPreset=danger-full-access 本身就算一次明确选择，这里传 true 时回执会记 permission.confirmed=true。' },
+      title: { type: 'string', description: '可选：新会话的标题原文（会被压成单行并截到 80 字节）。不给＝自动生成「[岗位] 2026-10-12 23:30 · 任务首句」（时间戳前置）；给 \'\'/none/keep/skip ＝ 不命名，保持宿主行为。' },
     },
     async (args, exec) => {
       try {
         const self = describe(exec?.agent, emptyIndex())
         const rawDomain = String(args.domain ?? '').trim()
         if (!rawDomain) {
-          return { created: false, reason: 'missing-domain', hint: 'domain 必填：短名（asr）或「项目:域」（misas:asr）。', self }
+          return { created: false, reason: 'missing-domain', hint: 'domain 必填：短名（asr）或「项目:岗位」（misas:asr）。', self }
         }
         const task = String(args.task ?? '')
         // ── v0.9.x「换届交接瘦身」：`task` 仍然必填（建一条没有任务的空会话没有意义），但
@@ -1579,8 +1878,8 @@ export function buildCreateSessionTool(ctx, config) {
           modelSource = 'config'
         }
 
-        // ── v0.8.5：**层**。以前这个工具从骨子里只认「域」：参数表没有层、身份摘要说
-        // "你是 X 的负责人（域会话）"、认领只写 owners ⇒ 拿它做体系主换届时，新会话被告知去
+        // ── v0.8.5：**层**。以前这个工具从骨子里只认「岗位」：参数表没有层、身份摘要说
+        // "你是 X 的负责人（负责人）"、认领只写 owners ⇒ 拿它做体系主换届时，新会话被告知去
         // `/register domain tixiweihu:system`，也就永远拿不到 layer:'system'（拿不到 /pause global）。
         // 现在三层：domain（默认，行为不变）/ project / system（主会话层写 registrations）。
         const rawLayer = String(args.layer ?? '').trim().toLowerCase()
@@ -1601,152 +1900,80 @@ export function buildCreateSessionTool(ctx, config) {
         if (isMainLayer) split.domain = layer === 'system' ? 'system' : 'main'
 
         let project = split.project
-        let projectFrom = '参数 / 「项目:域」完整写法'
+        let projectFrom = '参数 / 「项目:岗位」完整写法'
         if (!project) {
-          // Same short-name rule as v0.2.0 claim_domain: basename of this session's cwd, lower-cased.
+          // Same short-name rule as v0.2.0 claim: basename of this session's cwd, lower-cased.
           project = projectFromCwd(self.cwd)
           projectFrom = '本会话 cwd 的目录名（小写）'
           if (!project) {
             return {
               created: false,
               reason: 'project-unknown',
-              hint: '域是短名，又推不出项目名（本会话 cwd 拿不到），请显式给 project 参数（或写「项目:域」）。',
+              hint: '岗位是短名，又推不出项目名（本会话 cwd 拿不到），请显式给 project 参数（或写「项目:岗位」）。',
               self,
             }
           }
         }
         const key = project + ':' + split.domain
 
-        // ── v0.3.6 F1：**无论 claim 与否，先读域名册**——「这个域已经有负责人」必须摆到台面上。
+        // ── v0.3.6 F1：**无论 claim 与否，先查「这个岗位已经有负责人」**，必须摆到台面上。
         // 依据：2026-10-12 给 docs 域开了第二条活会话，回执 created:true、零冲突提示，两条会话
         // 各改各的文档。旧行为只有 claim:true 才读域名册 ⇒ 不读就等于「根本不知情」。
-        // 全部是既有读取：loadIndex（= list_domain_sessions 用的那套会话索引）、loadDeclarations、
-        // isSessionOnline、liveTopLevel。不新建任何台账/接口。
+        // 2.0（T16 收尾）：这里只读两样**活着**的东西——loadIndex（会话索引）与账本 `posts.json`。
         const index = loadIndex(config.indexFile)
-        // ── F-04（鲁棒性审计 2026-10-23）：F1 闸必须 fail-closed。
-        // 旧行为：册子读不懂 ⇒ loadDeclarations 给"空册" ⇒ existingOwner=null ⇒ 闸看不见负责人，
-        // 静默放行第二条活会话（正是 2026-10-12 双活事故的形态）。现在先拒绝，dryRun 同样如实拒绝。
-        const ownersBook = readOwnersBook(config.domainsFile)
-        if (!ownersBook.ok) {
+        // ── 1.0（T17 收尾）：**「已有负责人」只读提示改读账本**（`posts.json` 是唯一真值）。
+        // 旧实现读 owners / registrations 两本旧账；断账之后那两本已经不是真值，读它只会给出第二个答案。
+        // ── F-04（鲁棒性审计 2026-10-23）：F1 闸的 fail-closed 也**换源**到账本。
+        // 账本读不懂 ⇒ 不知道这个岗位归谁 ⇒ 不做所有权判断、本次**不建会话**（dryRun 同样如实拒绝）。
+        // （旧行为是册子读不懂就放行第二条活会话——正是 2026-10-12 双活事故的形态。）
+        // 账本文件不存在＝正常空账本，不会拦住建会话（新装/迁移前都能建）。
+        const ledger = readBook(stateRoot(config.stateDir))
+        if (!ledger.ok) {
           warn(
-            `[${TRACE_ID}] 拒绝为 ${key} 新建会话：域名册读不懂（${ownersBook.file}）：${ownersBook.detail}` +
+            `[${TRACE_ID}] 拒绝为 ${key} 新建会话：账本读不懂（${ledger.file}）：${ledger.error}` +
               ` ⇒ 不做所有权判断，本次建会话数=0（dryRun=${args.dryRun === true}）。`,
           )
           const refusal = {
             created: false,
-            reason: 'domains-unreadable',
-            detail: ownersBook.detail,
+            reason: 'ledger-unreadable',
+            detail: ledger.error,
             key,
-            file: config.domainsFile,
+            file: ledger.file,
             self,
             hint:
-              '域名册读不懂（' + ownersBook.detail + '）⇒ **不做所有权判断，本次没有建会话**：册子坏掉时看不见在任负责人，放行就等于允许第二条活会话。' +
-              '请人工修好 ' + config.domainsFile + ' 再试；文件不存在＝正常空册，不会被这条拦住。',
+              '账本读不懂（' + ledger.error + '）⇒ **不做所有权判断，本次没有建会话**：不知道岗位归谁，' +
+              '就可能把第二条活会话建到同一个岗位上。请人工修好 ' + ledger.file + ' 再试；账本文件不存在＝正常空账本，不会被这条拦住。',
           }
           return args.dryRun === true ? { ...refusal, dryRun: true, refused: true } : refusal
         }
-        const declarations = ownersBook.book
-        const duties = dutyMap(declarations)
+        const book = ledger.book
+        // 在任表改为**统一出口**（1.0 起只读账本）：在线行与旧口径逐字同形，下面只用来判断"在不在线"。
+        const duties = dutiesOf(config)
         let rows = []
         try {
           rows = liveTopLevel(ctx, index, duties)
         } catch {
           rows = []
         }
-        // ── v0.8.5：主会话层的「已有负责人」在**注册册**里，不在 owners 里。
-        // 只查 owners 的话，体系主换届这道 F1 闸形同虚设（同域能静默开第二条主会话）。
-        let existingOwner = existingOwnerInfo(ctx, index, declarations, key, rows)
-        if (isMainLayer) {
-          const regRead = readRegistrations(config.domainsFile)
-          const regDoc = regRead && regRead.doc ? regRead.doc : null
-          const regEntry = regDoc && regDoc.registrations ? regDoc.registrations[key] : null
-          const regOwner = regEntry && regEntry.sessionId ? String(regEntry.sessionId) : null
-          existingOwner = regOwner
-            ? {
-                sessionId: regOwner,
-                key,
-                layer,
-                since: regEntry.since ?? null,
-                note: regEntry.note ?? null,
-                live: rows.some((row) => row && row.sessionId === regOwner),
-                inArchive: true,
-                source: 'registrations',
-              }
-            : null
-        }
-
-        // ── v0.4.0/v0.4.2：暂停拦截，**排在 F1 之前**——「暂停期间不新开、也不唤醒这个域」是更强的政策；
-        // 而且"目标已被按下"这个事实，比"这个域已经有负责人"更该挡在建会话前面。
-        // v0.4.2：查的是**四级 OR**——① 将新建的那个域键 ② 它的项目 ③ 它的负责人会话 ④ global，
-        // 再加上**发送端**（本会话 / 本会话的项目 / global）。只有经本插件按下（set_domain_state）才算；
-        // 状态文件读不到/读不懂一律当"没暂停"（降级，不拦，但会进 unresolved）。
-        const pauseEval = pausedTargetOf(config, declarations, key, { ctx, rows, self, index })
-        if (pauseEval.hits.length > 0) {
-          const facts = pausedFactsOf({
-            config,
-            declarations,
-            ctx,
-            rows,
-            evaluated: pauseEval,
-            domainKey: key,
-            fallbackKey: key,
-          })
-          warn(
-            `[${TRACE_ID_V042}] 拒绝为 ${key} 新建会话：被 ${facts.pausedScopes.join('+')} 压着` +
-              `（${pausedScopesWords(pauseEval.hits)}）⇒ 本次建会话数=0。`,
-          )
-          const refusal = {
-            created: false,
-            reason: 'domain-paused',
-            domain: facts.domain ?? key,
-            scope: facts.scope,
-            key,
-            derivedState: facts.derivedState,
-            online: facts.online,
-            paused: true,
-            pausedAt: facts.pausedAt,
-            pausedBy: facts.pausedBy,
-            pauseNote: facts.pauseNote,
-            matchedBy: facts.matchedBy,
-            pausedScopes: facts.pausedScopes,
-            pausedByScopes: facts.pausedByScopes,
-            pausedNotice: facts.pausedNotice,
-            ...(pauseEval.unresolved.length ? { unresolved: pauseEval.unresolved } : {}),
-            existingOwner,
-            pending: loadInbox(config.stateDir, key).pending,
-            hint: pausedCreateHint({ ...facts, key, state: facts.derivedState, pausedHits: pauseEval.hits }),
-            self,
-          }
-          return args.dryRun === true ? { ...refusal, dryRun: true, refused: true } : refusal
-        }
-
+        // ── 1.0（T17 收尾）：这个岗位在账本里归谁？`项目:岗位`（含 `项目:system` / `项目:main`）同一个解析。
+        // **只做只读提示，不据此拒绝**：1.0 建会话不记账，防"同一岗位两条活会话"的职责在 `claim`
+        // （账本里岗位有人就认领不到，那是唯一入口）。空岗（ownerSessionId 为空）不算"已有负责人"。
+        const ledgerPostLookup = resolvePostByLedger(book, key)
+        const ledgerOwner =
+          ledgerPostLookup.status === 'hit' ? String(ledgerPostLookup.post?.ownerSessionId ?? '').trim() : ''
+        const legacySitting = ledgerOwner
+          ? {
+              key: ledgerPostLookup.post.postId ?? key,
+              sessionId: ledgerOwner,
+              live: rows.some((row) => String(row?.info?.id ?? '') === ledgerOwner),
+              inArchive: true,
+              since: ledgerPostLookup.post.since ?? null,
+              source: 'ledger',
+              note: '这是账本（posts.json）里记的现任负责人；本工具只做只读提示，不据此拒绝、也不改它（要看全貌用 `board`）。',
+            }
+          : null
+        const ownership = { existingOwner: null, ...(legacySitting ? { legacyOwner: legacySitting } : {}) }
         const claimRequested = args.claim === true
-        const allowExistingOwner = args.allowExistingOwner === true
-        const overrideWarning = existingOwner && allowExistingOwner ? 'domain-already-owned' : null
-
-        if (existingOwner && !claimRequested && !allowExistingOwner) {
-          // 拒绝「静默换届」：**绝不建会话**（dryRun 也一样，只报告「会被拒绝」）。
-          warn(
-            `[${TRACE_ID}] 拒绝为 ${key} 新建会话：该域已有负责人 ${existingOwner.sessionId}` +
-              `（在线=${existingOwner.live}，在档=${existingOwner.inArchive}）；` +
-              `调用方没传 claim / allowExistingOwner ⇒ 本次建会话数=0。`,
-          )
-          const refusal = {
-            created: false,
-            reason: 'domain-already-owned',
-            existingOwner,
-            hint: domainAlreadyOwnedHint(key, existingOwner),
-            self,
-          }
-          return args.dryRun === true ? { ...refusal, dryRun: true, refused: true } : refusal
-        }
-        if (overrideWarning) {
-          warn(
-            `[${TRACE_ID}] 放行覆盖：${key} 已有负责人 ${existingOwner.sessionId}` +
-              `（在线=${existingOwner.live}），调用方传了 allowExistingOwner=true ⇒ 照建（不接管声明）。`,
-          )
-        }
-        const ownership = { existingOwner, ...(overrideWarning ? { warning: overrideWarning } : {}) }
         const cwd = String(args.cwd ?? self.cwd ?? '').trim()
         if (!cwd) {
           return {
@@ -1766,24 +1993,26 @@ export function buildCreateSessionTool(ctx, config) {
         const cwdRequest = { cwd, ...presetPart }
 
         const replyKey = self.id ?? ''
-        // ── v0.8.4：身份随开工任务一起去。新会话的域身份只存在域名册里，它自己看不见——
-        // 不带这一句，它第一轮就得先猜"我是不是负责人"，或者等人点一次 `/register`。
-        // 这一句在**建会话之前**就定（只用 existingOwner + claim 请求），所以 dryRun 预览的也是真实文本；
-        // 原文 task 一字不动放在分隔线之后（标题仍按原文首行算，调用点在本段之前）。
-        const layerWordOf = (value) => (value === 'system' ? '体系主会话' : value === 'project' ? '项目主会话' : '域会话')
-        const identityHeader = isMainLayer
-          ? args.claim === true && !(existingOwner && existingOwner.sessionId)
-            ? `你是 \`${key}\` 的**${layerWordOf(layer)}**。本次建会话时已写入注册册的 \`registrations\` 节；裸跑 \`/register\` 可核对。`
-            : existingOwner && existingOwner.sessionId
-              ? `你是 \`${key}\` 的**${layerWordOf(layer)}**；本次建会话时接手自 ${existingOwner.sessionId}（已写进 note 留痕）。` +
-                `裸跑 \`/register\` 可核对。⚠️ 前任不会自动退役：要它退下来，需要人在它窗口里执行 \`/retire\`。`
-              : `你是 \`${key}\` 的**${layerWordOf(layer)}**。本次建会话时**没有**写注册册（调用方没传 claim）；` +
-                `裸跑 \`/register\` 看身份，要登记就 \`/register ${layer}\`。`
-          : args.claim === true && !(existingOwner && existingOwner.sessionId)
-            ? `你是 \`${key}\` 的负责人（域会话）。本次建会话时已认领，域名册会把该域指向本会话；裸跑 \`/register\` 可核对。`
-            : existingOwner && existingOwner.sessionId
-              ? `你要接手的是 \`${key}\`；该域当前在任 ${existingOwner.sessionId}，本次**没有**认领它。先裸跑 \`/register\` 核对身份，要正式接任就 \`/register domain ${key} takeover\`。`
-              : `你被指派到 \`${key}\`。本次**没有**认领它的在任声明；先裸跑 \`/register\` 看身份，要接任就 \`/register domain ${key}\`。`
+        // ── 1.0（T16a-1 断账）：**这是新会话听到的第一句真话**，必须与"建会话不记账"一致。
+        // 旧文案写「本次建会话时已把 owners 记到本会话」——在建完不再记账之后那就是**假话**，
+        // 而且是会让人（和模型）按负责人口吻行事的那种假话：新会话以为自己有岗，账本里却没有它，
+        // 权限判成 none、它却按负责人说话。两种语境分开说：
+        //   ① 带交接卡 / `brief`（/handoff 的 prepare 用它）⇒ 你是接任者，但岗位**此刻仍归**现任；
+        //   ② 裸建会话 ⇒ 你此刻**没有岗位**，要岗得自己 claim、或等人 handoff。
+        const layerWordOf = (value) => (value === 'system' ? '体系主会话' : value === 'project' ? '项目主会话' : '负责人')
+        const cardExpected = briefText !== null || !task.trim()
+        // ── 1.0（T16a-1）时序中立：首句**不许断言一个几秒后就可能失效的时序事实**。
+        // 曾经的写法是「你是接任者，岗位此刻仍归现任，要等交接确认后才转给你」——
+        // 但编排的步骤是 prepare → card → ack → confirm → swap → broadcast，ack/confirm 目前是 skipped，
+        // 所以新会话**被唤醒时 swap 通常已经执行完毕**。它读到"你还不是负责人、等确认"，
+        // 很可能就原地等一个**永远不会来的确认**——而 `board` 里它早就是负责人了。
+        // 这种坏法是**静默**的：交接全绿、owner 换了、账也对，就是没人干活。
+        // 所以改成：给判断方法（board）+ 给行动指令（是你 ⇒ 直接开工；不是你 ⇒ 等消息）。
+        const identityHeader = cardExpected
+          ? // 文案实现只有一处：successorBrief()（见 successor-text.js 的注释：这句话分叉过两次）。
+            successorBrief({ key })
+          : `你此刻**没有岗位**。建会话不等于得岗：要接 \`${key}\`——空岗走 \`claim\`，有人在岗走 \`handoff\`。` +
+            `岗位归谁**以 posts.json 为准**，可用 \`board\` 查。`
         // ── v0.9.x「换届交接瘦身」：开工任务配一张 ≤2KB 的交接卡（接任者第一轮**只读它**）。
         // 三条来路：① 显式 `brief` ⇒ 用它当卡内容；② 既没 task 也没 brief ⇒ 从 PROJECT.md 自动生成；
         // ③ 显式 `task` ⇒ **不生成、不覆盖**（调用方自己控制文案，例如 /handoff 已经生成过卡）。
@@ -1844,9 +2073,9 @@ export function buildCreateSessionTool(ctx, config) {
           text: `${identityHeader}\n\n---\n\n${taskText}`,
           replyKey,
           mode: 'followup',
-          label: isMainLayer ? `${layerWordOf(layer)}交接任务` : '域会话开工任务',
+          label: isMainLayer ? `${layerWordOf(layer)}交接任务` : '负责人开工任务',
         })
-        const claimNote = `由 ${self.id ?? '未知会话'} 建会话时认领`
+        const claimNote = `由 ${self.id ?? '未知会话'} 建会话（1.0：不记账）`
 
         // ── v0.3.2 step 1: which EXISTING workspace owns this cwd? Pure read, zero side effects.
         // A miss (or no registry at all) is the normal v0.3.1 path, not an error.
@@ -1881,15 +2110,14 @@ export function buildCreateSessionTool(ctx, config) {
         const searchHint = `在左侧栏搜索框输入 ${dirLabelOf(cwd)}（或把排序方式切成「最近更新」）`
 
         // ── v0.3.3: 建完之后要做的两件事，先纯计算出「想要什么」，dryRun 也报同一份值。
-        const rawPreset =
-          args.permissionPreset === undefined || args.permissionPreset === null
-            ? config.domainSessionPreset
-            : args.permissionPreset
-        const presetWanted = offSwitch(rawPreset) ? null : String(rawPreset).trim()
+        // G-07：权限档由 resolveCreatePermission 统一解析（explicit / default-config / fallback），
+        // 并且 **danger-full-access 永不被缺省采用** —— 部署配置写它也一样（见该函数注释）。
+        const permissionPlan = resolveCreatePermission(args, config)
+        const presetWanted = permissionPlan.preset
         const titleWanted =
           args.title === undefined || args.title === null
             ? isMainLayer
-              // 主会话层的默认标题不写「[system]」——那是域的形状，侧栏里看不出它是体系主/项目主。
+              // 主会话层的默认标题不写「[system]」——那是岗位的形状，侧栏里看不出它是体系主/项目主。
               ? mainLayerTitle(layer, taskText, new Date())
               : domainSessionTitle(split.domain, taskText, new Date())
             : offSwitch(args.title)
@@ -1898,7 +2126,6 @@ export function buildCreateSessionTool(ctx, config) {
 
         if (args.dryRun === true) {
           // Rehearsal: never touches sessionController, never writes the declaration book.
-          const sitting = declarations.byKey.get(key.toLowerCase()) || null
           return {
             created: false,
             dryRun: true,
@@ -1916,13 +2143,23 @@ export function buildCreateSessionTool(ctx, config) {
                   : { requested: true, id: workspaceId, title: workspaceTitle, lookup: wsLookup.lookup },
               sessionId: '（由宿主自动生成：session-<uuid>）',
             },
-            wouldPin: args.pin === false ? { requested: false } : { requested: true },
+            wouldPin: args.pin === true ? { requested: true } : { requested: false },
             wouldDeliver: { mode: 'followup', envelope },
-            wouldClaim:
-              args.claim === true
-                ? { requested: true, key, ownerSessionId: '（新会话）', sittingOwner: sitting ? declarationInfo(sitting, declarations) : null }
-                : { requested: false },
-            wouldSetPermission: { requested: presetWanted !== null, preset: presetWanted },
+            // ── 1.0（T16a-1 断账）：演练里**不再预览一个不会发生的行为**。
+            // 旧版这里报 wouldBook:{book:'owners', outcome:'claimed'}、wouldClaim:{ownerSessionId:'（新会话）'}，
+            // 那是在描述"建完把身份写到新会话"——断账之后那件事**不会发生**。预览说谎比不预览更坏。
+            wouldBook: {
+              removed: true,
+              reason: '1.0 建会话不记账：岗位不随会话到手，认领走 `claim`、换人走 `handoff`（以 posts.json 为准）。',
+            },
+            ...(legacySitting ? { wouldLegacy: { note: legacySitting.note, legacyOwner: legacySitting } } : {}),
+            wouldSetPermission: {
+              requested: presetWanted !== null,
+              preset: presetWanted,
+              source: permissionPlan.source,
+              configured: permissionPlan.configured,
+              ...(permissionPlan.notice ? { notice: permissionPlan.notice } : {}),
+            },
             wouldSetModel: {
               requested: modelWanted !== null,
               source: modelSource,
@@ -1934,7 +2171,7 @@ export function buildCreateSessionTool(ctx, config) {
             // v0.9.x：演练里卡是"只算不写"（written:false），但路径/字节数都是真的。
             ...(handoffCardReport ? { handoffCard: handoffCardReport } : {}),
             self,
-            note: '演练：没有建会话、没有排任务、没有动域名册。',
+            note: '演练：没有建会话、没有排任务、没有动在任声明册。',
           }
         }
 
@@ -2017,6 +2254,18 @@ export function buildCreateSessionTool(ctx, config) {
           }
         }
 
+        // ── 1.0（T16a-1 断账）：**建会话不再记账**。
+        // 岗位是独立于会话的实体：这个工具只负责"把一条会话真的在宿主里建出来"，认领是 `claim` 的事。
+        // 以前这里写 owners / registrations（`claim:true` 更是直接改在任声明）⇒ 同一件事会有两个答案
+        // （posts.json 一个、旧两本账另一个）。现在**一律不写**，并且**不许静默收下 claim:true**：
+        // 回执的 claim 段会明说"已废弃、没记、请走 claim"。拒绝路径零写盘这条纪律在这里同样成立。
+        const booking = noBookingForCreatedSession({ layer, key, sessionId })
+
+        // ── 1.0（T16a-1）：**"接手即退役前任"这段已删除**。
+        // 退役在 1.0 里不是动作（岗位只有空 / 在岗 / 终结三态），换人走 `handoff`；
+        // 建会话更不该顺手把别人的会话停掉。回执也不再带 `retire` / `retired` 两个键——
+        // 收下参数却永远不生效，比不提供更坏（体系主 2026-11-02 明确否掉）。
+
         // ── v0.6.0: 建完立刻铺模型（同一套「先记全局默认 → selectModel → 恢复」）。创建本身
         // 失败时根本走不到这里；这一步失败只影响 modelApplied，不影响 created。
         let modelApplied = null
@@ -2050,7 +2299,7 @@ export function buildCreateSessionTool(ctx, config) {
         // a workspace (dsh-workspace/lib/index.js:576-587), which is why this also runs on the
         // ungrouped fallback path. A failure here NEVER downgrades created:true - it only changes
         // the hint, honoring the "created is created" contract.
-        const pinRequested = args.pin !== false
+        const pinRequested = args.pin === true          // v0.8.20：默认不置顶（见参数描述）
         let pinned
         if (!pinRequested) {
           pinned = { ok: false, reason: 'skipped-by-request' }
@@ -2068,12 +2317,29 @@ export function buildCreateSessionTool(ctx, config) {
           }
         }
 
-        // ── v0.3.3 step 6: 放开权限档。后台域会话无人值守，留在部署默认的 workspace-write + ask
+        // ── v0.3.3 step 6: 放开权限档。后台负责人无人值守，留在部署默认的 workspace-write + ask
         // 会卡在「等一个人点同意」；set() 只写这个会话的一条 permission/preset 事件并把
         // sandbox/approval 两个开关一起落定，**不动用户的全局默认**。resolve 先跑一次：未知名字
         // 在写任何东西之前就抛，不会留下半套开关。
         const liveSession = sessionOf(agent)
-        const permission = { requested: presetWanted !== null, preset: presetWanted }
+        // G-07：回执必须能看出「这个权限是你选的还是缺省给的」——`source` 就是那个机器读字段：
+        // explicit（调用方/人显式选的）/ default-config（部署配置给的）/ fallback（安全缺省）。
+        const permission = {
+          requested: presetWanted !== null,
+          preset: presetWanted,
+          source: permissionPlan.source,
+          configured: permissionPlan.configured,
+        }
+        if (presetWanted === DANGER_PERMISSION_PRESET) {
+          permission.danger = true
+          permission.confirmed = args.permissionPresetConfirm === true
+          if (!permission.confirmed) {
+            permission.warning =
+              'danger-full-access（全盘写 + 免审批）是**显式选择**的：工具调用里传这个档本身算一次明确选择；' +
+              '换届向导要求人在页面上再勾一次二次确认。'
+          }
+        }
+        if (permissionPlan.notice) permission.notice = permissionPlan.notice
         if (presetWanted === null) {
           permission.reason = 'skipped-by-request'
         } else if (!liveSession) {
@@ -2122,7 +2388,7 @@ export function buildCreateSessionTool(ctx, config) {
           }
         }
 
-        // Enqueue the startup task with the SAME v4 shape send_to_domain uses (one builder only).
+        // Enqueue the startup task with the SAME v4 shape send uses (one builder only).
         let scheduled
         if (!agent) {
           scheduled = {
@@ -2142,45 +2408,20 @@ export function buildCreateSessionTool(ctx, config) {
           }
         }
 
-        let claim = { requested: args.claim === true, performed: false }
-        if (args.claim === true && isMainLayer) {
-          // 主会话层写**注册册**（不写 owners）——这是 identityOf 判定 layer:'system'/'project' 的唯一来源。
-          // 只有调用方明确 allowExistingOwner（＝`/handoff` 那种"明知有人在任仍要交接"）才覆盖，
-          // 覆盖时 upsertRegistration 会把前任写进 note 留痕。
-          const written = upsertRegistration(
-            config.domainsFile,
-            { key, layer, project, sessionId, note: claimNote },
-            { force: allowExistingOwner === true, by: self.id ?? null },
-          )
-          claim = { requested: true, layer, ...written }
-          if (written.conflict) {
-            const holderShort = shortId(written.owner?.sessionId) || written.owner?.sessionId || '（未记录）'
-            claim.hint =
-              `该键已有在任负责人 ${holderShort}，本次没有覆盖。要让**新会话 ${short}** 接手：` +
-              `① 让在任方自己在窗口里执行 \`/retire\`，再重跑本工具；② 或重跑时传 allowExistingOwner:true（＝强制接手，前任写进 note 留痕）。`
-          }
-        } else if (args.claim === true) {
-          const result = declareNewOwner(config.domainsFile, {
-            key,
-            project,
-            domain: split.domain,
-            ownerSessionId: sessionId,
-            note: claimNote,
-          })
-          claim = { requested: true, ...result }
-          if (result.outcome === 'conflict') {
-            const holderShort = shortId(result.holder?.sessionId) || result.holder?.sessionId || '（未记录）'
-            claim.hint =
-              `该域已有在任负责人 ${holderShort}，本次没有覆盖任何东西。要让**新会话 ${short}** 当负责人：` +
-              `① 让在任方自己 release_domain，然后重跑本工具（claim:true）；` +
-              `② 或直接用 CLI 指向新会话：node ${ownerCliRef(config)} claim ${split.domain} --session ${sessionId} --project ${project} --force` +
-              `（--force 才交接，旧负责人会写进 note 留痕）。`
-          }
+        // ── 1.0（T16a-1 断账）：`claim` 段只做一件事——把"这个能力已经废弃"说清楚。
+        // 不许静默收下 `claim:true` 然后什么都不做：那是最坏的中间态（调用者以为身份已经转过去了）。
+        const claim = {
+          requested: claimRequested,
+          deprecated: true,
+          wrote: false,
+          book: booking.book,
+          key,
+          note: booking.note,
         }
 
         const observed = agent ? describe(agent, emptyIndex()) : null
         const taskLine = scheduled.ok
-          ? `开工任务已排进去（将被唤醒开始干活）；它回话用 send_to_domain，target=${replyKey}。`
+          ? `开工任务已排进去（将被唤醒开始干活）；它回话用 send，target=${replyKey}。`
           : `但开工任务没排进去（见 scheduled.reason）。`
         // v0.9.x：卡的情况必须说清楚——人要知道"接任者第一轮只会读那一个文件"。
         const cardLine = !handoffCardReport
@@ -2199,13 +2440,20 @@ export function buildCreateSessionTool(ctx, config) {
                 : `这条 cwd 没有已存在的工作区分组（lookup=${workspaceInfo.lookup}），按 v0.3.1 的行为只给 cwd 建，没有入组。`
         const pinLine = pinned.ok
           ? `已把它置顶到《${groupLine}》的最上方（置顶会即时推给已打开的侧栏，不用刷新）。⚠️ 若那个分组是**折叠**的，请先点一下组名展开——折叠的分组一行都不渲染；展开后它在第 1 行（每个分组只渲染 5 条空闲行，砍的是第 6 条往后，砍不到它）。`
-          : `置顶没做成（${pinned.reason}）⇒ 它不会排在分组最上方；找不到时${searchHint}。`
+          : pinned.reason === 'skipped-by-request'
+            ? '按默认**没有置顶**（插件建的会话不抢顶部位）；要置顶就在左侧栏点那一行「…」手动置顶。'
+            : `置顶没做成（${pinned.reason}）⇒ 它不会排在分组最上方；找不到时${searchHint}。`
         const permissionLine =
           permission.ok === true
-            ? `权限档已设成 ${permission.preset}（只写这个会话的档，没动你的全局默认）。`
+            ? `权限档已设成 ${permission.preset}（来源：${permissionSourceWords(permission.source)}${permission.source === 'explicit' ? '' : '，不是你手选的'}；只写这个会话的档，没动你的全局默认）。` +
+              (permission.notice ? `⚠️ ${permission.notice}` : '')
             : permission.requested
               ? `⚠️ 权限档没设成（${permission.reason}）⇒ 它仍留在宿主默认档（workspace-write + ask）；后台无人值守时被拦可能卡住或失败关闭。`
               : `权限档按要求没动（保持宿主默认）。`
+        // 1.0（T16a-1 断账）：这一行专门回答「建完会话，岗位归谁了」——答案是"没归谁，去 claim"。
+        const bookingLine =
+          `1.0 起**建会话不记账**：岗位不随会话自动到手（\`claim\` 已废弃）。` +
+          `新会话要拿岗，得在它里面走 \`claim ${key ? `（${key}）` : ''}\`，或由具备覆盖权限的会话代认领。`
         const titledLine =
           titled.ok === true
             ? `标题已设为「${titled.title}」。`
@@ -2247,17 +2495,20 @@ export function buildCreateSessionTool(ctx, config) {
           // v0.8.4：随开工任务一起发出去的身份摘要（原文 task 在它之后，一字未改）。
           taskIdentity: identityHeader,
           claim,
+          // 1.0：`retire` / `retired` 两个键已删除（建会话不再顺手退役任何人）。
+          // 建会话的记账结果固定是"没记"——保留 booking 是为了让回执形状稳定，且把原因说死。
+          booking,
           ...ownership,
           self,
           hint:
-            `新会话 ${sessionId}（短号 ${short}）已建好，工作目录 ${cwd}，域 ${key}。` +
+            `新会话 ${sessionId}（短号 ${short}）已建好，工作目录 ${cwd}，岗位 ${key}。` +
+            bookingLine +
             workspaceLine +
             pinLine +
             permissionLine +
             titledLine +
             modelLine +
             cardLine +
-            (overrideWarning ? domainOwnedOverrideHint(key, existingOwner) : '') +
             `请到左侧会话列表点开 ${short} 那一条（本工具不会把它翻到前台：宿主侧没有 Host→Renderer 导航通道，只能人点一下，或由渲染层客户端插件代点）。` +
             taskLine,
         }

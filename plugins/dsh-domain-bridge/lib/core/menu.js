@@ -6,18 +6,19 @@
  *   POST /api/dsh-domain-bridge/menu  {command, sessionId} -> {ok, options:[...]}
  *   POST /api/dsh-domain-bridge/run   {command, sessionId, input} -> {ok, kind, text}
  *
- * The menu is computed HOST-side from the same governance data the commands read (registrations /
- * owners / cwd), so the popup never invents state. A choice is executed by calling the very same
- * command definition — one implementation, two entry points.
+ * The menu is computed HOST-side from the same governance data the commands read (the ledger's duty
+ * table via `dutiesOf` / the cwd), so the popup never invents state. A choice is executed by calling
+ * the very same command definition — one implementation, two entry points.
  */
 
-import { readRegistrations, identityOf, projectOfCwd } from './registrations.js'
-import { loadDeclarations } from './declaration.js'
-import { loadDomainStates } from './pause.js'
+import { dutiesOf, projectOfCwd } from './identity.js'
+import { dutyVerdictOf } from './shared.js'
 import { callerCwd } from './commands.js'
 import { wizardData, wizardHtml, runWizard } from './wizard.js'
 import { buildStateSnapshot } from './state.js'
+import { buildUiOpenPayload } from './ui-open.js'
 import { warn } from './tools.js'
+import { commandRetireGate } from './retire.js'
 
 const ROUTE_PREFIX = '/api/dsh-domain-bridge'
 
@@ -47,27 +48,70 @@ function shortId(value) {
   return text.startsWith('session-') ? `sess-${text.slice(8, 16)}` : text || '(未知)'
 }
 
-function ownerOfKey(declarations, key) {
-  const rows = Array.isArray(declarations) ? declarations : []
-  const row = rows.find((item) => item && item.key === key)
-  return row ? row.sessionId : null
+/** 层序：体系 → 项目 → 岗位 → 未知殿后（与旧 `identityOf()` 的 `compareRows` 同一口径），层内按 key。 */
+const LAYER_RANK = { system: 0, project: 1, domain: 2 }
+
+function compareDutyRow(a, b) {
+  const ra = LAYER_RANK[a.layer] ?? 9
+  const rb = LAYER_RANK[b.layer] ?? 9
+  if (ra !== rb) return ra - rb
+  return String(a.key).localeCompare(String(b.key))
 }
 
-function declarationRows(domainsFile) {
-  const loaded = loadDeclarations(domainsFile)
-  return loaded && Array.isArray(loaded.entries) ? loaded.entries : []
+/**
+ * 菜单要的身份视图 —— **只读 `dutiesOf(config)`**：账本 `posts.json` 是唯一真值，旧册只在迁移窗口里
+ * 由 `dutiesOf` 内部兜底。
+ *
+ * 为什么不再直接读 `domains.json`（`readRegistrations` / `identityOf` / `loadDeclarations`）：两本账
+ * 早会不同步，直接读旧册给出的是**错答案**（`/release` 曾因此退错人）；1.0 起身份只有一个读出口。
+ * 这里的在任判定交给 `dutyVerdictOf()`（与工具回执同一份），菜单里的「我是谁」不会和回执打架。
+ *
+ * 返回：
+ *   · `domains`  所有会话的**岗位层**行（菜单列表/交出/退役只看岗位层；体系/项目主会话另有两行）；
+ *   · `mine`     这个会话自己的岗位层行；
+ *   · `byKey`    `项目:岗位名` → 行（判「谁在任这个键」用，等价于旧 `registrations[key]` 的味道）；
+ *   · `identity` 与旧 `identityOf(doc, sessionId)` 同形状（`roles` / `systemMain` / `projectMains`）——
+ *                GUI 契约只加不改，所以字段名一个都不动。
+ */
+function dutyIndex(config, sessionId) {
+  const book = dutiesOf(config)
+  const all = []
+  for (const rows of book.values()) {
+    if (Array.isArray(rows)) all.push(...rows)
+  }
+  all.sort(compareDutyRow)
+
+  const id = String(sessionId ?? '').trim()
+  const own = id ? all.filter((row) => String(row.sessionId ?? '') === id) : []
+  const verdict = dutyVerdictOf(own)
+  const roles = verdict.dutyMatches.map(({ layer, key, project, domain }) => ({ layer, key, project, domain }))
+  const projectMains = []
+  for (const role of roles) {
+    if (role.layer !== 'project') continue
+    const project = String(role.project ?? '').trim().toLowerCase()
+    if (project && !projectMains.includes(project)) projectMains.push(project)
+  }
+  const byKey = new Map()
+  for (const row of all) byKey.set(row.key, row)
+  const domainsOnly = (rows) => rows.filter((row) => (row.layer || 'domain') === 'domain')
+  return {
+    domains: domainsOnly(all),
+    mine: domainsOnly(own),
+    byKey,
+    identity: { roles, systemMain: verdict.dutyLayers.includes('system'), projectMains },
+  }
 }
 
 /** One menu: {ok, options:[{id,label,detail,badge,active,group,confirmation}]} */
 export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   const config = deps.config
-  const read = readRegistrations(config.domainsFile)
-  const doc = read.doc || { registrations: {}, owners: {} }
-  const identity = identityOf(doc, sessionId)
   const project = projectOfCwd(cwd)
   const projectName = project && project.project ? project.project : null
-  const domains = declarationRows(config.domainsFile)
-  const registrations = doc.registrations || {}
+  // 身份/在任表只有一个出口：dutiesOf(config)（账本优先；旧册只在迁移窗口里兜底）。
+  const duties = dutyIndex(config, sessionId)
+  const identity = duties.identity
+  const domains = duties.domains
+  const byKey = duties.byKey
 
   const group = (name, label) => ({ name, label })
   const option = (id, label, detail, extra = {}) => ({ id, label, ...(detail ? { detail } : {}), ...extra })
@@ -77,91 +121,62 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   if (command === 'register') {
     const systemKey = projectName ? `${projectName}:system` : null
     const isSystemRoot = !!(project && project.isSystemRoot)
-    const systemOwner = systemKey && registrations[systemKey] ? registrations[systemKey].sessionId : null
+    // 在任者一律从账本的在任表里查（旧代码读 `registrations[key]`；1.0 主会话也是账本里的一个岗）。
+    const ownerOfKey = (key) => (key && byKey.get(key) ? byKey.get(key).sessionId : null)
+    const systemOwner = ownerOfKey(systemKey)
     const projectKey = projectName ? `${projectName}:main` : null
-    const projectOwner = projectKey && registrations[projectKey] ? registrations[projectKey].sessionId : null
-    const myDomains = domains.filter((row) => row.sessionId === sessionId)
+    const projectOwner = ownerOfKey(projectKey)
+    const myDomains = duties.mine
 
     const options = [
-      option('', '看我现在是谁', identity.roles.length || myDomains.length ? `已注册：${identity.roles.length} 个身份 / ${myDomains.length} 个域` : '还没注册任何身份', {
+      option('', '看我现在是谁', identity.roles.length || myDomains.length ? `已注册：${identity.roles.length} 个身份 / ${myDomains.length} 个岗位` : '还没注册任何身份', {
         group: group('identity', '身份 · 只读'),
       }),
     ]
 
     // 顺序约定：注册在前、初始化在后。目录里没有 SYSTEM-OVERVIEW.md 时不再拒绝，
     // 改成走一次确认（id 带 --confirm），用于"新体系根还没建骨架"的引导期。
-    // v0.8.6 修：**别人在任、这一行是"接手"时，id 必须带 `takeover`**。
-    // 以前 92/120 两行即使弹了"确认接任"，执行的仍是 `/register system`（force=false）⇒ 必撞冲突。
-    const systemTakeover = Boolean(systemOwner && systemOwner !== sessionId)
+    // v1.2（2026-10-29 · 奥卡姆）：删除一切「接手 / takeover」快捷。体系主已有人时只显示谁在任，
+    // 换人一律走正规 /handoff（换届），不再提供"成为体系主（接手 X）"这类强制接手。
     const systemOption = isSystemRoot
-      ? option(systemTakeover ? 'system takeover' : 'system', systemOwner === sessionId ? '我已是体系主会话' : systemOwner ? `成为体系主（接手 ${shortId(systemOwner)}）` : '成为体系主会话', systemOwner ? `${shortId(systemOwner)} 在任` : '当前无主', {
+      ? option(systemOwner && systemOwner !== sessionId ? '' : 'system', systemOwner === sessionId ? '我已是体系主会话' : systemOwner ? `体系主已由 ${shortId(systemOwner)} 在任` : '成为体系主会话', systemOwner ? '换人请走 /handoff（换届）' : '当前无主', {
         group: group('system', '体系层'),
         active: systemOwner === sessionId,
-        ...(systemTakeover
-          ? {
-              confirmation: {
-                title: `确认由你接任 ${systemKey}？`,
-                description: `现在是 ${shortId(systemOwner)} 在任。接手会把它写进注册册的 note 留痕；它不会收到停机通知，也不会被打断。`,
-                confirmLabel: '确认接任',
-                cancelLabel: '取消',
-                acknowledgeLabel: '我知道交接后应让对方 /retire',
-              },
-            }
-          : {}),
       })
-      : option(systemTakeover ? 'system takeover' : 'system --confirm', '成为体系主会话（新体系根）', systemOwner ? `${shortId(systemOwner)} 在任` : '目录缺 SYSTEM-OVERVIEW.md；确认后注册（该文件不会被 /initialize 自动创建）', {
+      : option(systemOwner && systemOwner !== sessionId ? '' : 'system --confirm', systemOwner === sessionId ? '我已是体系主会话' : systemOwner ? `体系主已由 ${shortId(systemOwner)} 在任` : '成为体系主会话（新体系根）', systemOwner ? '换人请走 /handoff（换届）' : '目录缺 SYSTEM-OVERVIEW.md；确认后注册（该文件不会被 /initialize 自动创建）', {
         group: group('system', '体系层'),
         active: systemOwner === sessionId,
-        confirmation: {
-          title: '确认注册为体系主会话？',
-          description: `${cwd || '(cwd 未知)'} 里没有体系口径源 SYSTEM-OVERVIEW.md。若这不是体系根，注册后你会拿到 /pause global 权限。`,
-          confirmLabel: '确认注册',
-          cancelLabel: '取消',
-          acknowledgeLabel: '我知道该目录还不是体系根',
-        },
+        ...(systemOwner ? {} : {
+          confirmation: {
+            title: '确认注册为体系主会话？',
+            description: `${cwd || '(cwd 未知)'} 里没有体系口径源 SYSTEM-OVERVIEW.md。若这不是体系根，注册后你会拿到「体系主」这一层的在任身份。`,
+            confirmLabel: '确认注册',
+            cancelLabel: '取消',
+            acknowledgeLabel: '我知道该目录还不是体系根',
+          },
+        }),
       })
     options.push(systemOption)
     options.push(
-      option(projectOwner && projectOwner !== sessionId ? 'project takeover' : 'project', projectOwner === sessionId ? '我已是项目主会话' : projectOwner ? `成为项目主（接手 ${shortId(projectOwner)}）` : '成为项目主会话', `${projectName || '推不出项目'}${projectOwner ? `：${shortId(projectOwner)} 在任` : '：当前无主'}`, {
+      option(projectOwner && projectOwner !== sessionId ? '' : 'project', projectOwner === sessionId ? '我已是项目主会话' : projectOwner ? `项目主已由 ${shortId(projectOwner)} 在任` : '成为项目主会话', projectOwner ? '换人请走 /handoff（换届）' : `${projectName || '推不出项目'}：当前无主`, {
         group: group('project', '项目层'),
         active: projectOwner === sessionId,
-        ...(projectOwner && projectOwner !== sessionId
-          ? {
-              confirmation: {
-                title: `确认由你接任 ${projectKey}？`,
-                description: `现在是 ${shortId(projectOwner)} 在任。接手会在 note 里留痕。`,
-                confirmLabel: '确认接任',
-                cancelLabel: '取消',
-                acknowledgeLabel: '我知道交接后应让对方 /retire',
-              },
-            }
-          : {}),
       }),
     )
 
     for (const row of domains) {
       const mine = row.sessionId === sessionId
+      // v1.2：删掉「接手 / takeover」——非本人在任的岗位只显示谁在任，换人走 /handoff。
       options.push(
-        option(mine ? `domain ${row.key}` : `domain ${row.key} takeover`, mine ? `刷新我在 ${row.key} 的在任时间` : `接手 ${row.key}`, mine ? '你就是在任负责人' : `交接给当前会话（${shortId(row.sessionId)} 卸任）`, {
-          group: group('domain', '域层 · 已有域'),
+        option(mine ? `domain ${row.key}` : '', mine ? `刷新我在 ${row.key} 的在任时间` : `${row.key} 已由 ${shortId(row.sessionId)} 在任`, mine ? '你就是在任负责人' : '换人请走 /handoff（换届）', {
+          group: group('domain', '岗位层 · 已有岗位'),
           active: mine,
-          ...(mine
-            ? {}
-            : {
-                confirmation: {
-                  title: `确认接管 ${row.key}？`,
-                  description: `当前负责人 ${shortId(row.sessionId)} 会收到交接留痕；它正在跑的回合不会被打断。`,
-                  confirmLabel: '确认接管',
-                  cancelLabel: '取消',
-                  acknowledgeLabel: '我知道前任可能仍在工作',
-                },
-              }),
         }),
       )
     }
     options.push(
-      option('domain-help', '开一个新域', '新域必须有一个名字：在输入框里补一句 `/register domain <域名>`（这是唯一还需要打字的一步）', {
-        group: group('domain-new', '域层 · 新域'),
+      option('domain-help', '开一个新岗位', '新岗位必须有一个名字：在输入框里补一句 `/register domain <岗位名>`（这是唯一还需要打字的一步）', {
+        group: group('domain-new', '岗位层 · 新岗位'),
       }),
     )
     return { ok: true, options }
@@ -188,7 +203,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
 
   if (command === 'handoff') {
     const layer = identity.roles.length ? identity.roles[0].layer : 'project'
-    const layerWord = layer === 'system' ? '体系主' : layer === 'project' ? '项目主' : '域'
+    const layerWord = layer === 'system' ? '体系主' : layer === 'project' ? '项目主' : '岗位'
     return {
       ok: true,
       options: [
@@ -226,7 +241,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
           confirmation: {
             title: '确认「建完就退役我」？',
             description:
-              '接班会话建成功后，本会话会立刻执行退役（撤注册 + 释放域 + session 暂停 + 标题加「（已退役）」）。' +
+              '接班会话建成功后，本会话会立刻执行退役（撤注册 + 释放岗位 + session 暂停 + 标题加「（已退役）」）。' +
               '如果接任者建错了，你就没有在任的前任兜底了。',
             confirmLabel: '确认建完就退役',
             cancelLabel: '取消',
@@ -238,11 +253,11 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   }
 
   if (command === 'retire') {
-    const mine = domains.filter((row) => row.sessionId === sessionId)
+    const mine = duties.mine
     return {
       ok: true,
       options: [
-        option('', '退役当前会话', `撤注册（${identity.roles.length} 条）+ 释放 ${mine.length} 个域 + 按 session 暂停 + 标题加（已退役）；不删历史`, {
+        option('', '退役当前会话', `撤注册（${identity.roles.length} 条）+ 释放 ${mine.length} 个岗位 + 按 session 暂停 + 标题加（已退役）；不删历史`, {
           group: group('retire', '退役'),
           confirmation: {
             title: '确认退役？',
@@ -256,134 +271,43 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     }
   }
 
-  if (command === 'pause') {
-    const isProjectMain = identity.projectMains.includes(projectName) || identity.roles.some((role) => role.layer === 'project' && role.project === projectName)
-    const canProject = identity.systemMain || isProjectMain
-    const options = []
-    for (const row of domains) {
-      options.push(
-        option(`domain ${row.key}`, `暂停 ${row.key}`, row.sessionId === sessionId ? '你就是这个域的负责人' : `负责人 ${shortId(row.sessionId)}`, {
-          group: group('domain', '按域'),
-        }),
-      )
-    }
-    options.push(
-      option('self', '暂停自己（当前会话）', '任何会话都能按；正在跑的回合不会被打断', { group: group('self', '按会话') }),
-      option('project', '暂停整个项目', canProject ? `项目 ${projectName || '?'}：你有权按` : '需要项目主会话或体系主会话——你会被拒绝', {
-        group: group('project', '按项目'),
-        ...(canProject
-          ? {
-              confirmation: {
-                title: `确认暂停项目 ${projectName || '?'}？`,
-                description: '该项目下所有会话的新投递会被拦下并入队；正在跑的回合不会被打断。',
-                confirmLabel: '确认暂停项目',
-                cancelLabel: '取消',
-                acknowledgeLabel: '我知道这会影响整个项目',
-              },
-            }
-          : {}),
-      }),
-      option('global', '暂停全局', identity.systemMain ? '你是体系主会话：有权按' : '只有体系主会话能按——你会被拒绝', {
-        group: group('global', '全局'),
-        ...(identity.systemMain
-          ? {
-              confirmation: {
-                title: '确认暂停全局？',
-                description: '整个体系的新投递会被拦下并入队；正在跑的回合不会被打断。',
-                confirmLabel: '确认暂停全局',
-                cancelLabel: '取消',
-                acknowledgeLabel: '我知道这会让整个体系停下来',
-              },
-            }
-          : {}),
-      }),
-    )
-    return { ok: true, options }
-  }
-
-  if (command === 'resume') {
-    // 恢复面：只列**现在真的被按下的**那些（读 state 目录，不猜），按层级分组；
-    // 没有暂停记录时给一行只读提示，而不是让人对空菜单瞎点。
-    let entries = []
-    try {
-      const states = loadDomainStates(config.stateDir)
-      entries = (states && Array.isArray(states.entries) ? states.entries : []).filter((row) => row && row.paused === true)
-    } catch {
-      entries = []
-    }
-    const others = entries.filter((row) => row.scope === 'session' && String(row.key) !== sessionId)
-    const options = [
-      option(
-        '',
-        '看当前暂停记录（只读）',
-        entries.length ? `${entries.length} 条被按下（含 ${others.length} 条是别人的单会话）` : '当前没有暂停记录',
-        { group: group('list', '状态 · 只读') },
-      ),
-    ]
-    // v0.8.6 只说"别人的单会话恢复不了"；v0.8.7 补上了命令入口（`/resume session <id>`），
-    // 所以这里直接把每条列成可点行——**能不能动由命令里的权限闸判**（自己 / 体系主 / 该项目主），
-    // 没权的人点了会拿到明确的拒绝说明，而不是菜单里假装不存在。
-    for (const row of others) {
-      const note = row.note || row.pauseNote ? String(row.note || row.pauseNote).slice(0, 60) : '已暂停'
-      const by = row.pausedBy ? shortId(row.pausedBy) : '未知'
-      options.push(
-        option(`session ${row.key}`, `恢复会话 ${shortId(row.key)}`, `${note} · 由 ${by} 按下`, {
-          group: group('session-others', '按会话 · 别人的'),
-        }),
-      )
-    }
-    let ownPaused = false
-    for (const row of entries) {
-      // 兼容旧记录：v0.8.5 之前 /retire 把原因写成 `pauseNote`（输出名，读不回来）；
-      // 现在两个名字都认，别让历史记录显示成空。
-      const note = row.note || row.pauseNote ? String(row.note || row.pauseNote).slice(0, 80) : '已暂停'
-      if (row.scope === 'domain') {
-        options.push(option(`domain ${row.key}`, `恢复域 ${row.key}`, note, { group: group('domain', '按域') }))
-      } else if (row.scope === 'project') {
-        options.push(option('project', `恢复项目 ${row.key}`, note, { group: group('project', '按项目') }))
-      } else if (row.scope === 'global') {
-        options.push(option('global', '恢复全局（所有会话）', note, { group: group('global', '全局') }))
-      } else if (row.scope === 'session' && String(row.key) === sessionId) {
-        ownPaused = true
-        options.push(option('self', '恢复我自己（这个窗口被按着）', note, { group: group('session', '按会话') }))
+  if (command === 'release') {
+    // v0.8.20：岗位级释放（`/release <项目:岗位>`）。只列**我持有的**岗位——别人的岗位点了必被拒，
+    // 列出来只会让人以为面板坏了；要换人的路在 claim（交接）那一边。
+    // 每行的 id 就是 `/release` 的 rawInput（岗位键），`/run` 会原样拼成 `/release <岗位键>`。
+    const mine = duties.mine
+    if (mine.length === 0) {
+      return {
+        ok: true,
+        options: [
+          option('', '你现在没有可交出的岗位', '只有岗位负责人本人能交出自己持有的岗位；别人的岗位只能由对方自己 /release（或走 claim 交接）', {
+            group: group('release', '交出岗位 · 只读'),
+          }),
+        ],
       }
     }
-    if (!ownPaused) {
-      options.push(option('self', '恢复我自己（当前没被按下，执行是无害空操作）', '只有在你自己这一级被按下时才需要', { group: group('session', '按会话') }))
-    }
-    return { ok: true, options }
-  }
-
-  if (command === 'pause-all') {
     return {
       ok: true,
-      options: [
-        option('self 紧急暂停（菜单）', '强制暂停自己', '任何会话都能按', { group: group('self', '紧急 · 单会话') }),
-        // F-05（审计 2026-10-23）：这一行的 `--confirm` 不再是"跳过第一步"的漏洞——菜单执行器会
-        // **一次点选补上第一步（写待确认）再带 --confirm 执行**。行文案把后果写清，别让人以为只是"记一笔"。
-        option('project 紧急暂停（菜单） --confirm', '强制暂停本项目', '点确认后**立刻生效**：本项目的投递改落盘入队、create/wake 被拦，正在跑的回合不打断；恢复用 /resume project', {
-          group: group('project', '紧急 · 项目'),
+      options: mine.map((row) =>
+        option(row.key, `交出 ${row.key}`, '只交出这个岗位，会话继续：不撤注册、不按会话暂停、不改标题（会写墓碑）', {
+          group: group('release', '交出岗位 · 只交出这一个，会话继续'),
           confirmation: {
-            title: '确认强制暂停本项目？',
-            description: '确认后立刻按下「项目」这一级（菜单会自己完成"写待确认 + 执行"两步），并写审计（原因：紧急暂停（菜单））。正在跑的回合不会被打断。',
-            confirmLabel: '确认强制暂停',
+            title: `确认只交出 ${row.key}？`,
+            description:
+              '只会删掉这一条在任声明并写下墓碑（terminatedAt / terminatedBy）。**你的会话继续在岗**：' +
+              '不撤注册、不按 session 级暂停、标题不改。要连会话一起收掉请用 /retire。',
+            confirmLabel: '确认只交出这个岗位',
             cancelLabel: '取消',
-            acknowledgeLabel: '我知道这是紧急通道',
+            acknowledgeLabel: '我知道会话会继续在岗',
           },
         }),
-        option('global 紧急暂停（菜单） --confirm', '强制暂停全局', '点确认后**立刻生效**：整个体系新投递改入队、create 被拒、wake 被拦，正在跑的回合不打断；恢复用 /resume global', {
-          group: group('global', '紧急 · 全局'),
-          confirmation: {
-            title: '确认强制暂停全局？',
-            description: '确认后立刻按下「全局」这一级（菜单会自己完成"写待确认 + 执行"两步）：整个体系的新投递会被拦下，并写审计。正在跑的回合不会被打断。',
-            confirmLabel: '确认强制暂停全局',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道这会让整个体系停下来',
-          },
-        }),
-      ],
+      ),
     }
   }
+
+  // 1.0（2026-11-03）：`/pause` / `/resume` / `/pause-all` 三条命令已随「暂停」能力一起下线
+  // （`buildCommandDefs` 只有九条：register/initialize/handoff/retire/release/post/newpost/unpost/deretire），
+  // 没有任何命令能呼出下面那几段菜单 ⇒ 整段删除；不是"忘了搬"，是能力本身不存在了。
 
   return { ok: false, error: `unknown-command: ${command}`, options: [] }
 }
@@ -435,56 +359,30 @@ export async function runMenuChoice(ctx, deps, { command, sessionId, input }) {
 
   const line = `/${command}${input ? ` ${input}` : ''}`
 
-  // ── F-05（鲁棒性审计 2026-10-23）：`/pause-all` 是"先写待确认、60 秒内带 --confirm 才执行"的两步协议，
-  // 而菜单行的 id 里本来就带着 `--confirm`（弹窗自己已经弹过一次确认浮层）⇒ 旧行为是直接跳到第二步，
-  // 待确认从没被写过，于是永远回"没有待确认的强制暂停"，紧急通道从 UI 根本用不了。
-  // 现在菜单这条路**一次点选就按两步走完**：先发不带 --confirm 的那一步（写 pending），紧接着带
-  // --confirm 执行一次，两段回执一起带回；任何一步失败都如实返回失败（ok:false），不假装成功。
-  const pauseAllConfirm = command === 'pause-all' && /(^|\s)--confirm(\s|$)/.test(String(input ?? ''))
-  if (pauseAllConfirm) {
-    const stagedInput = String(input ?? '')
-      .replace(/(^|\s)--confirm(?=\s|$)/g, '$1')
-      .replace(/\s+/g, ' ')
-      .trim()
-    const stagedLine = `/${command}${stagedInput ? ` ${stagedInput}` : ''}`
-    const stepOne = await runCommandLine(ctx, definition, agent, stagedLine, stagedInput)
-    if (!stepOne.ok) {
-      warn(`menu: pause-all 第一步（写待确认）失败，第二步不执行：${stagedLine}`)
-      return {
-        ok: false,
-        kind: 'error',
-        text: [
-          '菜单「强制暂停」没有完成：**第 1 步（写待确认）就失败了**，第 2 步没有执行（pending 不存在时不能假装成功）。',
-          stepOne.text,
-        ].join('\n\n'),
-        steps: { writePending: { ok: false, kind: stepOne.kind, text: stepOne.text }, confirm: null },
-      }
+  // ── v0.9.0（D3）：菜单路由是命令的**第二个入口**（宿主 execute 不可用时还会 in-process 直跑
+  //    definition.handler）。命令闸如果只加在 registerCommandDefinitions，退役者从菜单点一下就绕过去了，
+  //    所以这里用**同一个判据**再判一次（一处判据、两个收口）。
+  {
+    let gate = null
+    try {
+      gate = commandRetireGate({
+        name: command,
+        rawInput: input,
+        sessionId: agent.id ? String(agent.id) : null,
+        stateDir: deps && deps.config ? deps.config.stateDir : null,
+      })
+    } catch (error) {
+      warn(`menu: 退役闸判据异常（${line}）⇒ 放行：${error?.message || String(error)}`)
     }
-    const stepTwo = await runCommandLine(ctx, definition, agent, line, input)
-    warn(
-      `menu: pause-all 一步完成两步（写待确认=${stepOne.ok ? 'ok' : 'fail'}，确认执行=${stepTwo.ok ? 'ok' : 'fail'}）：${line}`,
-    )
-    return {
-      ok: Boolean(stepTwo.ok),
-      kind: stepTwo.ok ? 'success' : 'error',
-      text: [
-        '菜单「强制暂停」：一次点选已按两步协议走完。',
-        '',
-        '**第 1 步 · 写待确认**',
-        stepOne.text,
-        '',
-        stepTwo.ok ? '**第 2 步 · 带 --confirm 执行：成功**' : '**第 2 步 · 带 --confirm 执行：失败（没有生效）**',
-        stepTwo.text,
-        '',
-        stepTwo.ok ? '✅ 强制暂停已生效（明细见第 2 步回执里的 JSON）。' : '⚠️ 强制暂停**没有生效**：见第 2 步的失败原因。',
-      ].join('\n'),
-      steps: {
-        writePending: { ok: true, kind: stepOne.kind, text: stepOne.text },
-        confirm: { ok: Boolean(stepTwo.ok), kind: stepTwo.kind, text: stepTwo.text },
-      },
+    if (gate && gate.warn) warn(gate.warn)
+    if (gate && gate.allow === false) {
+      warn(`menu: 退役闸拒绝 ${line}（${gate.reason}）—— 调用者已退役。`)
+      return { ok: false, kind: 'error', text: gate.text }
     }
   }
 
+  // 1.0（2026-11-03）：`/pause-all` 的「写待确认 → 带 --confirm 执行」两步协议随该命令一起下线，
+  // 菜单里这段一次点选走两步的补丁没有命令能触发 ⇒ 删除（能力不存在了，不是忘了搬）。
   return runCommandLine(ctx, definition, agent, line, input)
 }
 
@@ -499,6 +397,140 @@ function localOnly(req) {
   if (!host) return false
   if (host === '[::1]' || host.startsWith('[::1]:')) return true
   return host.startsWith('127.0.0.1:') || host.startsWith('localhost:') || host === '127.0.0.1' || host === 'localhost'
+}
+
+/** 把 Host 头拆成「主机 + 端口」（IPv6 字面量带方括号）；拆不出来 ⇒ null。 */
+function hostAndPort(rawHost) {
+  const text = String(rawHost || '').trim().toLowerCase()
+  if (!text) return null
+  const match = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(text)
+  if (!match) return null
+  return { host: match[1], port: match[2] || '' }
+}
+
+/**
+ * F-06（安全修复 2026-10-25）：**写端点的来源闸**。
+ *
+ * 为什么只校验 Host 不够：跨站页面发的 `text/plain` POST 属于 CORS「简单请求」，浏览器不预检，
+ * 而 Host 头写的是**被攻击的本机服务**（127.0.0.1:2131），不是攻击者的站点 ⇒ 旧代码放行，
+ * handler 真的执行一次写命令。浏览器在请求上盖的那颗章是 Origin/Referer，不是 Host。
+ *
+ * 只接受本机 GUI 自己的来源：
+ *   · `http(s)://127.0.0.1[:port]` / `localhost` / `[::1]`，且**端口必须与这次请求的 Host 一致**
+ *     （同一台机器上别的端口的页面不许冒充）；
+ *   · `dsh-app://app`：桌面壳的 GUI 文档来源。客户端插件（lib/client.js）在 GUI 文档里用
+ *     **相对 URL** 发 POST（同源），README 记录了 `blob:dsh-app://app` 这一环境 ⇒ 放行它。
+ * 缺 Origin（老浏览器 / 非浏览器）时退而校验 Referer；**两者都缺时怎么判见下方的 writeSourceOk**
+ * （本函数只负责"这个值本身是不是本机 GUI"，不管缺值）。
+ */
+function loopbackOriginOk(value, hostHeader) {
+  const raw = String(value || '').trim()
+  if (!raw) return false
+  let url = null
+  try {
+    url = new URL(raw)
+  } catch {
+    // 包括 Origin: null（沙箱化/不透明来源）——跨站 iframe 也能造出这个值，绝不放行。
+    return false
+  }
+  if (url.protocol === 'dsh-app:') return url.hostname === 'app'
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  const hostname = url.hostname.toLowerCase()
+  const loopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1'
+  if (!loopback) return false
+  const expected = hostAndPort(hostHeader)
+  if (!expected) return false
+  const defaultPort = url.protocol === 'https:' ? '443' : '80'
+  return (url.port || defaultPort) === (expected.port || defaultPort)
+}
+
+/**
+ * 写请求来源判定（F-06 精确口径；2026-10-25 第二轮收窄）：
+ *
+ *   · **有 Origin**（包括显式 `Origin: null`）⇒ 必须匹配本机回环（端口与 Host 一致）或
+ *     `dsh-app://app`，否则 403。显式 `Origin: null` 仍然拒绝：那是沙箱化 iframe / 不透明来源，
+ *     跨站页面也能造出这个值，不代表"没有来源"。
+ *   · **没 Origin 但有 Referer** ⇒ 按 Referer 走同一套校验。
+ *   · **两者都缺** ⇒ **放行**，并打一条 warn（见下）。
+ *
+ * 为什么"两者都缺"改成放行（旧口径是拒绝）：
+ *   ① 浏览器发起的跨站写请求**必带 Origin**——CSRF 这件事本身就是浏览器发起的。所以"缺 Origin"
+ *      说明这次不是浏览器跨站请求，而是 curl / 本地脚本 / 桌面壳代理把头剥了。
+ *   ② 桌面壳的客户端插件（lib/client.js）在 GUI 文档里用**相对 URL** 发 POST，它到底带不带 Origin
+ *      属于宿主实现细节，**不重启实测不了**。旧口径"缺 Origin 就拒"等于拿自家 GUI 赌一个没验证的
+ *      假设：一旦它不带 Origin，重启后换届面板与命令菜单的所有写请求全部 403，自己把自己打死。
+ *
+ * 这是**精确化，不是放宽**：跨站防护由两层兜住——
+ *   · 只收 application/json：浏览器非简单请求必须预检，本服务不给任何 CORS 放行头 ⇒ 预检失败，
+ *     写请求根本发不出去；`text/plain` 简单请求免预检，但过不了 JSON 闸（415）。
+ *   · Origin/Referer 只要出现且不是本机 GUI ⇒ 403（本函数）。
+ *   浏览器跨站攻击的两条路（简单请求 / 带预检的 JSON）都被堵死，剩下"缺 Origin"的只可能是非浏览器来源。
+ */
+function writeSourceOk(req) {
+  const headers = (req && req.headers) || {}
+  const origin = headers.origin
+  if (origin !== undefined && String(origin).trim() !== '') return loopbackOriginOk(origin, headers.host)
+  const referer = headers.referer
+  if (referer !== undefined && String(referer).trim() !== '') return loopbackOriginOk(referer, headers.host)
+  // 两者都缺 ⇒ 按非浏览器来源放行；留一条 warn，事后能从日志里看出"这次没有来源章"。
+  warn(`menu: 写请求无 Origin/Referer，按非浏览器来源放行（JSON 闸仍生效）：路径=${String(req.url || '')}`)
+  return true
+}
+
+/** 写请求只收 application/json（允许 `; charset=…`）；别的类型一律 415。 */
+function jsonContentTypeOk(req) {
+  const raw = String((req && req.headers && req.headers['content-type']) || '').trim().toLowerCase()
+  if (!raw) return false
+  return raw.split(';')[0].trim() === 'application/json'
+}
+
+/**
+ * 只有**真正会写**的方法才过新闸。GET/HEAD/OPTIONS 保持旧行为（诊断与 OPTIONS 预检不能被误拒）；
+ * `req.method` 缺失的合成请求（老单测）也按非写处理，真机 HTTP 上方法永远存在。
+ */
+function carriesWrite(method) {
+  const value = String(method || '').trim().toUpperCase()
+  if (!value) return false
+  return value !== 'GET' && value !== 'HEAD' && value !== 'OPTIONS'
+}
+
+/** 拒绝时只回 JSON，**绝不**碰任何写盘路径（副作用必须在 handler 之前被挡住）。 */
+function rejectWrite(res, status, reason, message) {
+  writeJson(res, status, { ok: false, reason, error: message })
+}
+
+/**
+ * 写端点的统一入口闸（F-06）：Host（本机）→ 来源（Origin/Referer）→ Content-Type（application/json）。
+ * 返回 true 才允许继续读 body / 调 handler；任何一步失败都只在 HTTP 层回绝，零副作用。
+ */
+function guardWrite(req, res) {
+  if (!localOnly(req)) {
+    warn(`menu: 拒绝非本机写请求（Host 不是回环地址）：${String((req.headers || {}).host || '(none)')}`)
+    rejectWrite(res, 403, 'local-only', '只接受本机访问（Host 不是回环地址）')
+    return false
+  }
+  if (!carriesWrite(req.method)) return true
+  if (!writeSourceOk(req)) {
+    const headers = req.headers || {}
+    const seen = String(headers.origin || headers.referer || '(无 Origin/Referer)')
+      .replace(/[\r\n\t]/g, ' ')
+      .slice(0, 160)
+    warn(`menu: 拒绝跨站写请求（来源不是本机 GUI，可能是 CSRF）：来源=${seen} 路径=${String(req.url || '')}`)
+    rejectWrite(res, 403, 'cross-origin-write', '写端点只接受本机 GUI 的同源请求（Origin/Referer 校验失败）')
+    return false
+  }
+  if (!jsonContentTypeOk(req)) {
+    const seen = String((req.headers || {})['content-type'] || '(none)').replace(/[\r\n\t]/g, ' ')
+    warn(`menu: 拒绝非 JSON 写请求（浏览器跨站的 text/plain 简单请求会走到这里）：content-type=${seen}`)
+    rejectWrite(
+      res,
+      415,
+      'unsupported-media-type',
+      '写端点只接受 application/json（可带 charset）；text/plain 等简单请求一律 415',
+    )
+    return false
+  }
+  return true
 }
 
 /** 请求体上限（字节）：超过就**停止读取并拒绝**，绝不把截断内容当合法输入（F-12）。 */
@@ -624,7 +656,9 @@ export function registerMenuRoutes(ctx, deps) {
         if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
         const commands = serviceOf(ctx, 'commands')
         const agentsService = serviceOf(ctx, 'agents')
-        const names = ['register', 'initialize', 'handoff', 'retire', 'pause', 'resume', 'pause-all']
+        // 1.0（2026-11-03）：与 `buildCommandDefs` 的九条逐字对齐（原来还挂着已下线的
+        // pause / resume / pause-all，那三项在 /health 里永远 false，反而掩盖真问题）。
+        const names = ['register', 'initialize', 'handoff', 'retire', 'release', 'post', 'newpost', 'unpost', 'deretire']
         const present = {}
         for (const name of names) present[name] = false
         let checked = 0
@@ -664,7 +698,8 @@ export function registerMenuRoutes(ctx, deps) {
     kind: 'exact',
     path: `${ROUTE_PREFIX}/menu`,
     handler: async (req, res) => {
-      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+      // F-06：Host / Origin(或 Referer) / Content-Type 三闸，全部在 readBody 与 handler 之前。
+      if (!guardWrite(req, res)) return
       const parsed = await readBody(req)
       if (!parsed.ok) return rejectBody(res, parsed)
       const body = parsed.body
@@ -685,7 +720,8 @@ export function registerMenuRoutes(ctx, deps) {
     kind: 'exact',
     path: `${ROUTE_PREFIX}/run`,
     handler: async (req, res) => {
-      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+      // F-06：这是危害最大的写端点（会执行 /handoff、/post、/retire 等命令）——来源闸必须先于 readBody。
+      if (!guardWrite(req, res)) return
       const parsed = await readBody(req)
       if (!parsed.ok) return rejectBody(res, parsed)
       const body = parsed.body
@@ -712,6 +748,21 @@ export function registerMenuRoutes(ctx, deps) {
         const agent = sessionId ? liveAgentOf(ctx, sessionId) : null
         const cwd = agent ? callerCwd(ctx, agent) : null
         writeJson(res, 200, buildStateSnapshot(ctx, deps, { cwd }))
+      } catch (error) {
+        writeJson(res, 200, { ok: false, error: error?.message || String(error) })
+      }
+    },
+  })
+  // ── v0.9.x 只读出口：新建会话的「界面该切到它」请求。
+  // 客户端插件按自己的节奏轮询这一条（GET、local-only、no-store、零写盘、不唤任何人）；
+  // 单文件很小，比拉整份 /state 便宜得多，所以客户端轮询走这里、不走 /state。
+  register({
+    kind: 'exact',
+    path: `${ROUTE_PREFIX}/ui-open`,
+    handler: async (req, res) => {
+      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+      try {
+        writeJson(res, 200, buildUiOpenPayload(deps && deps.config))
       } catch (error) {
         writeJson(res, 200, { ok: false, error: error?.message || String(error) })
       }
@@ -768,11 +819,25 @@ export function registerMenuRoutes(ctx, deps) {
     kind: 'exact',
     path: `${ROUTE_PREFIX}/handoff-wizard/run`,
     handler: async (req, res) => {
-      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+      // F-06：向导提交也会真的建会话，同样先过三闸再读 body。
+      if (!guardWrite(req, res)) return
       const parsed = await readBody(req)
       if (!parsed.ok) return rejectBody(res, parsed)
       const body = parsed.body
       try {
+        // ── v0.9.0（D3）：向导提交也是**建会话**这条写路径（第三个入口），与 `/handoff` 同一个判据。
+        //    只读形态 `handoff wizard`（打开页面）在上面那条 GET 里放行；真正 submit 这里按写动作判。
+        const gate = commandRetireGate({
+          name: 'handoff',
+          rawInput: 'target=new',
+          sessionId: String(body.sessionId || ''),
+          stateDir: deps && deps.config ? deps.config.stateDir : null,
+        })
+        if (gate && gate.warn) warn(gate.warn)
+        if (gate && gate.allow === false) {
+          warn(`menu: 退役闸拒绝 handoff-wizard/run（${gate.reason}）—— 调用者已退役。`)
+          return writeJson(res, 200, { ok: false, text: gate.text })
+        }
         writeJson(res, 200, await runWizard(ctx, deps, { sessionId: String(body.sessionId || ''), params: body }))
       } catch (error) {
         writeJson(res, 200, { ok: false, text: error?.message || String(error) })

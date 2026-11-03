@@ -12,7 +12,7 @@
  * 这张卡只做三件事：说清"你是谁/接谁的行"，给 §当前状态 与 §下一步 各**最前 3 条**，再把
  * 四条第一轮硬规则钉在末尾。别的一律不搬。
  *
- * 落盘纪律（**只写这里**，不碰 `_registry`、不碰域名册、不碰 projectlog）：
+ * 落盘纪律（**只写这里**，不碰 `_registry`、不碰在任声明册、不碰 projectlog）：
  *   `<stateDir>/handoff/<flat-key>.md`   人/模型读的那一份（字节预算 ≤2048）
  *   `<stateDir>/handoff/<flat-key>.json` 同一份事实的机器读版本（给回执/排障用）
  *   `stateDir` 走与其余状态文件同一个口径（`shared.js` 的 `stateRoot()`）。
@@ -53,15 +53,15 @@ export const HANDOFF_CARD_RULES = [
 /**
  * 交接前后清单（2026-10-24，用户第 61 条待办「把交接前后流程固化成清单」）。
  *
- * 为什么钉在卡底：域会话回报时记的是**旧 lead 的 sessionId**；主会话一换届，回报会投给旧 lead
+ * 为什么钉在卡底：负责人回报时记的是**旧 lead 的 sessionId**；主会话一换届，回报会投给旧 lead
  * （离线 ⇒ 入队/不可达），新 lead 又不知道有在途任务，旧 lead 若不等退役就双主写文档。
  * 把「谁、在什么时候、把哪一步做掉」写进**接任者一定会读的那张纸**，才不会靠记性。
  * 只列动作，不复制正文；完整版在体系根 `templates\dispatch-template.md` 的「交接前后流程」节。
  */
 export const HANDOFF_CARD_HANDOVER = [
-  '交接前（旧 lead）：在途任务写进 PROJECT.md §当前状态；给在跑的域会话发一条 inject 告知换 lead',
+  '交接前（旧 lead）：在途任务写进 PROJECT.md §当前状态；给在跑的负责人发一条 inject 告知换 lead',
   '接班第一轮（你）：核身份 → 只读本卡 → 回报三行 → 停手',
-  '用户点头开工后（你）：逐个域会话发一条消息，写明你的 sessionId、「后续回报发这里」→ 核对在途产出',
+  '用户点头开工后（你）：逐个负责人发一条消息，写明你的 sessionId、「后续回报发这里」→ 核对在途产出',
   '旧 lead 退役：用户确认你的回报后，由旧窗口 `/retire`（退役不会自己发生）',
 ]
 
@@ -70,7 +70,7 @@ const LAYER_WORDS = { system: '体系主会话', project: '项目主会话' }
 /** `domain` / `project` / `system` → 中文层名（与 commands.js 的老文案保持同一套词）。 */
 export function layerWordOf(layer) {
   const value = String(layer ?? '').trim().toLowerCase()
-  return LAYER_WORDS[value] || '域会话'
+  return LAYER_WORDS[value] || '负责人'
 }
 
 function messageOf(error) {
@@ -154,7 +154,7 @@ export function parseProjectMarkdown(text) {
 }
 
 /**
- * `项目:域` → 一个安全的文件名主干。只把 `:` 换成 `-`（Windows 文件名禁用冒号），
+ * `项目:岗位` → 一个安全的文件名主干。只把 `:` 换成 `-`（Windows 文件名禁用冒号），
  * 顺手挡掉路径穿越与文件名里的非法字符；其余字符（含中文）原样保留。
  */
 export function flatKeyOf(key) {
@@ -264,7 +264,7 @@ function writeCard({ stateDir, key, markdown, card, write }) {
  * @param {object} input
  * @param {string} input.cwd            接任者的工作目录（`projectFile` 缺省时从这里找 PROJECT.md）
  * @param {string} [input.projectFile]  显式指定 PROJECT.md 路径
- * @param {string} input.key            在任键（`项目:域` / `项目:system` / `项目:main`）
+ * @param {string} input.key            在任键（`项目:岗位` / `项目:system` / `项目:main`）
  * @param {string} input.layer          domain / project / system
  * @param {string} [input.previousSessionId] 上一任会话 id（写卡上，也是回报目标）
  * @param {string} [input.stateDir]     状态目录（缺省走 `stateRoot()` 的口径）
@@ -414,7 +414,7 @@ function legacyHandoffTaskText({ layer, key, cwd }) {
     `（换届接任）你接手 **${key}**（${layerWordOf(layer)}）。` +
     readLine +
     '本会话的 preset／权限档／模型已在建会话时设置好，不需要你再配；' +
-    '交接**没有**写任何交接文件——在任身份只在注册册（registrations）里，裸跑 `/register` 可核对。'
+    '交接**没有**写任何交接文件——在任身份只在注册册（registrations）里（建会话时已写好；agent 没有命令入口，不需要也无法用命令核对）。'
   )
 }
 
@@ -422,7 +422,7 @@ function legacyHandoffTaskText({ layer, key, cwd }) {
  * 接任者的第一轮开工任务文本（**固定短模板**：文案本身 215 字，远低于「≤300 字」的口径；
  * 实例化后多出来的长度全是卡路径与会话 id 这两个必须给全的标识符）。
  *
- * 有卡：只说四件事——核身份 / 只读这张卡（并点名不要读那几份大文件）/ 回报三行 / 本轮不改文件。
+ * 有卡：只说四件事——身份已在建会话时写好（不需要命令）/ 只读这张卡（并点名不要读那几份大文件）/ 回报三行 / 本轮不改文件。
  * 没卡：退回老文案，并在**开头**如实写卡为什么没生成（不藏事）。
  */
 export function handoffTaskText({ layer, key, cwd, cardPath, previousSessionId, cardError } = {}) {
@@ -436,9 +436,9 @@ export function handoffTaskText({ layer, key, cwd, cardPath, previousSessionId, 
   }
   return (
     `你接手了 ${resolvedKey}（${layerWordOf(layer)}）。本轮只做四件事：` +
-    '① 裸跑 `/register` 核对在任身份；' +
+    '① 身份不用核对——开头第一段就是建会话时写下的事实，本会话没有命令入口；' +
     `② **只读这张交接卡**：${cardPath}（不要读整份 PROJECT.md/changelog/INDEX.md/handoff.json/projectlog）；` +
-    `③ 用 \`send_to_domain target=${target}\` 回报三行：我核到的身份/卡里的下一步/需要人拍板的点；` +
+    `③ 用 \`send target=${target}\` 回报三行：我核到的身份/卡里的下一步/需要人拍板的点；` +
     '④ **本轮不改任何文件、不开工**，等指示后再动。'
   )
 }

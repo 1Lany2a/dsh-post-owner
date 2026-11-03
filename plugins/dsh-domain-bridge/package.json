@@ -1,9 +1,12 @@
 {
-  "name": "dsh-domain-bridge",
-  "version": "0.8.16",
-  "description": "域可达层：声明优先的域寻址、会话工厂、四级「已暂停」、唤醒接线、模型分派与斜杠命令（带弹窗菜单）。工具清单与口径见 README.md，变更史见 CHANGELOG.md。",
+  "name": "dsh-post-owner",
+  "version": "1.0.0",
+  "description": "岗位治理：五条身份原语（post / claim / handoff / release / terminate）+ 单一账本 state/posts.json + 通讯面（send / board）。身份只认宿主注入，判定读账本不读回执。",
   "type": "module",
   "main": "lib/bridge.js",
+  "bin": {
+    "dsh-post-owner": "bin/post-owner.mjs"
+  },
   "exports": {
     ".": {
       "default": "./lib/bridge.js"
@@ -18,11 +21,12 @@
     "harness",
     "dsh",
     "dsh-plugin",
-    "domain",
-    "session",
+    "post",
+    "identity",
+    "authority",
     "orchestration",
-    "pause",
-    "command"
+    "handoff",
+    "ledger"
   ],
   "license": "MIT",
   "repository": {
@@ -35,8 +39,11 @@
   },
   "files": [
     "lib/",
+    "bin/",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
@@ -52,7 +59,9 @@
   },
   "scripts": {
     "test": "node test/run-all.mjs",
-    "test:fast": "node test/run-all.mjs --no-smoke"
+    "test:fast": "node test/run-all.mjs --no-smoke",
+    "clean-gate": "node scripts/clean-gate.mjs",
+    "prepublishOnly": "node scripts/clean-gate.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"

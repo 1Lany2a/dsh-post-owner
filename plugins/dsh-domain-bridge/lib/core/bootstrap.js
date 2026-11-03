@@ -4,7 +4,7 @@
  *
  * 设计要点（逐条对着冻结契约 §4 写）：
  *   - 默认「补全」（apply）＝**只补缺失，绝不覆盖已有文件**；`check` ＝ 只报告、**一个字节都不写**。
- *   - 项目层清单只复用 `D:\xiangmu\templates\init-project.ps1` 已经确立的那几项
+ *   - 项目层清单只复用体系模板 `templates/init-project.ps1` 已经确立的那几项
  *     （PROJECT.md / KNOWLEDGE.md / KNOWLEDGE\ / 提案\ / projectlog\ / .gitignore 标准条目），
  *     **不调用 powershell**、**不重写模板正文**：模板能复制就整份复制，模板缺失才退到最小骨架并标「需人工」。
  *   - 体系层（SYSTEM-OVERVIEW.md / PROJECT.md / templates\ / _registry\ / tools\）**只检查、不创建**。
@@ -14,22 +14,17 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-
-/** 体系根缺省值：与 init-project.ps1 的 $ProjectRoot 前缀、契约 §4 的模板绝对路径同一处。 */
-export const DEFAULT_SYSTEM_ROOT = 'D:\\xiangmu'
+import { configuredSystemRoot } from './shared.js'
 
 /** .gitignore 的标准条目（逐字照抄 init-project.ps1 的 $StandardEntries，不改一字）。 */
 export const STANDARD_GITIGNORE_ENTRIES = ['logs/', 'projectlog/', '.main-writer-flag', '*.tmp', '*.bak*']
-
-/** 项目层清单的固定顺序（回执三栏也按这个顺序排）。 */
-export const PROJECT_INVENTORY_PATHS = ['PROJECT.md', 'KNOWLEDGE.md', 'KNOWLEDGE', '提案', 'projectlog']
 
 /** 体系层清单：**只检查**（spec §4），缺什么报什么，一个都不创建。 */
 export const SYSTEM_INVENTORY = [
   { path: 'SYSTEM-OVERVIEW.md', kind: 'file', note: '三级会话协作 / 并发协议 / 防熵守则的口径唯一源' },
   { path: 'PROJECT.md', kind: 'file', note: '体系总纲' },
   { path: 'templates', kind: 'dir', note: '模板目录（PROJECT / KNOWLEDGE / 提案 等）' },
-  { path: '_registry', kind: 'dir', note: '体系索引 / 域名册落点' },
+  { path: '_registry', kind: 'dir', note: '体系索引 / 在任声明册落点' },
   { path: 'tools', kind: 'dir', note: '体系工具脚本' },
 ]
 
@@ -64,9 +59,12 @@ export function resolveProjectRoot({ projectRoot, systemRoot, project, cwd } = {
   return resolveRoot(cwd)
 }
 
-/** 体系根：显式配置 > 契约缺省 D:\xiangmu。 */
+/**
+ * 体系根：显式 config.systemRoot > 环境变量 DSH_SYSTEM_ROOT > `<home>/config.json` 的 systemRoot。
+ * 三处都没有值 ⇒ `''`（未配置）：调用方必须如实回报「体系根未配置」，**绝不猜一个盘符路径**。
+ */
 export function resolveSystemRoot(config) {
-  return resolveRoot(config?.systemRoot) || DEFAULT_SYSTEM_ROOT
+  return resolveRoot(configuredSystemRoot(config).value)
 }
 
 /** 模板目录：显式配置 > <体系根>\templates。 */
@@ -119,7 +117,7 @@ function projectSkeleton(name) {
 }
 
 function knowledgeSkeleton(name) {
-  return `# ${name} — Project Knowledge (总纲/索引)\n\n> 本文件是指引/索引，只由主会话写。各域文档放 KNOWLEDGE\\<域>.md，由负责该域的会话自己写\n> （模板见 templates\\KNOWLEDGE-域文档.template.md）。没拆域时照旧在本文件里写；两种布局并存，不必强行迁移。\n\n## 一、域清单（谁负责哪块、往哪个文件写）\n\n| 域 | 负责窗口 | 域文档 | 最后更新 |\n|---|---|---|---|\n| (待拆域时填) | — | KNOWLEDGE/<域>.md | — |\n\n## 二、跨域通用条目\n\n(empty)\n\n## 三、判重 / 合并记录\n\n(empty)\n\n## 四、分发记录\n\n(empty)\n\n## 五、待提炼（[可复用]）\n\n(empty)\n`
+  return `# ${name} — Project Knowledge (总纲/索引)\n\n> 本文件是指引/索引，只由主会话写。各岗位文档放 KNOWLEDGE\\<岗位>.md，由负责该岗位的会话自己写\n> （模板见 templates\\KNOWLEDGE-岗位文档.template.md）。没拆岗位时照旧在本文件里写；两种布局并存，不必强行迁移。\n\n## 一、岗位清单（谁负责哪块、往哪个文件写）\n\n| 岗位 | 负责窗口 | 岗位文档 | 最后更新 |\n|---|---|---|---|\n| (待拆岗位时填) | — | KNOWLEDGE/<岗位>.md | — |\n\n## 二、跨岗位通用条目\n\n(empty)\n\n## 三、判重 / 合并记录\n\n(empty)\n\n## 四、分发记录\n\n(empty)\n\n## 五、待提炼（[可复用]）\n\n(empty)\n`
 }
 
 /**
@@ -161,7 +159,7 @@ export function buildProjectInventory(templatesDir) {
       note: '项目知识总纲 / 索引',
       build: templateFirstBuild(templatesDir, ['KNOWLEDGE-模板.md', 'KNOWLEDGE.md'], knowledgeSkeleton),
     },
-    { path: 'KNOWLEDGE', kind: 'dir', note: '域文档目录（KNOWLEDGE-域文档.template.md 的落地处）' },
+    { path: 'KNOWLEDGE', kind: 'dir', note: '岗位文档目录（KNOWLEDGE-岗位文档.template.md 的落地处）' },
     { path: '提案', kind: 'dir', note: '提案机制目录' },
     { path: 'projectlog', kind: 'dir', note: 'AI 开发审计日志（三段式日志 + TraceID）落盘处' },
   ]
@@ -351,7 +349,7 @@ function receipt({ check, projectRoot, project, systemRoot, templatesDir, projec
     lines.push(
       system?.exists
         ? `体系层缺：${system.missing.join('、')}（体系层只检查、不创建）。`
-        : '体系层：拿不到体系根，判不出齐不齐（请确认 systemRoot 配置）。',
+        : '体系层：体系根未配置（config.systemRoot / DSH_SYSTEM_ROOT / <home>/config.json 三处都没有值），判不出齐不齐。',
     )
   }
   // hint 只放一两句下一步（不再把整段正文拼进来：命令层会把 hint 显示一遍，
@@ -364,7 +362,7 @@ function receipt({ check, projectRoot, project, systemRoot, templatesDir, projec
   const systemStep = !system?.ok
     ? system?.exists
       ? `体系层缺 ${(system.missing || []).join('、')}（体系层只检查、不创建）。`
-      : '拿不到体系根，判不出体系层齐不齐。'
+      : '体系根未配置，判不出体系层齐不齐（config.systemRoot / DSH_SYSTEM_ROOT / <home>/config.json）。'
     : ''
   const hint = [
     check ? '本轮只读：一个字节都没写。' : '',

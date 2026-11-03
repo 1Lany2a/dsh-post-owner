@@ -2,16 +2,18 @@
  * dsh-domain-bridge — 会话工作台（hub）的**静态页服务**。
  *
  * 为什么单独一个模块、为什么这么薄（2026-10-24，用户拍板「保持轻耦合，因为体系还会变动」）：
- *   · GUI 本体（工作台 hub、拓扑、三维网络）由 GUI 域独立维护，是**纯 HTML/CSS/JS**，只读 HTTP 数据；
+ *   · GUI 本体（工作台 hub、拓扑、三维网络）由 GUI 岗位独立维护，是**纯 HTML/CSS/JS**，只读 HTTP 数据；
  *   · 插件这一侧只做三件事：按**固定路径**把文件发出去、只允许本机、白名单里没有的一律 404；
  *   · 数据面不在这里——页面自己 `fetch('/api/dsh-domain-bridge/state')`（同一个 webServer），
  *     所以插件改内部结构时页面不用跟着改；反过来页面改视觉时插件也不用动。
  *
- * 目录：`config.spaceDir`（缺省 `<home>/space`）。文件缺了就是**诚实的空态**（告诉人放哪几个文件），
- * 不是 500、也不是假页面——部署没完成时最需要的是"看得懂为什么没东西"。
+ * 目录：`config.spaceDir` → `<home>/space` → **包内 `<plugin root>/space`**（v0.8.19 新增的最后一级）。
+ * 文件缺了就是**诚实的空态**（告诉人放哪几个文件），不是 500、也不是假页面——部署没完成时最需要的是
+ * "看得懂为什么没东西"。
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const PREFIX = '/api/dsh-domain-bridge'
 
@@ -38,13 +40,75 @@ export function hubFileDef(name) {
   return Object.prototype.hasOwnProperty.call(HUB_FILES, key) ? HUB_FILES[key] : null
 }
 
-/** 工作台资源目录：显式配置优先，否则 `<home>/space`；都没有 ⇒ ''（调用方回空态）。 */
+/**
+ * 插件包根（`<plugin root>`）：本文件在 `<plugin root>/lib/core/hub.js`，往上两级。
+ * **相对本模块解析，绝不写死盘符**（包里不许出现本机绝对路径，见 README「配置」一节）。
+ * `import.meta.url` 在极端情况下取不到 ⇒ 回 ''（调用方当"没有包内目录"，不猜）。
+ */
+export function packageRootDir() {
+  try {
+    return path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 包内 GUI 资产目录 `<plugin root>/space`（v0.8.19 / V02-B）。
+ *
+ * 为什么要有它：GUI 资产（hub.html 等）以前**只**在 `<home>/space`，于是 `npm i` 装上包的用户
+ * 打开工作台只能看到空态——包里的代码有、页面却不在任何目录。现在仓库自带一份 `space/`
+ * （源码进 git，供版本管理与自建副本），运行时在 `<home>/space` 缺席时回退到这里。
+ * ⚠️ npm 包的 `files` 白名单**刻意不含** `space/`（包体积），所以"装包用户"仍要靠
+ * `<home>/space`；这条回退保证的是**从仓库/自建副本运行**的那条路（以及将来若把资产打进包）。
+ */
+export function packageSpaceDir() {
+  const root = packageRootDir()
+  return root ? path.join(root, 'space') : ''
+}
+
+/**
+ * 本次要用的「包内 GUI 目录」：默认就是 `packageSpaceDir()`；调用方可以传
+ * `config.bundledSpaceDir` 覆盖它——**只为测试/嵌入方**模拟两种部署形态用
+ * （仓库里有 `space/`、npm 包里没有），生产部署不传这一键，行为与以前逐字一致。
+ * 为什么要有这个缝：测试以前靠 `if (包内有 space/)` 决定跑哪些断言 ⇒ 仓库跑 50 条、部署跑 48 条，
+ * 少掉的两条恰好就是"包内回退"这条新功能（P1-5 的假绿）。现在两条分支都用夹具真跑。
+ */
+export function bundledSpaceDirOf(config) {
+  const override = typeof config?.bundledSpaceDir === 'string' ? config.bundledSpaceDir.trim() : ''
+  return override || packageSpaceDir()
+}
+
+/** 这个目录能不能当 GUI 目录用：以 `hub.html` 是**普通文件**为准（目录不存在/同名目录都算不可用）。 */
+function holdsHub(dir) {
+  if (!dir) return false
+  try {
+    return fs.statSync(path.join(dir, 'hub.html')).isFile()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 工作台资源目录。优先级（**前一层胜出，不合并**）：
+ *   ① 显式 `config.spaceDir`（配了就用，哪怕那里没有文件——那是运维的明确选择，由空态文案提示）；
+ *   ② `<home>/space`（历史默认，真机部署就在这儿）；
+ *   ③ **包内** `<plugin root>/space`（v0.8.19 新增的最后一级回退，相对插件根解析，不猜盘符；
+ *      测试/嵌入方可用 `config.bundledSpaceDir` 覆盖，见 `bundledSpaceDirOf()`）；
+ *   ④ 都没有 ⇒ 有 home 就回 `<home>/space`（让空态文案指向要放文件的地方），连 home 都没有 ⇒ ''。
+ * ②③ 都要求 `hub.html` 真的在：只建了个空目录不算"有 GUI"，否则空目录会把包内可用的那份挡住。
+ */
 export function hubDirOf(config) {
   const explicit = config && config.spaceDir ? String(config.spaceDir).trim() : ''
   if (explicit) return explicit
   const home = config && config.home ? String(config.home).trim() : ''
+  // 连 home 都拿不到 ⇒ 保持旧语义：空串（调用方回空态），不去猜任何路径。
   if (!home) return ''
-  return path.join(home, 'space')
+  const runtimeSpace = path.join(home, 'space')
+  if (holdsHub(runtimeSpace)) return runtimeSpace
+  const bundled = bundledSpaceDirOf(config)
+  if (holdsHub(bundled)) return bundled
+  return runtimeSpace
 }
 
 /** 与 menu.js 同一口径的本机判定（Host 头，挡住跨站 / 非本机访问）。 */
@@ -84,9 +148,10 @@ function placeholderHtml(dir) {
     'h1{font-size:17px;margin:0 0 10px}p{margin:8px 0;color:#9aa5aa}</style>',
     '<main><h1>工作台还没部署</h1>',
     `<p>插件只负责把文件发出去，GUI 本体在：<code>${where.replace(/[<&]/g, '')}</code></p>`,
-    '<p>需要这几个文件（GUI 域交付）：<code>hub.html</code> <code>network.html</code> <code>topology.html</code> ',
+    '<p>需要这几个文件（GUI 岗位交付）：<code>hub.html</code> <code>network.html</code> <code>topology.html</code> ',
     '<code>space.data.js</code> <code>space.json</code></p>',
-    '<p>想换目录：在插件配置里写 <code>spaceDir</code>，或把文件放进 <code>&lt;home&gt;/space/</code>。</p>',
+    '<p>想换目录：在插件配置里写 <code>spaceDir</code>，或把文件放进 <code>&lt;home&gt;/space/</code>。',
+    '插件包内若自带 <code>space/</code>，会在 <code>&lt;home&gt;/space/</code> 缺席时自动顶上（v0.8.19）。</p>',
     '</main>',
   ].join('')
 }

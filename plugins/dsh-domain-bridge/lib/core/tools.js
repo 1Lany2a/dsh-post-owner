@@ -6,6 +6,9 @@
  */
 
 import { PLUGIN } from './shared.js'
+import { toolRetireGate } from './retire.js'
+import { recordUiOpen, uiOpenRequestFromReceipt } from './ui-open.js'
+import { eventFromToolCall, noteEvent } from './ledger.js'
 
 export function warn(message) {
   try {
@@ -15,8 +18,68 @@ export function warn(message) {
   }
 }
 
-/** 两 realm 兼容注册：harness 优先（动态沙箱），否则走静态包的 ctx.tools.register。永不抛。 */
-export function registerTool(ctx, definition) {
+/**
+ * 两 realm 兼容注册：harness 优先（动态沙箱），否则走静态包的 ctx.tools.register。永不抛。
+ *
+ * v0.9.0（D3）：**退役闸**加在这一个入口上（11 个工具的唯一收口）。
+ * 判据与命令闸共用一个 `isRetired()`（core/retire.js）；拿不到调用者身份 / stateDir 未配置
+ * ⇒ **放行 + warn**（不能因为判据拿不到就把人全锁死）。退役者只放行只读查询（`READONLY_TOOL_NAMES`），
+ * 写工具一律拒；拒绝回执可读、并指路「让体系主解除」。
+ *
+ * `options.stateDir` 由 bridge.js 传（config.stateDir）；不传 ⇒ 工具闸不生效并 warn（不静默）。
+ */
+export function registerTool(ctx, definition, options) {
+  const stateDir = options && options.stateDir !== undefined ? options.stateDir : null
+  if (stateDir === null || stateDir === undefined) {
+    warn(`退役闸：registerTool("${definition && definition.name}") 没拿到 stateDir ⇒ 工具侧退役判据不生效。`)
+  }
+  const gated =
+    stateDir === null || stateDir === undefined
+      ? definition
+      : {
+          ...definition,
+          async execute(...callArgs) {
+            // 判据本身**永远不许**成为新的失败点：exec.agent 可能是个会抛的 getter（smoke.mjs 有这条
+            // 既有断言），所以整段包 try/catch，判不成就放行 + warn（不因判据缺失锁人）。
+            let gate = null
+            try {
+              const exec = callArgs[1]
+              gate = toolRetireGate({
+                name: definition.name,
+                sessionId: exec && exec.agent && exec.agent.id ? String(exec.agent.id) : null,
+                stateDir,
+              })
+            } catch (error) {
+              warn(`退役闸判据异常（${definition.name}）⇒ 放行：${error?.message || String(error)}`)
+            }
+            if (gate && gate.warn) warn(gate.warn)
+            if (gate && gate.allow === false) {
+              warn(`退役闸：拒绝工具 ${definition.name}（${gate.reason}）—— 调用者已退役。`)
+              // ⚠️ 这里**刻意不记账**（2026-10-28 实测教训）：`robustness` 的 R26/R28/R29 是既有硬契约——
+              // **拒绝路径必须零写盘**（"缺 confirm ⇒ 连状态目录都不该建"）。事件流若在拒绝时也追加一行，
+              // 就会凭空造出 `ledger/<日期>.jsonl`，把这三条契约撞红。要记账先改契约，别偷偷放宽。
+              return {
+                ok: false,
+                retired: true,
+                action: definition.name,
+                outcome: 'refused',
+                reason: gate.reason,
+                wrote: false,
+                text: gate.text,
+                hint: gate.text,
+              }
+            }
+            return definition.execute.apply(this, callArgs).then((outcome) => {
+              // v0.9.x：建会话成功 ⇒ 记一条「界面该把新会话切到前台」的请求（只写一个指针文件）。
+              // 只对 create_domain_session 生效；记录失败绝不改工具回执（noteUiOpen 内部吞错）。
+              if (definition.name === 'create_domain_session') noteUiOpen(outcome, stateDir, callArgs)
+              // v0.9.x（68 写入层）：写工具各追加一行事件（只读工具不进事件流）。
+              // 与上面那条同一条纪律：**记账失败绝不改工具回执**——一次认领不该因为账本写不进去就变成失败。
+              noteLedgerTool(definition.name, callArgs, outcome, stateDir)
+              return outcome
+            })
+          },
+        }
   try {
     if (
       typeof harness !== 'undefined' &&
@@ -24,16 +87,61 @@ export function registerTool(ctx, definition) {
       typeof harness.defineTool === 'function' &&
       typeof harness.registerTool === 'function'
     ) {
-      return harness.registerTool(ctx, harness.defineTool(definition))
+      return harness.registerTool(ctx, harness.defineTool(gated))
     }
     if (ctx && ctx.tools && typeof ctx.tools.register === 'function') {
-      return ctx.tools.register(definition)
+      return ctx.tools.register(gated)
     }
     warn(`no tool registration API available; "${definition.name}" not registered`)
   } catch (error) {
     warn(`tool registration failed for "${definition.name}": ${error?.message || String(error)}`)
   }
   return () => {}
+}
+
+/**
+ * v0.9.x：`create_domain_session` 成功回执 ⇒ 落一条「待打开请求」（`<stateDir>/ui-open.json`）。
+ *
+ * 为什么挂在**工具注册收口**而不是 session-factory：那个文件正被另一个批次大改；挂在这里对
+ * 「模型直接调工具」这条唯一入口都生效，且只有一处。记录失败**只 warn**：工具回执是契约，
+ * 不能因为一个"顺手切前台"的提示文件写不进去就改掉 `created:true`。
+ *
+ * 只有完整会话 id 才记（短号 / 占位字面量写进去界面也定位不到），`created:true` 但没有 id 的
+ * 两种情形（宿主没回 id / 工作区挂载失败）同样跳过——宁可不切，也不猜一个 id。
+ */
+function noteUiOpen(receipt, stateDir, callArgs) {
+  try {
+    const exec = callArgs[1]
+    const callerId = exec && exec.agent && exec.agent.id ? String(exec.agent.id) : null
+    const request = uiOpenRequestFromReceipt(receipt, callerId)
+    if (!request) return
+    // recordUiOpen 自己会打成功/失败日志（traceId=bridge-uiopen-1028），这里不再重复；
+    // 它只回回执、永不抛，所以这一行不需要 if。
+    recordUiOpen(stateDir, request)
+  } catch (error) {
+    warn(`待打开请求记录异常 ⇒ 忽略（工具回执不受影响）：${error?.message || String(error)}`)
+  }
+}
+
+/**
+ * v0.9.x（68 写入层）：**工具收口记账**——写工具每次调用追加一行事件。
+ *
+ * 为什么挂在这里（与 noteUiOpen 同一条理由）：12 个工具只经过这一个入口，
+ * 认领 / 交出 / 暂停恢复 / 建会话 / 投递 / 撤回 / 模型分派全都被这一处看见，
+ * 不用在 6 个文件里各埋一次（那些地方还会被下一个人漏掉）。
+ *
+ * 边界（写清楚）：命令内部**直接调 defs.*.execute()** 的那些（例如 /handoff 里的认领）
+ * 不经过本包装——但那条路径由**命令收口**（commands.js）另记一条，所以"谁下了 /handoff"仍有据。
+ * 记账失败只 warn，**绝不改工具回执**。
+ */
+function noteLedgerTool(name, callArgs, outcome, stateDir) {
+  try {
+    const event = eventFromToolCall({ name, callArgs, receipt: outcome })
+    if (!event) return
+    noteEvent(stateDir, event)
+  } catch (error) {
+    warn(`事件流记账异常 ⇒ 忽略（工具回执不受影响）：${error?.message || String(error)}`)
+  }
 }
 
 /** Internal sentinel: "this value must be DELETED by its parent" (never leaves the plugin). */
@@ -139,4 +247,4 @@ export function tool(name, description, parameters, execute) {
   }
 }
 
-/** 会话 id → 域/使命 的只读映射。索引缺失、格式变了都不抛，只降级为"无域标注"。 */
+/** 会话 id → 岗位/使命 的只读映射。索引缺失、格式变了都不抛，只降级为"无岗位标注"。 */

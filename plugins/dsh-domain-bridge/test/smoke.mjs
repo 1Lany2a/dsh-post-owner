@@ -96,18 +96,27 @@ import { createHash } from 'node:crypto'
 
 const mod = await import(new URL('../lib/bridge.js', import.meta.url).href)
 
+// v1.0（T4）：五条原语的宿主工具面与旧工具**并存注册**（T12/T16 退役旧工具后只剩这五个）。
+// 注意：这个数组与 `[...registered.keys()].sort()` 直接比较，所以它必须保持**字典序**。
 const EXPECTED_TOOLS = [
+  'claim', // v1.0 新：认领
   'claim_domain',
   'create_domain_session',
+  'handoff', // v1.0 新：交接
   'list_domain_owners',
   'list_domain_queue',
   'list_domain_sessions',
   'list_models',
+  'post', // v1.0 新：开岗
+  // 67：开岗（岗位可以不带负责人独立存在）——第 13 个工具。
+  'post_domain',
+  'release', // v1.0 新：退役
   'release_domain',
   'send_to_domain',
   'set_default_model',
   'set_domain_state',
   'set_model',
+  'terminate', // v1.0 新：终结
   'withdraw_domain_message',
 ]
 
@@ -256,6 +265,11 @@ function makeAgent(id, options = {}) {
   return agent
 }
 
+/** G-07：建会话现在**必然记账**（owners/registrations），所以每个 mount 默认拿一本独立的空册。
+ * 以前所有 mount 共用一个 `domains.json` ⇒ 第一个 create 写入 owner 之后，后面的用例就会被
+ * 「已有负责人」闸拦住（用例之间互相污染）。显式传 domainsFile 的用例不受影响。 */
+let defaultBookSeq = 0
+
 function mount(options = {}) {
   const registered = new Map()
   const agents = options.agents || []
@@ -307,7 +321,7 @@ function mount(options = {}) {
   }
   mod.default.apply(ctx, {
     indexFile: options.indexFile === undefined ? indexFile : options.indexFile,
-    domainsFile: options.domainsFile === undefined ? domainsFile : options.domainsFile,
+    domainsFile: options.domainsFile === undefined ? path.join(root, `book-default-${++defaultBookSeq}.json`) : options.domainsFile,
     // v0.4.0: the policy axis (paused) + the persisted queue live under `stateDir`. Every mount gets
     // its OWN temp state dir unless the case asks for a shared one - the suite must never touch the
     // plugin's real state/ directory.
@@ -318,7 +332,7 @@ function mount(options = {}) {
     // v0.6.0: deployment-config layer of `domainSessionModel` (undefined = fall through to config.json).
     ...(options.domainSessionModel !== undefined ? { domainSessionModel: options.domainSessionModel } : {}),
   })
-  eq([...registered.keys()].sort(), EXPECTED_TOOLS, `apply 后注册的工具集不是 12 个: ${[...registered.keys()]}`)
+  eq([...registered.keys()].sort(), EXPECTED_TOOLS, `apply 后注册的工具集不是 ${EXPECTED_TOOLS.length} 个: ${[...registered.keys()]}`)
   return { ctx, registered }
 }
 
@@ -365,7 +379,7 @@ function blockedBook(name) {
   return path.join(dir, 'domains.json')
 }
 
-/** v0.4.2（F1）：写一份自定义体系索引（只用来给在线会话打**域标注**）。 */
+/** v0.4.2（F1）：写一份自定义体系索引（只用来给在线会话打**岗位标注**）。 */
 function indexFileWith(name, missions) {
   const dir = path.join(root, `index-${++bookSeq}-${name}`)
   fs.mkdirSync(dir, { recursive: true })
@@ -390,7 +404,16 @@ for (const cfg of [undefined, null]) {
   const registered = new Map()
   const ctx = { tools: { register: (d) => registered.set(d.name, d) }, agents: { list: () => [], get: () => undefined } }
   mod.default.apply(ctx, cfg)
-  eq(registered.size, 12, `apply(ctx, ${String(cfg)}) 后工具数不是 12`)
+  // 67：post_domain 是第 13 个工具（开岗）。数字后面紧跟"它必须在"，避免只改数字掩盖漏注册。
+  // v1.0（T4）：五条原语的宿主工具面与旧工具**并存注册**（post / claim / handoff / release / terminate）
+  // ⇒ 13 + 5 = 18。T12/T16 退役旧工具后这里会回落到 5。
+  eq(registered.size, 18, `apply(ctx, ${String(cfg)}) 后工具数不是 18（13 旧 + 5 新原语）`)
+  ok(registered.has('post_domain'), `apply(ctx, ${String(cfg)}) 后必须注册了 post_domain`)
+  for (const name of ['post', 'claim', 'handoff', 'release', 'terminate']) {
+    ok(registered.has(name), `apply(ctx, ${String(cfg)}) 后必须注册了五原语工具 ${name}`)
+    const props = registered.get(name).parameters.properties || {}
+    ok(!Object.prototype.hasOwnProperty.call(props, 'force'), `五原语工具 ${name} 不许有 force 参数`)
+  }
   eq(mod.default.name, 'domain-bridge', '插件名变了')
 }
 
@@ -557,7 +580,7 @@ const sendExec = { agent: sender }
   const out = await call(mount({ agents: [makeAgent(ID.A)], domainsFile: book }), 'send_to_domain', { target: 'asr', message: 'x' }, sendExec, 'send_to_domain/declared-owner-offline')
   eq(out.reason, 'declared-owner-offline', 'reason 应为 declared-owner-offline')
   eq(out.declaredOwner.sessionId, ID.B, 'declaredOwner 不对')
-  eq(out.otherOnlineWithIndexLabel.length, 1, '应回报索引标注为该域且在线的人')
+  eq(out.otherOnlineWithIndexLabel.length, 1, '应回报索引标注为该岗位且在线的人')
 }
 
 {
@@ -590,7 +613,7 @@ const sendExec = { agent: sender }
       {
         type: 'text',
         text:
-          `【域间消息 · 来自 ${ID.S}】\n` +
+          `【岗位间消息 · 来自 ${ID.S}】\n` +
           'hello\n' +
           '\n' +
           '（投递方式：dsh-domain-bridge followup｜回复请用 send_to_domain，target=target-key）',
@@ -678,8 +701,8 @@ for (const [methods, expected, mode] of [
   const out = await call(m, 'claim_domain', { domain: 'asr' }, { agent: sender }, 'claim_domain/created')
   eq(out.outcome, 'created', 'outcome 应为 created')
   eq(out.key, 'misas:asr', 'key 应为 misas:asr（cwd 目录名小写）')
-  eq(out.hint, '已认领该域：从现在起你是在任负责人（同人重复认领＝刷新在岗起算时间）。', 'created 的 hint 变了')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.S, '域名册没写进本次会话')
+  eq(out.hint, '已认领该岗位：从现在起你是在任负责人（同人重复认领＝刷新在岗起算时间）。', 'created 的 hint 变了')
+  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.S, '在任声明册没写进本次会话')
 
   const again = await call(m, 'claim_domain', { domain: 'asr' }, { agent: sender }, 'claim_domain/refreshed')
   eq(again.outcome, 'refreshed', '同人重复认领应为 refreshed')
@@ -721,7 +744,7 @@ for (const [methods, expected, mode] of [
 
 {
   const out = await call(mount(), 'release_domain', { domain: '' }, { agent: sender }, 'release_domain/invalid-domain')
-  ok(typeof out.reason === 'string' && out.reason.includes('不能为空'), 'reason 应是空域错误')
+  ok(typeof out.reason === 'string' && out.reason.includes('不能为空'), 'reason 应是空岗位错误')
 }
 
 {
@@ -759,7 +782,12 @@ for (const [methods, expected, mode] of [
   eq(out.noteEcho, 'bye', 'noteEcho 不对')
   eq(out.noteNotPersisted, true, '带 note 时 noteNotPersisted 应为 true')
   ok(typeof out.hint === 'string', '带 note 时应回显 hint')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners, {}, 'release 后应为空账本')
+  // ── 67：交出不再删条目 ⇒ 从"空账本"改成"在册但无人负责"（契约变了，不是放宽）。
+  const bookAfter = JSON.parse(fs.readFileSync(book, 'utf8')).owners
+  eq(Object.keys(bookAfter).length, 1, 'release 后岗位应仍在册（67）')
+  eq(bookAfter['misas:asr'].sessionId, null, 'release 后 sessionId 应为 null')
+  ok(typeof bookAfter['misas:asr'].vacatedAt === 'string', 'release 应留下 vacatedAt')
+  eq(out.postStillExists, true, '回执应明说岗位仍在')
 }
 
 {
@@ -768,9 +796,9 @@ for (const [methods, expected, mode] of [
   eq(out.outcome, 'released', 'outcome 应为 released')
   eq(out.noteEcho, null, '没给 note 时 noteEcho 应为 null（显式 null，不是 undefined）')
   eq(out.noteNotPersisted, false, 'noteNotPersisted 应为 false')
-  // v0.3.3: 没给 note 时 hint 只剩「退役改标题」那一步的说明（必须是显式字符串，不得 undefined）。
-  eq(out.hint, '标题没标成「（已退役）」（sessionTitle-unavailable）。', 'hint 应只剩退役那一步的说明')
-  eq(out.retired.reason, 'sessionTitle-unavailable', '没有标题服务时应如实回报')
+  // v1.3：release_domain 固定不碰标题 ⇒ hint 说明"跳过改标题"，retired 为 null（不再调 sessionTitle）。
+  ok(/跳过了改标题/.test(String(out.hint)), 'hint 应说明跳过改标题')
+  eq(out.retired, null, 'release 固定不碰标题 ⇒ retired 为空')
 }
 
 {
@@ -828,9 +856,28 @@ const createExec = { agent: sender }
 
 {
   const book = bookFile('create-dry-sitting', { 'misas:asr': owner('misas', 'asr', ID.B) })
-  const out = await call(mount({ domainsFile: book }), 'create_domain_session', { domain: 'asr', task: 'x', dryRun: true, claim: true }, createExec, 'create/dry-run-claim-sitting')
+  // G-07：别人在任时默认拒绝（没法在不覆盖别人的前提下记账）；allowExistingOwner=true 才是
+  // 「明知在任仍要接手」，演练必须报告 handover（前任写进 note），而不是含糊的 claim 冲突。
+  const out = await call(
+    mount({ domainsFile: book }),
+    'create_domain_session',
+    { domain: 'asr', task: 'x', dryRun: true, claim: true, allowExistingOwner: true },
+    createExec,
+    'create/dry-run-claim-sitting',
+  )
   eq(out.wouldClaim.requested, true, 'wouldClaim.requested 应为 true')
   eq(out.wouldClaim.sittingOwner.sessionId, ID.B, 'sittingOwner 不对')
+  eq(out.wouldBook.outcome, 'handover', 'G-07：allowExistingOwner 的演练应报告 handover')
+  eq(out.wouldBook.previousOwner, ID.B, 'G-07：wouldBook.previousOwner 应为在任者')
+  const refused = await call(
+    mount({ domainsFile: book }),
+    'create_domain_session',
+    { domain: 'asr', task: 'x', dryRun: true, claim: true },
+    createExec,
+    'create/dry-run-claim-sitting-refused',
+  )
+  eq(refused.created, false, 'G-07：没传 allowExistingOwner 时默认拒绝')
+  eq(refused.reason, 'domain-already-owned', 'G-07：默认拒绝的 reason 应为 domain-already-owned')
 }
 
 {
@@ -866,14 +913,21 @@ const createExec = { agent: sender }
   eq(out.session.shortId, 'sess-33333333', '短号不对')
   eq(out.session.projectFrom, '本会话 cwd 的目录名（小写）', 'projectFrom 不对')
   eq(out.scheduled, { ok: true, mode: 'followup', messageId: created.sent[0].payload.id }, 'scheduled 不对')
-  eq(out.claim, { requested: false, performed: false }, 'claim 回执不对')
+  // G-07：不传 claim 也**必然记账**（以前这里会生出一条两本账都没有的匿名会话）。
+  eq(out.claim.requested, false, '没传 claim 时 claim.requested 应为 false')
+  eq(out.claim.performed, true, 'G-07：不传 claim 也要把身份写进 owners')
+  eq(out.claim.book, 'owners', 'G-07：岗位层应写 owners')
+  eq(out.claim.outcome, 'claimed', 'G-07：新岗位应记为 claimed')
+  eq(out.booking.written, true, 'G-07：booking.written 应为 true')
+  eq(out.booking.key, 'misas:asr', 'G-07：booking.key 不对')
+  ok(out.hint.includes('身份已写进'), 'G-07：成功 hint 必须点名身份已写进账本')
   ok(out.hint.includes('不会把它翻到前台'), '成功 hint 里必须说明不能翻到前台')
   eq(created.sent.length, 1, '开工任务应排进去')
   // v0.8.4：身份摘要随任务一起去；原文 task 一字不动跟在分隔线之后。
   const taskText = created.sent[0].payload.content[0].text
   ok(taskText.includes(out.taskIdentity), 'taskIdentity 应真的出现在发出去的正文里')
-  ok(taskText.includes('`misas:asr`'), '身份摘要里应带域键')
-  ok(taskText.includes('没有**认领'), '未认领时身份摘要必须说清「没有认领」')
+  ok(taskText.includes('`misas:asr`'), '身份摘要里应带岗位键')
+  ok(taskText.includes('已把 owners 记到本会话'), 'G-07：身份摘要必须说清「已记账」，不能再是「没有认领」')
   ok(taskText.includes(out.taskIdentity + '\n\n---\n\ndo it'), '原文 task 必须一字不动地跟在分隔线之后')
 }
 
@@ -913,7 +967,7 @@ const createExec = { agent: sender }
   )
   eq(out.claim.outcome, 'claimed', 'claim.outcome 应为 claimed')
   eq(out.claim.owner.sessionId, ID.C, '新会话应成为负责人')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.C, '域名册没指向新会话')
+  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.C, '在任声明册没指向新会话')
   ok(out.taskIdentity.includes('你是 `misas:asr` 的负责人'), '认领成功时身份摘要应直接说「你是负责人」')
   ok(created.sent[0].payload.content[0].text.includes('\n\n---\n\nx\n\n（投递方式'), '原文 task 应原样保留')
 }
@@ -921,7 +975,8 @@ const createExec = { agent: sender }
 {
   const created = makeAgent(ID.C)
   const book = bookFile('create-claim-conflict', { 'misas:asr': owner('misas', 'asr', ID.B) })
-  const controller = { create: async () => ({ sessionId: ID.C }) }
+  const controller = createSpy([{ sessionId: ID.C }, { sessionId: ID.C }])
+  // G-07：别人在任 + 没传 allowExistingOwner ⇒ 默认拒绝（不再建出一条两本账都没有的会话）。
   const out = await call(
     mount({ controller, get: () => created, domainsFile: book }),
     'create_domain_session',
@@ -929,11 +984,58 @@ const createExec = { agent: sender }
     createExec,
     'create/claim-conflict',
   )
-  eq(out.claim.outcome, 'conflict', 'claim.outcome 应为 conflict')
-  ok(typeof out.claim.hint === 'string', 'claim 冲突必须给换人办法 hint')
-  eq(out.claim.holder.sessionId, ID.B, 'claim.holder 不对')
-  ok(out.taskIdentity.includes('没有**认领'), '冲突时身份摘要不得谎称「你是负责人」')
-  ok(out.taskIdentity.includes('takeover'), '冲突时身份摘要应给 takeover 的接任办法')
+  eq(out.created, false, 'G-07：已有他人持有时默认拒绝建会话')
+  eq(out.reason, 'domain-already-owned', 'G-07：reason 应为 domain-already-owned')
+  eq(out.existingOwner.sessionId, ID.B, 'G-07：回执必须点名在任者')
+  ok(out.hint.includes('allowExistingOwner'), 'G-07：拒绝时必须给出「强制接手」的可行办法')
+  eq(controller.requests.length, 0, 'G-07：拒绝路径上一次宿主 create 都不许调')
+  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.B, 'G-07：拒绝时不得动账本')
+  // 明确授权强制接手时：建会话 + 原子接手（前任写进 note 留痕）。
+  const takeover = await call(
+    mount({ controller, get: () => created, domainsFile: book }),
+    'create_domain_session',
+    { domain: 'asr', task: 'x', claim: true, allowExistingOwner: true },
+    createExec,
+    'create/claim-takeover',
+  )
+  eq(takeover.created, true, 'allowExistingOwner:true 应放行')
+  eq(takeover.claim.outcome, 'handover', 'G-07：强制接手 outcome 应为 handover')
+  eq(takeover.claim.owner.sessionId, ID.C, 'G-07：账本应指向新会话')
+  const row = JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr']
+  eq(row.sessionId, ID.C, 'G-07：owners 必须指向新会话')
+  ok(row.note.includes(`接手自 ${ID.B}`), 'G-07：接手必须把前任写进 note 留痕')
+  ok(takeover.taskIdentity.includes('接手'), 'G-07：接手的身份摘要必须说明是接手')
+  ok(takeover.hint.includes('强制接手'), 'G-07：回执 hint 必须说明是强制接手')
+}
+
+{
+  // v0.8.19（V04=B）：`create_domain_session(retire:true)` ＝ 接手 + 把前任硬退役（与 claim_domain 同一套落盘）。
+  const created = makeAgent(ID.C)
+  const book = bookFile('create-claim-retire', { 'misas:asr': owner('misas', 'asr', ID.B) })
+  const sd = path.join(root, 'state-create-retire')
+  const controller = { create: async () => ({ sessionId: ID.C }) }
+  const titles = titleService({ initial: '【项目】旧前任' })
+  const out = await call(
+    mount({ controller, get: () => created, domainsFile: book, stateDir: sd, sessionTitle: titles }),
+    'create_domain_session',
+    { domain: 'asr', task: 'x', claim: true, allowExistingOwner: true, retire: true },
+    createExec,
+    'create/claim-takeover-retire',
+  )
+  eq(out.created, true, 'retire:true 不影响建会话')
+  eq(out.claim.outcome, 'handover', 'retire:true 仍是接手')
+  eq(out.retire.requested, true, 'retire.requested 应为 true')
+  eq(out.retire.performed, true, 'retire.performed 应为 true')
+  eq(out.retire.sessionId, ID.B, '退役对象应是前任')
+  const record = readState(sd, ID.B, 'session')
+  ok(record !== null, '前任应有一条 session 级暂停记录')
+  eq(record.paused, true, '落盘记录必须是 paused:true')
+  eq(record.pausedBy, sender.id, '落盘记录应记谁按的')
+  ok(String(record.note).includes('交接即退役'), 'pauseNote 必须写「交接即退役」')
+  ok(typeof record.terminatedAt === 'string' && record.terminatedAt.length > 0, '退役动作必须补写 terminatedAt')
+  eq(record.terminatedBy, sender.id, '退役动作必须补写 terminatedBy')
+  ok(out.taskIdentity.includes('硬退役'), 'retire:true 时身份摘要应说明前任已被硬退役')
+  ok(out.hint.includes('session 级暂停'), 'hint 应说明前任被按成 session 级暂停')
 }
 
 {
@@ -1151,7 +1253,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry, get: () => created }),
     'create_domain_session',
-    { domain: 'asr', task: 'do it' },
+    { domain: 'asr', task: 'do it', pin: true },
     createExec,
     'v032/workspace-hit',
   )
@@ -1179,7 +1281,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/workspace-miss',
   )
@@ -1208,7 +1310,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/workspace-create-fails-retry-cwd',
   )
@@ -1236,7 +1338,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/both-creates-fail',
   )
@@ -1259,7 +1361,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/attach-failed-after-create',
   )
@@ -1289,7 +1391,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/attach-failed-text-only',
   )
@@ -1309,7 +1411,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/attach-failed-no-id',
   )
@@ -1329,7 +1431,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ controller, registry, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/pin-throws',
   )
@@ -1359,13 +1461,34 @@ function attachThrew(sessionId, workspaceId) {
 }
 
 {
+  /* ⑦bis（v0.8.20）：**完全不传 pin** ⇒ 等价于不置顶。
+     为什么单独立一条：2026-10-26 用户反馈"插件自动化创建的会话全部置顶，容易导致混乱"，
+     默认从 true 翻成 false。不传 pin 是**绝大多数真实调用**的形态，这条必须单独立住，
+     否则以后谁把默认翻回去，⑦（显式 pin:false）照样绿，没人发现。 */
+  const registry = reg()
+  const controller = createSpy([{ sessionId: ID.C }])
+  const out = await call(
+    mount({ controller, registry, get: () => makeAgent(ID.C) }),
+    'create_domain_session',
+    { domain: 'asr', task: 'x' },
+    createExec,
+    'v0820/pin-default-off',
+  )
+  eq(registry.calls.pinSession, [], '不传 pin 时不得置顶（默认已改为 false）')
+  eq(out.pinned, { ok: false, reason: 'skipped-by-request' }, '不传 pin 的回执应说明是按默认跳过')
+  ok(out.hint.includes('没有置顶'), 'hint 应说明按默认没有置顶')
+  eq(out.created, true, '不置顶不影响建会话')
+  eq(out.workspace.attached, true, '不置顶不影响入组')
+}
+
+{
   // ⑧ no registry at all => the request is byte-identical to v0.3.1, in both preset shapes.
   for (const preset of [undefined, 'preset-x']) {
     const controller = createSpy([{ sessionId: ID.C }])
     const out = await call(
       mount({ controller, get: () => makeAgent(ID.C) }),
       'create_domain_session',
-      preset === undefined ? { domain: 'asr', task: 'x' } : { domain: 'asr', task: 'x', agentPreset: preset },
+      preset === undefined ? { domain: 'asr', task: 'x', pin: true } : { domain: 'asr', task: 'x', agentPreset: preset, pin: true },
       createExec,
       `v032/no-registry${preset ? '-preset' : ''}`,
     )
@@ -1389,7 +1512,7 @@ function attachThrew(sessionId, workspaceId) {
   const o1 = await call(
     mount({ controller: c1, registry: bare, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/no-resolve-by-path',
   )
@@ -1403,7 +1526,7 @@ function attachThrew(sessionId, workspaceId) {
   const o2 = await call(
     mount({ controller: c2, registry: lister, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/list-fallback',
   )
@@ -1416,7 +1539,7 @@ function attachThrew(sessionId, workspaceId) {
   const o3 = await call(
     mount({ controller: c3, registry: thrower, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/resolve-throws',
   )
@@ -1431,7 +1554,7 @@ function attachThrew(sessionId, workspaceId) {
   const o4 = await call(
     mount({ controller: c4, registry: noPin, get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/pin-unsupported',
   )
@@ -1444,7 +1567,7 @@ function attachThrew(sessionId, workspaceId) {
   const o5 = await call(
     mount({ controller: c5, registry: viaGet, registryVia: 'get', get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/registry-via-ctx-get',
   )
@@ -1455,7 +1578,7 @@ function attachThrew(sessionId, workspaceId) {
   const o6 = await call(
     mount({ controller: c6, registry: viaProp, registryVia: 'get-throws', get: () => makeAgent(ID.C) }),
     'create_domain_session',
-    { domain: 'asr', task: 'x' },
+    { domain: 'asr', task: 'x', pin: true },
     createExec,
     'v032/registry-fallback-property',
   )
@@ -1469,7 +1592,7 @@ function attachThrew(sessionId, workspaceId) {
   const out = await call(
     mount({ registry }),
     'create_domain_session',
-    { domain: 'asr', task: 'x', dryRun: true },
+    { domain: 'asr', task: 'x', dryRun: true, pin: true },
     createExec,
     'v032/dry-run-workspace',
   )
@@ -1540,7 +1663,11 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   eq(presets.calls.set.length, 1, 'set 应被调用一次')
   eq(presets.calls.set[0].session, created.session, 'set 必须拿到 Session 对象（不是 id）')
   eq(presets.calls.set[0].name, 'workspace-write', 'set 的档名不对（v0.6.4 起缺省 workspace-write）')
-  eq(out.permission, { requested: true, preset: 'workspace-write', ok: true }, 'permission 回执不对')
+  eq(
+    out.permission,
+    { requested: true, preset: 'workspace-write', source: 'default-config', configured: 'workspace-write', ok: true },
+    'permission 回执不对（G-07 起必须带 source/configured）',
+  )
   eq(titles.calls.rename.length, 1, 'rename 应被调用一次')
   eq(titles.calls.rename[0].session, created.session, 'rename 必须拿到 Session 对象（不是 id）')
   const title = titles.calls.rename[0].title
@@ -1568,6 +1695,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   )
   eq(presets.calls.resolve, ['workspace-write'], '参数应覆盖配置档名')
   eq(out.permission.preset, 'workspace-write', 'permission.preset 不对')
+  eq(out.permission.source, 'explicit', 'G-07：显式传参时 permission.source 应为 explicit')
   eq(titles.calls.rename[0].title, '自定义 · 标题', '标题应按参数原文')
   eq(out.titled.title, '自定义 · 标题', 'titled.title 不对')
 }
@@ -1587,7 +1715,11 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   eq(presets.calls.resolve, [], '关掉时不该 resolve')
   eq(presets.calls.set, [], '关掉时不该 set')
   eq(titles.calls.rename, [], '关掉时不该 rename')
-  eq(out.permission, { requested: false, preset: null, reason: 'skipped-by-request' }, 'permission 回执不对')
+  eq(
+    out.permission,
+    { requested: false, preset: null, source: 'explicit', configured: 'workspace-write', reason: 'skipped-by-request' },
+    'permission 回执不对（G-07 起带 source/configured）',
+  )
   eq(out.titled, { requested: false, title: null, reason: 'skipped-by-request' }, 'titled 回执不对')
 }
 
@@ -1656,7 +1788,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
 }
 
 {
-  // ⑦ release_domain 退役：标记前置、原标题保留在后、≤80 字节。
+  // ⑦ v1.3：release_domain 固定「不碰标题」——即便有 sessionTitle 服务也绝不 rename（改标题是 /retire 的事）。
   const book = bookFile('release-retire', { 'misas:asr': owner('misas', 'asr', ID.S) })
   const titles = titleService({ initial: '[asr] 2026-10-11 21:00 · 旧标题' })
   const out = await call(
@@ -1667,18 +1799,13 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
     'v033/release-retire',
   )
   eq(out.outcome, 'released', 'outcome 应为 released')
-  eq(out.retired.ok, true, 'retired.ok 应为 true')
-  eq(titles.calls.rename.length, 1, 'rename 应被调用一次')
-  eq(titles.calls.rename[0].session, sender.session, '必须改的是调用方那个会话的标题')
-  const next = titles.calls.rename[0].title
-  ok(next.startsWith('（已退役）'), `退役标记必须前置: ${next}`)
-  ok(next.includes('[asr] 2026-10-11 21:00 · 旧标题'), `原标题应保留: ${next}`)
-  ok(Buffer.byteLength(next, 'utf8') <= 80, '退役标题不得超过 80 字节')
-  ok(out.hint.includes('标题已标为'), 'hint 应说明已标退役')
+  eq(out.retired, null, 'release 固定不碰标题 ⇒ retired 为空')
+  eq(titles.calls.rename.length, 0, 'release 不得改标题（rename 应为 0 次）')
+  ok(out.hint.includes('跳过了改标题'), 'hint 应说明跳过改标题')
 }
 
 {
-  // ⑧ release 时拿不到会话（窗口已关 / 重启过）=> 只如实回报，绝不去唤醒它。
+  // ⑧ v1.3：release 固定不碰标题——拿不到会话也无关，retired 恒为空、绝不改名。
   const book = bookFile('release-not-live', { 'misas:asr': owner('misas', 'asr', ID.S) })
   const titles = titleService({ initial: 'x' })
   const out = await call(
@@ -1689,19 +1816,20 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
     'v033/release-not-live',
   )
   eq(out.outcome, 'released', '释放本身仍应成功')
-  eq(out.retired.reason, 'not-live', 'reason 应为 not-live')
-  eq(titles.calls.rename, [], '拿不到会话时不得尝试改名')
+  eq(out.retired, null, 'release 固定不碰标题 ⇒ retired 为空')
+  eq(titles.calls.rename, [], 'release 绝不改名')
 }
 
 {
-  // ⑨ 交接（claim force）：顺手把**前任**的标题标退役（前任仍 live 时）。
+  // ⑨ 交接 + **显式 retire:true**：才顺手把**前任**的标题标退役（前任仍 live 时），并给前任写
+  // session 级暂停（v0.8.19 / V04=B：交接与退役是两件事，默认只交接）。
   const book = bookFile('claim-retire', { 'misas:asr': owner('misas', 'asr', ID.A) })
   const prev = makeAgent(ID.A)
   const titles = titleService({ initial: '旧任标题' })
   const out = await call(
     mount({ domainsFile: book, sessionTitle: titles, get: (id) => (id === ID.A ? prev : sender) }),
     'claim_domain',
-    { domain: 'asr', force: true },
+    { domain: 'asr', force: true, retire: true },
     { agent: sender },
     'v033/claim-handover-retire',
   )
@@ -1718,7 +1846,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   const out = await call(
     mount({ domainsFile: book, sessionTitle: titles, get: () => undefined }),
     'claim_domain',
-    { domain: 'asr', force: true },
+    { domain: 'asr', force: true, retire: true },
     { agent: sender },
     'v033/claim-handover-offline',
   )
@@ -1731,7 +1859,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   const out2 = await call(
     mount({ domainsFile: book2, sessionTitle: titles2, get: () => prev }),
     'claim_domain',
-    { domain: 'asr', force: true },
+    { domain: 'asr', force: true, retire: true },
     { agent: sender },
     'v033/claim-handover-already',
   )
@@ -1912,7 +2040,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
 // 本段全部是本地假 ctx + 临时账本文件：不建真实会话、不碰真注册表。
 
 {
-  // ① 该域已有负责人、没传 claim / allowExistingOwner => created:false / domain-already-owned，
+  // ① 该岗位已有负责人、没传 claim / allowExistingOwner => created:false / domain-already-owned，
   //    existingOwner 给全，且**宿主 create 一次都没被调用**（这是本版的核心护栏）。
   const book = bookFile('v036-own-refuse', { 'misas:asr': owner('misas', 'asr', ID.B) })
   const controller = createSpy([{ sessionId: ID.C }])
@@ -1924,7 +2052,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
     'v036/refuse-existing-owner',
   )
   eq(controller.requests.length, 0, '拒绝静默换届时不得调用宿主 create')
-  eq(out.created, false, '该域已有负责人时应 created:false')
+  eq(out.created, false, '该岗位已有负责人时应 created:false')
   eq(out.reason, 'domain-already-owned', 'reason 应为 domain-already-owned')
   ok(!('dryRun' in out), '非 dryRun 的拒绝回执不该有 dryRun 键')
   eq(out.existingOwner, {
@@ -1943,11 +2071,12 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   ok(out.hint.includes('没有新建任何会话'), 'hint 应说清「没有建会话」')
   ok(out.hint.includes(`claim_domain(domain='misas:asr', force=true)`), 'hint 应给出换人办法')
   ok(out.hint.includes('allowExistingOwner=true'), 'hint 应给出「确实要再开一条」的办法')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.B, '拒绝时域名册不得被改')
+  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.B, '拒绝时在任声明册不得被改')
 }
 
 {
-  // ② 同样场景 + allowExistingOwner:true => 照建，回执带 warning + existingOwner。
+  // ② 同样场景 + allowExistingOwner:true => 照建，**并按 force 语义强制接手**（G-07：建会话必然记账，
+  //    不允许再出现「两本账都没有」的会话），前任写进 note 留痕。
   const book = bookFile('v036-own-allow', { 'misas:asr': owner('misas', 'asr', ID.B) })
   const controller = createSpy([{ sessionId: ID.C }])
   const out = await call(
@@ -1962,12 +2091,16 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   eq(out.warning, 'domain-already-owned', 'throwaway warning 应为 domain-already-owned')
   eq(out.existingOwner.sessionId, ID.B, 'existingOwner 应指向原负责人')
   eq(out.existingOwner.live, true, 'existingOwner.live 应为 true')
+  eq(out.claim.outcome, 'handover', 'G-07：allowExistingOwner ⇒ 强制接手')
   ok(out.hint.includes('allowExistingOwner=true'), 'hint 应点明是你自己放行的')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.B, '没传 claim 就不该动声明')
+  const takeoverRow = JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr']
+  eq(takeoverRow.sessionId, ID.C, 'G-07：owners 必须指向新会话（不允许匿名出生）')
+  ok(takeoverRow.note.includes(`接手自 ${ID.B}`), 'G-07：接手必须把前任写进 note 留痕')
 }
 
 {
-  // ③ 同样场景 + claim:true => 仍是「建会话 + 只回报冲突、不覆盖」的旧语义（不拒绝）。
+  // ③ 同样场景 + 只传 claim:true（没传 allowExistingOwner）=> **默认拒绝**。
+  //    G-07：这种情形既不能覆盖别人、又不能不记账 ⇒ 不建会话，并在回执里给出可行办法。
   const book = bookFile('v036-own-claim', { 'misas:asr': owner('misas', 'asr', ID.B) })
   const controller = createSpy([{ sessionId: ID.C }])
   const out = await call(
@@ -1977,16 +2110,16 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
     createExec,
     'v036/claim-existing-owner',
   )
-  eq(controller.requests.length, 1, 'claim:true 是既有语义，仍应建会话')
-  eq(out.created, true, 'claim:true 撞在别人身上不改变 created')
-  eq(out.claim.outcome, 'conflict', 'claim.outcome 应为 conflict（不覆盖）')
-  eq(out.claim.holder.sessionId, ID.B, 'holder 应还是原负责人')
-  ok(!('warning' in out), 'claim:true 未放行时不该有 warning（冲突已在 claim 段说明）')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.B, '冲突时不得覆盖声明')
+  eq(controller.requests.length, 0, 'G-07：没授权强制接手时一次 create 都不许调')
+  eq(out.created, false, 'G-07：默认拒绝')
+  eq(out.reason, 'domain-already-owned', 'reason 应为 domain-already-owned')
+  eq(out.existingOwner.sessionId, ID.B, 'existingOwner 应还是原负责人')
+  ok(!('warning' in out), '未放行时不该有 warning')
+  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].sessionId, ID.B, '拒绝时不得覆盖声明')
 }
 
 {
-  // ④ 空闲域 => 与 v0.3.5 行为一致（回归）：照建、existingOwner 为 null、无 warning。
+  // ④ 空闲岗位 => 与 v0.3.5 行为一致（回归）：照建、existingOwner 为 null、无 warning。
   const book = bookFile('v036-free', {})
   const controller = createSpy([{ sessionId: ID.C }])
   const out = await call(
@@ -1996,23 +2129,24 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
     createExec,
     'v036/free-domain-regression',
   )
-  eq(controller.requests.length, 1, '空闲域应照建')
-  eq(out.created, true, '空闲域应 created:true')
+  eq(controller.requests.length, 1, '空闲岗位应照建')
+  eq(out.created, true, '空闲岗位应 created:true')
   eq(out.existingOwner, null, '没有声明时 existingOwner 应为显式 null')
-  ok(!('warning' in out), '空闲域不得有 warning')
+  ok(!('warning' in out), '空闲岗位不得有 warning')
   ok(out.hint.includes('已建好'), '成功 hint 应保持原样')
 
-  // ④b 空闲域 + allowExistingOwner:true => 照建且不产生 warning（这个参数只对「已有负责人」生效）。
+  // ④b 空闲岗位 + allowExistingOwner:true => 照建且不产生 warning（这个参数只对「已有负责人」生效）。
+  //     G-07：⑧ 已经把这本账写成"ID.C 在任"了，这里必须换一本空册（否则就是"已有负责人"场景）。
   const out2 = await call(
-    mount({ controller: createSpy([{ sessionId: ID.C }]), domainsFile: book, get: () => makeAgent(ID.C) }),
+    mount({ controller: createSpy([{ sessionId: ID.C }]), domainsFile: bookFile('v036-free-allow', {}), get: () => makeAgent(ID.C) }),
     'create_domain_session',
     { domain: 'misas:asr', task: 'x', allowExistingOwner: true },
     createExec,
     'v036/free-domain-allow-noop',
   )
-  eq(out2.created, true, '空闲域 + allowExistingOwner 仍应建')
-  eq(out2.existingOwner, null, '空闲域 existingOwner 仍为 null')
-  ok(!('warning' in out2), '空闲域不该凭空冒出 warning')
+  eq(out2.created, true, '空闲岗位 + allowExistingOwner 仍应建')
+  eq(out2.existingOwner, null, '空闲岗位 existingOwner 仍为 null')
+  ok(!('warning' in out2), '空闲岗位不该凭空冒出 warning')
 }
 
 {
@@ -2038,10 +2172,11 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
 {
   // ⑥ force 交接 + 前任在线 => 前任收到 inject 停机通知；标题仍加「（已退役）」；不叫醒前任。
   const book = bookFile('v036-handover-online', { 'misas:asr': owner('misas', 'asr', ID.A) })
+  const sd = path.join(root, 'state-handover-online')
   const prev = makeAgent(ID.A)
   const titles = titleService({ initial: '旧任标题' })
   const out = await call(
-    mount({ domainsFile: book, sessionTitle: titles, get: (id) => (id === ID.A ? prev : sender) }),
+    mount({ domainsFile: book, stateDir: sd, sessionTitle: titles, get: (id) => (id === ID.A ? prev : sender) }),
     'claim_domain',
     { domain: 'asr', force: true },
     { agent: sender },
@@ -2055,15 +2190,60 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   eq(prev.sent.length, 1, '前任应正好收到一条 inject')
   eq(prev.sent[0].mode, 'inject', '必须走 inject（只塞上下文、不唤醒、不跑模型）')
   const notice = prev.sent[0].payload.content[0].text
-  ok(notice.includes('域交接通知'), `停机通知应带「域交接通知」标题: ${notice}`)
+  ok(notice.includes('岗位交接通知'), `停机通知应带「岗位交接通知」标题: ${notice}`)
   ok(notice.includes('你已不再是'), `停机通知应说清「你已经不是负责人了」: ${notice}`)
-  ok(notice.includes('misas:asr'), '停机通知应写明是哪个域')
+  ok(notice.includes('misas:asr'), '停机通知应写明是哪个岗位')
   eq(prev.sent[0].payload.source.kind, 'dsh-domain-bridge', "source.kind 不能是 'plugin'（会让接收方下一轮直接失败）")
   eq(prev.sent[0].payload.role, 'user', '停机通知必须是完整 v4 用户消息')
-  eq(titles.calls.rename.length, 1, '标题仍要标退役')
-  ok(titles.calls.rename[0].title.startsWith('（已退役）'), '退役标记必须前置')
+  // v0.8.19（V04=B）：**只交接**时不再顺手软退役——标题不动、也不写 session 暂停。
+  eq(titles.calls.rename, [], '只交接时不得改前任标题（v0.8.19 行为变更）')
+  eq(out.retire.requested, false, '没传 retire ⇒ retire.requested 应为 false')
+  eq(out.retire.performed, false, '没传 retire ⇒ retire.performed 应为 false')
+  ok(out.retire.reason === 'not-requested', `只交接时 retire.reason 应为 not-requested，实际 ${out.retire.reason}`)
+  ok(out.hint.includes('没有被停用'), '只交接的 hint 必须明说「前任仍在线、没有被停用」')
+  ok(out.hint.includes('set_domain_state'), '只交接的 hint 应给出补救办法（补一条 session 级暂停）')
   ok(out.hint.includes('停机通知'), 'hint 应说明停机通知已发')
+  // 「前任仍 activity」的确切含义：没有任何 session 级暂停记录 ⇒ list_* 里它仍是「在线·活动」。
+  eq(readState(sd, ID.A, 'session'), null, '只交接不得给前任写 session 级暂停（它仍应是「在线·活动」）')
+  eq(out.retire.file, null, '只交接不得产生任何状态文件')
   ok(!JSON.parse(fs.readFileSync(book, 'utf8')).owners['misas:asr'].note.includes('[停机通知未送达]'), 'inject 送达时 note 不该有未送达留痕')
+}
+
+{
+  // ⑥b v0.8.19（V04=B）：交接 + `retire:true` ＝ 硬退役。前任被写 session 级暂停（同 set_domain_state
+  // 的状态文件格式）、标题标退役、pauseNote 写明谁代它退的，且审计字段 terminatedAt/terminatedBy 落盘。
+  const book = bookFile('v0819-handover-retire', { 'misas:asr': owner('misas', 'asr', ID.A) })
+  const sd = path.join(root, 'state-handover-retire')
+  const prev = makeAgent(ID.A)
+  const titles = titleService({ initial: '旧任标题' })
+  const out = await call(
+    mount({ domainsFile: book, stateDir: sd, sessionTitle: titles, get: (id) => (id === ID.A ? prev : sender) }),
+    'claim_domain',
+    { domain: 'asr', force: true, retire: true },
+    { agent: sender },
+    'v0819/handover-retire',
+  )
+  eq(out.outcome, 'handover', 'outcome 应为 handover')
+  eq(out.retire.requested, true, 'retire.requested 应为 true')
+  eq(out.retire.performed, true, 'retire.performed 应为 true')
+  eq(out.retire.paused, true, 'retire.paused 应为 true')
+  eq(out.retire.sessionId, ID.A, '退役的应是前任那条会话')
+  ok(out.retire.pauseNote.includes('交接即退役'), `pauseNote 必须写「交接即退役」（实际 ${out.retire.pauseNote}）`)
+  ok(out.retire.pauseNote.includes(sender.id), 'pauseNote 要写明由谁代它退的')
+  const record = readState(sd, ID.A, 'session')
+  ok(record !== null, '前任应有一条 session 级状态记录')
+  eq(record.paused, true, '落盘记录必须是 paused:true（与 set_domain_state 同一份格式）')
+  eq(record.scope, 'session', '落盘记录的 scope 应为 session')
+  eq(record.key, ID.A, '落盘记录的 key 应是前任会话 id')
+  eq(record.pausedBy, sender.id, '落盘记录应记谁按的')
+  ok(String(record.note).includes('交接即退役'), `落盘 note 必须写「交接即退役」（实际 ${record.note}）`)
+  // 任务 4：审计字段只在这里补写（真正的退役动作），且不参与任何判据。
+  ok(typeof record.terminatedAt === 'string' && record.terminatedAt.length > 0, '退役动作必须补写 terminatedAt')
+  eq(record.terminatedBy, sender.id, '退役动作必须补写 terminatedBy（谁代的）')
+  eq(titles.calls.rename.length, 1, 'retire:true 才标前任标题')
+  ok(titles.calls.rename[0].title.startsWith('（已退役）'), '退役标记必须前置')
+  ok(out.hint.includes('session 级暂停'), 'hint 应说明已按 session 级暂停停用前任')
+  ok(out.hint.includes('terminatedBy'), 'hint 应带出审计字段')
 }
 
 {
@@ -2132,7 +2312,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
   ok(out.hint.includes('发停机通知失败'), 'hint 应如实说停机通知失败')
 }
 
-// ---------------- 11. v0.4.0: 域级「已暂停」（两个轴 + 生命周期，scope=domain）
+// ---------------- 11. v0.4.0: 岗位级「已暂停」（两个轴 + 生命周期，scope=domain）
 //
 // 模型：事实轴（在线/离线，宿主给）+ 政策轴（活动/已暂停，人给，字段 paused）+ 生命周期（在用/已终结）。
 // 对外一律派生状态：在线·活动 / 在线·已暂停 / 离线·活动 / 离线·已暂停 / 已终结。
@@ -2140,7 +2320,7 @@ const TITLE_RE = /^\[docs\] \d{4}-\d{2}-\d{2} \d{2}:\d{2} · /
 
 /**
  * bridge.js 里 safeKeyName()/stateFileName() 的镜像：把 (key, scope) 变成落盘文件名。
- * v0.4.2：域级沿用 `k-<flat>-<sha1>`；其余三级加 scope 前缀（一 scope 一键一文件）。
+ * v0.4.2：岗位级沿用 `k-<flat>-<sha1>`；其余三级加 scope 前缀（一 scope 一键一文件）。
  * scope 不给时按键形状判（与 bridge.js 的 queueScopeOf 同一口径）：`session-…` ⇒ session。
  */
 function safeName(key, scope) {
@@ -2179,7 +2359,7 @@ function readQueue(stateDir, key, scope) {
     .map((line) => JSON.parse(line))
 }
 
-/** 被暂停的域：册子里有在任声明 + 状态记录 paused:true（一律经 set_domain_state 落下，不打洞）。 */
+/** 被暂停的岗位：册子里有在任声明 + 状态记录 paused:true（一律经 set_domain_state 落下，不打洞）。 */
 async function pauseDomain(book, stateDir, key, label, agents) {
   return call(
     mount({ domainsFile: book, stateDir, agents: agents || [] }),
@@ -2324,7 +2504,7 @@ function fakeAgentPresets(resolvedId) {
   eq(dry.dryRun, true, 'dryRun 应回显')
   eq(dry.alreadyInThatState, true, 'dryRun 应指出"本来就是这个状态"')
 
-  // 没有在任声明 ⇒ 没有可暂停的域（域级暂停挂在声明册的一个 key 上）。
+  // 没有在任声明 ⇒ 没有可暂停的岗位（岗位级暂停挂在声明册的一个 key 上）。
   const empty = await call(
     mount({ domainsFile: bookFile('v040-pause-freed', {}), stateDir: path.join(root, 'state-v040-pause-free') }),
     'set_domain_state',
@@ -2345,7 +2525,7 @@ function fakeAgentPresets(resolvedId) {
     'v040/pause-by-short-name',
   )
   eq(byShort.key, 'other:docs', '短名应命中册子里唯一的那条声明，而不是拿 cwd 拼一个 key')
-  eq(byShort.projectFrom, '域名册里的唯一同名声明', 'projectFrom 应说明来源')
+  eq(byShort.projectFrom, '在任声明册里的唯一同名声明', 'projectFrom 应说明来源')
 
   // 同名多条 ⇒ 不猜，要求完整写法。
   const ambBook = bookFile('v040-pause-amb', {
@@ -2360,7 +2540,7 @@ function fakeAgentPresets(resolvedId) {
     'v040/pause-ambiguous-short-name',
   )
   eq(amb.outcome, 'invalid', '同名多条应 invalid')
-  ok(amb.reason.includes('同名域'), 'reason 应说清同名域')
+  ok(amb.reason.includes('同名岗位'), 'reason 应说清同名岗位')
   eq(amb.candidates, ['a:asr', 'b:asr'], '应列出候选 key')
 }
 
@@ -2371,7 +2551,7 @@ function fakeAgentPresets(resolvedId) {
   const stateDir = path.join(root, 'state-v040-send')
   await pauseDomain(book, stateDir, 'misas:asr', 'v040-send', [])
 
-  const bystander = makeAgent(ID.C) // 索引标注恰好是这个域、且在线的人（暂停时绝不能"顶上"）
+  const bystander = makeAgent(ID.C) // 索引标注恰好是这个岗位、且在线的人（暂停时绝不能"顶上"）
   const out = await call(
     mount({ domainsFile: book, stateDir, agents: [bystander] }),
     'send_to_domain',
@@ -2382,7 +2562,7 @@ function fakeAgentPresets(resolvedId) {
   eq(out.delivered, false, '暂停期间绝不投递')
   eq(out.queued, true, '应落盘入队')
   eq(out.reason, 'domain-paused', 'reason 应是固定枚举 domain-paused')
-  eq(out.domain, 'misas:asr', '应写清是哪个域被暂停')
+  eq(out.domain, 'misas:asr', '应写清是哪个岗位被暂停')
   eq(out.scope, 'domain', '作用域应为 domain')
   eq(out.derivedState, '离线·已暂停', '回执必须带派生状态')
   eq(out.paused, true, '回执应明说已暂停')
@@ -2394,7 +2574,7 @@ function fakeAgentPresets(resolvedId) {
   eq(out.queue.withdrawable, true, '应标明可撤回')
   eq(out.queue.withdrawTool, 'withdraw_domain_message', '应给出撤回入口')
   ok(typeof out.queue.id === 'string' && out.queue.id.length > 0, '应给出队列 id')
-  ok(out.hint.includes('已暂停'), 'hint 应说清"该域已暂停"')
+  ok(out.hint.includes('已暂停'), 'hint 应说清"该岗位已暂停"')
   ok(out.hint.includes('没有投递'), 'hint 应说清"没有投递"')
   ok(out.hint.includes('入队'), 'hint 应说清"已入队"')
   ok(out.hint.includes('可撤回'), 'hint 应说清"可撤回"')
@@ -2408,7 +2588,7 @@ function fakeAgentPresets(resolvedId) {
   eq(queue[0].status, 'pending', '队列记录状态应为 pending')
   eq(queue[0].from, ID.S, '队列记录应记发件会话')
   eq(queue[0].mode, 'followup', '队列记录应冻结当时的 mode')
-  eq(queue[0].key, 'misas:asr', '队列记录应带域 key')
+  eq(queue[0].key, 'misas:asr', '队列记录应带岗位 key')
   ok(queue[0].content.includes('你好，这是被暂停期间的消息'), '队列应冻结完整信封正文')
   ok(queue[0].content.includes('target=r1'), '信封里的 replyTo 也应被冻结')
 
@@ -2439,7 +2619,7 @@ function fakeAgentPresets(resolvedId) {
   eq(dry.wouldQueue.withdrawable, true, 'dryRun 应展示可撤回')
   eq(readQueue(stateDir, 'misas:asr').length, 2, 'dryRun 不得写队列')
 
-  // 用**会话 id** 直投这个被暂停域的负责人：一样拦（否则就是绕开暂停）。
+  // 用**会话 id** 直投这个被暂停岗位的负责人：一样拦（否则就是绕开暂停）。
   const bySessionId = await call(
     mount({ domainsFile: book, stateDir, agents: [makeAgent(ID.A)] }),
     'send_to_domain',
@@ -2449,15 +2629,15 @@ function fakeAgentPresets(resolvedId) {
   )
   eq(bySessionId.queued, true, '按会话 id 也要拦住')
   eq(bySessionId.reason, 'domain-paused', 'reason 仍应是 domain-paused')
-  eq(bySessionId.matchedBy, 'session-id-holds-paused-domain', '应标明"这条会话持有被暂停的域"')
+  eq(bySessionId.matchedBy, 'session-id-holds-paused-domain', '应标明"这条会话持有被暂停的岗位"')
   eq(bySessionId.derivedState, '在线·已暂停', '负责人这次在线 ⇒ 派生状态应为 在线·已暂停')
   // v0.4.2（S5 冻结口径）：入队键＝**被投递目标自身的键** ⇒ 这条按会话 id 投的，落在会话键自己的队列里；
-  // 原来的域键队列（2 条 pending）**不许被顺手塞进来**。
+  // 原来的岗位键队列（2 条 pending）**不许被顺手塞进来**。
   eq(bySessionId.queue.key, ID.A, '按会话 id 投 ⇒ 入队键应是被投递目标自身（会话 id）')
   eq(bySessionId.queue.scope, 'session', '会话键的队列 scope 应为 session')
   eq(bySessionId.queue.pending, 1, '会话键队列里应只有这一条 pending')
   eq(readQueue(stateDir, ID.A).length, 1, '会话键的队列文件应真的写好一条')
-  eq(readQueue(stateDir, 'misas:asr').filter((r) => r.status === 'pending').length, 2, '域键队列仍是原来那 2 条（S5：不按 scope 混装）')
+  eq(readQueue(stateDir, 'misas:asr').filter((r) => r.status === 'pending').length, 2, '岗位键队列仍是原来那 2 条（S5：不按 scope 混装）')
 }
 
 {
@@ -2477,7 +2657,7 @@ function fakeAgentPresets(resolvedId) {
   eq(controller.requests.length, 0, '暂停时绝不能调用宿主 create')
   eq(out.created, false, 'created 应为 false')
   eq(out.reason, 'domain-paused', 'reason 应是固定枚举 domain-paused')
-  eq(out.domain, 'misas:asr', '应写清是哪个域')
+  eq(out.domain, 'misas:asr', '应写清是哪个岗位')
   eq(out.scope, 'domain', '作用域应为 domain')
   eq(out.derivedState, '在线·已暂停', '应给派生状态')
   eq(out.paused, true, '应明说已暂停')
@@ -2518,7 +2698,7 @@ function fakeAgentPresets(resolvedId) {
 }
 
 {
-  // ④ wake：暂停期间不许把该域拉活（probe 档也不许）；显式 force=true 才放行。
+  // ④ wake：暂停期间不许把该岗位拉活（probe 档也不许）；显式 force=true 才放行。
   //    v0.4.1：force 放行的是「暂停」这条政策，**不是**「拉活接线」那道安全门 —— 放行之后照样
   //    得把线接好（这里给假 agentDefaultModel），并如实报 wakeWiring。
   const book = bookFile('v040-wake', { 'misas:asr': owner('misas', 'asr', ID.X2) })
@@ -2593,7 +2773,7 @@ function fakeAgentPresets(resolvedId) {
   )
   eq(forced.delivered, true, 'force 后应照常投递')
   eq(forced.pausedOverride, true, '回执必须标注这是一次显式放行')
-  eq(forced.pausedOverrideDomain, 'misas:asr', '应写明是哪个域的放行')
+  eq(forced.pausedOverrideDomain, 'misas:asr', '应写明是哪个岗位的放行')
   ok(!('queued' in forced), 'force 放行不得再入队')
   eq(readQueue(stateDir, 'misas:asr').filter((r) => r.status === 'pending').length, 1, '只有前面被拦下的那条还在队列里')
 }
@@ -2615,7 +2795,7 @@ function fakeAgentPresets(resolvedId) {
   eq(out.outcome, 'handover', '暂停不影响交接')
   eq(out.paused, true, '回执应带 paused')
   eq(out.pausedBy, ID.S, '回执应写明是谁按下的')
-  ok(out.hint.includes('仍处已暂停'), 'hint 必须提示"该域仍处已暂停"')
+  ok(out.hint.includes('仍处已暂停'), 'hint 必须提示"该岗位仍处已暂停"')
   ok(out.hint.includes('解暂停'), 'hint 应说清换人 ≠ 解暂停')
   ok(out.hint.includes('set_domain_state'), 'hint 应给出恢复办法')
   eq(readState(stateDir, 'misas:asr').paused, true, '交接不得解除暂停')
@@ -2637,7 +2817,10 @@ function fakeAgentPresets(resolvedId) {
   ok(rel.hint.includes('已终结'), 'hint 应说明派生状态')
   ok(rel.hint.includes('已暂停'), 'hint 应保留"终结时仍处已暂停"这一笔')
   eq(readState(stateDir, 'misas:asr').terminatedAt, rel.lifecycle.terminatedAt, '墓碑时间应与回执一致')
-  eq(JSON.parse(fs.readFileSync(book, 'utf8')).owners, {}, '域名册应被释放')
+  // ── 67：交出不再删条目 ⇒ 改成"在册、无人负责、但墓碑已写"（契约变了，不是放宽）。
+  const ownersAfterTomb = JSON.parse(fs.readFileSync(book, 'utf8')).owners
+  eq(ownersAfterTomb['misas:asr'].sessionId, null, '在任声明应被解除（sessionId=null）')
+  ok(typeof ownersAfterTomb['misas:asr'].vacatedAt === 'string', '交出应留下 vacatedAt')
 }
 
 {
@@ -2740,7 +2923,7 @@ function fakeAgentPresets(resolvedId) {
     { agent: sender },
     'v040/withdraw-other-domain-filter',
   )
-  eq(filtered.outcome, 'not-found', 'domain 过滤到别的域应是 not-found')
+  eq(filtered.outcome, 'not-found', 'domain 过滤到别的岗位应是 not-found')
 
   const queue = readQueue(stateDir, 'misas:asr')
   eq(queue.length, 2, '撤回不得删行')
@@ -2797,7 +2980,7 @@ function fakeAgentPresets(resolvedId) {
   eq(payload.role, 'user', 'role 应为 user')
   eq(payload.source, { kind: 'dsh-domain-bridge', senderSessionId: ID.S }, 'source.kind 必须仍是本插件名（绝不能是 plugin）')
   ok(payload.content[0].text.includes('乙（followup）'), '正文应是入队时冻结的那一份')
-  ok(payload.content[0].text.includes('【域间消息'), '应保留信封标题栏')
+  ok(payload.content[0].text.includes('【岗位间消息'), '应保留信封标题栏')
   ok(
     ownerAgent.sent[0].payload.content[0].text.includes('target=rk'),
     'replyTo 也应逐字重放（第一条入队时冻结过 rk）',
@@ -3013,19 +3196,24 @@ function fakeAgentPresets(resolvedId) {
   eq(byKey['misas:offp'].state, '离线·已暂停', '离线 + 已暂停')
   eq(byKey['misas:onp'].paused, true, '应带 paused')
   eq(byKey['misas:onp'].pausedBy, ID.S, '应带"谁按下的"')
-  eq(byKey['misas:on'].paused, false, '未暂停的域 paused 应为 false')
+  eq(byKey['misas:on'].paused, false, '未暂停的岗位 paused 应为 false')
   eq(byKey['misas:on'].scope, 'domain', '每条应带 scope=domain')
-  ok(!('misas:dead' in byKey), '已释放的域不该还出现在声明段')
+  // ── 67：交出不再删条目 ⇒ 它会以「空岗」留在声明段里，但**不许被算成在任**（这才是这条的原意）。
+  // 声明行的字段是 {key,project,domain,sessionId,since,by,note,online,state,...}——**没有 onDuty**
+  // （onDuty 只出现在 self 段），所以"有没有人在任"只能看 sessionId。
+  ok('misas:dead' in byKey, '67：已交出的岗位仍在声明段（留成空岗）')
+  eq(byKey['misas:dead'].sessionId, null, '空岗的 sessionId 必须是 null（这就是"没有在任负责人"）')
+  eq(byKey['misas:dead'].online, false, '空岗没有负责人在线')
 
   const rowA = sessions.onlineTopLevel.find((row) => row.id === ID.A)
   const rowB = sessions.onlineTopLevel.find((row) => row.id === ID.B)
   eq(rowA.state, '在线·活动', '在线会话行应是 在线·活动')
   eq(rowA.paused, false, '在线会话行 paused 应为 false')
-  eq(rowB.state, '在线·已暂停', '持有暂停域的在线会话应是 在线·已暂停')
-  eq(rowB.paused, true, '应标明这条会话持有暂停域')
-  eq(rowB.pausedDomains, ['misas:onp'], '应列出它持有的暂停域')
+  eq(rowB.state, '在线·已暂停', '持有暂停岗位的在线会话应是 在线·已暂停')
+  eq(rowB.paused, true, '应标明这条会话持有暂停岗位')
+  eq(rowB.pausedDomains, ['misas:onp'], '应列出它持有的暂停岗位')
 
-  eq(sessions.domainState.scope, 'domain', '这一段仍以域级为主键（兼容旧字段）')
+  eq(sessions.domainState.scope, 'domain', '这一段仍以岗位级为主键（兼容旧字段）')
   eq(
     sessions.domainState.scopeImplemented,
     ['domain', 'session', 'project', 'global'],
@@ -3034,7 +3222,7 @@ function fakeAgentPresets(resolvedId) {
   eq(sessions.domainState.scopePlanned, [], '四级都实现了 ⇒ scopePlanned 应为空')
   eq(sessions.domainState.scopes, ['domain', 'session', 'project', 'global'], 'scopes 应列出四级')
   ok(sessions.domainState.scopeHint.includes('OR'), 'scopeHint 应说清 OR 叠加')
-  eq(rowB.pausedScopes, ['domain'], '会话行应给出命中级别（这里是它持有的域级）')
+  eq(rowB.pausedScopes, ['domain'], '会话行应给出命中级别（这里是它持有的岗位级）')
   eq(rowB.pausedByScopes[0].scope, 'domain', 'pausedByScopes 应逐条给 scope')
   eq(rowB.pausedByScopes[0].key, 'misas:onp', 'pausedByScopes 应逐条给 key')
   eq(
@@ -3042,7 +3230,7 @@ function fakeAgentPresets(resolvedId) {
     ['在线·活动', '在线·已暂停', '离线·活动', '离线·已暂停', '已终结'],
     '五态字典应齐五个派生状态',
   )
-  eq(sessions.domainState.terminated.map((t) => t.key), ['misas:dead'], '墓碑段应列出已终结的域')
+  eq(sessions.domainState.terminated.map((t) => t.key), ['misas:dead'], '墓碑段应列出已终结的岗位')
   eq(sessions.domainState.terminated[0].state, '已终结', '墓碑项的 state 应是 已终结')
   eq(sessions.domainState.terminated[0].terminatedBy, ID.S, '墓碑应记谁终结的')
   eq(sessions.domainState.terminated[0].pausedWhenTerminated, false, '未暂停就终结 ⇒ 该标记为 false')
@@ -3086,7 +3274,7 @@ function fakeAgentPresets(resolvedId) {
 }
 
 {
-  // ⑨ 回归：**没被暂停**的域，send_to_domain 的回执键集/行为与 v0.3.6 逐字一致（不多键、不写状态文件）。
+  // ⑨ 回归：**没被暂停**的岗位，send_to_domain 的回执键集/行为与 v0.3.6 逐字一致（不多键、不写状态文件）。
   const book = bookFile('v040-regression', {
     'misas:asr': owner('misas', 'asr', ID.A),
     'misas:gui': owner('misas', 'gui', ID.B),
@@ -3100,16 +3288,16 @@ function fakeAgentPresets(resolvedId) {
     { agent: sender },
     'v040/regression-send-not-paused',
   )
-  eq(out.delivered, true, '未暂停的域应照常投递')
+  eq(out.delivered, true, '未暂停的岗位应照常投递')
   eq(out.matchedBy, 'declaration', 'matchedBy 不变')
   eq(
     Object.keys(out).sort(),
     ['declaration', 'delivered', 'matchedBy', 'mode', 'note', 'self', 'target'].sort(),
-    '未暂停域的投递回执键集必须与 v0.3.6 一致（暂停与 force 一个键都不许冒出来）',
+    '未暂停岗位的投递回执键集必须与 v0.3.6 一致（暂停与 force 一个键都不许冒出来）',
   )
   eq(target.sent.length, 1, '应投一条')
 
-  // force 对未暂停的域必须是**无害空操作**（不产生 pausedOverride 之类的键）。
+  // force 对未暂停的岗位必须是**无害空操作**（不产生 pausedOverride 之类的键）。
   const forced = await call(
     mount({ domainsFile: book, stateDir, agents: [target] }),
     'send_to_domain',
@@ -3117,18 +3305,18 @@ function fakeAgentPresets(resolvedId) {
     { agent: sender },
     'v040/regression-force-noop',
   )
-  eq(forced.delivered, true, 'force 在未暂停域照样投')
-  ok(!('pausedOverride' in forced), '未暂停域传 force 不得凭空冒出 pausedOverride')
+  eq(forced.delivered, true, 'force 在未暂停岗位照样投')
+  ok(!('pausedOverride' in forced), '未暂停岗位传 force 不得凭空冒出 pausedOverride')
 
   const stateDomainsDir = path.join(stateDir, 'domains')
   const stateInboxDir = path.join(stateDir, 'inbox')
   ok(
     !fs.existsSync(stateDomainsDir) || fs.readdirSync(stateDomainsDir).length === 0,
-    '未暂停的域不得写任何状态记录',
+    '未暂停的岗位不得写任何状态记录',
   )
   ok(
     !fs.existsSync(stateInboxDir) || fs.readdirSync(stateInboxDir).length === 0,
-    '未暂停的域不得写任何队列文件',
+    '未暂停的岗位不得写任何队列文件',
   )
 }
 
@@ -3156,7 +3344,7 @@ function fakeAgentPresets(resolvedId) {
   const stillDelivers = await call(
     mount({ domainsFile: book, stateDir: garbledDir, agents: [target] }),
     'send_to_domain',
-    { target: 'misas:asr', message: '坏文件不该把整个域永久堵死' },
+    { target: 'misas:asr', message: '坏文件不该把整个岗位永久堵死' },
     { agent: sender },
     'v040/degrade-send-not-blocked',
   )
@@ -3379,7 +3567,7 @@ const WAKE_MODEL = { provider: 'commandcode', model: 'deepseek/deepseek-v4.1-fla
   )
   eq(forcedState.resumed.length, 0, 'force 不得越过安全门')
   eq(forced.reason, 'no-wake-wiring', 'reason 仍是 no-wake-wiring')
-  ok(!('pausedOverride' in forced), '未暂停的域不该冒出 pausedOverride')
+  ok(!('pausedOverride' in forced), '未暂停的岗位不该冒出 pausedOverride')
 }
 
 {
@@ -3481,12 +3669,12 @@ const WAKE_MODEL = { provider: 'commandcode', model: 'deepseek/deepseek-v4.1-fla
 }
 
 {
-  // ⑥ F2 停机通知**不受「已暂停」拦截**：前任可能正握着被暂停的域在改文件，停机通知是止损。
+  // ⑥ F2 停机通知**不受「已暂停」拦截**：前任可能正握着被暂停的岗位在改文件，停机通知是止损。
   const book = bookFile('v041-standdown-paused', { 'misas:asr': owner('misas', 'asr', ID.B) })
   const stateDir = path.join(root, 'state-v041-standdown')
   const predecessor = makeAgent(ID.B)
   await pauseDomain(book, stateDir, 'misas:asr', 'v041-standdown', [predecessor])
-  eq(readState(stateDir, 'misas:asr').paused, true, '前置条件：该域已暂停')
+  eq(readState(stateDir, 'misas:asr').paused, true, '前置条件：该岗位已暂停')
 
   const out = await call(
     mount({ domainsFile: book, stateDir, agents: [predecessor] }),
@@ -3502,21 +3690,21 @@ const WAKE_MODEL = { provider: 'commandcode', model: 'deepseek/deepseek-v4.1-fla
   eq(predecessor.sent[0].mode, 'inject', '只塞上下文、不唤醒')
   ok(
     predecessor.sent[0].payload.content[0].text.includes('你已不再是'),
-    '正文应说清"你已不再是这个域的负责人"',
+    '正文应说清"你已不再是这个岗位的负责人"',
   )
   eq(readQueue(stateDir, 'misas:asr').length, 0, '停机通知**不许**走暂停入队那条路（它就是止损信）')
 }
 
-// ------------------------------------- 13. v0.4.2 四级「已暂停」（域 / 主＝session / 项目 / 全局）
+// ------------------------------------- 13. v0.4.2 四级「已暂停」（岗位 / 主＝session / 项目 / 全局）
 //
 // 冻结口径（用户拍板，本段逐条钉死）：
 //   · scope 字面量只有四个：domain | session（主＝单会话暂停）| project | global；代码里出现
 //     master/main 一律算偏离。
-//   · 键：域＝项目:域（**仍要求已有在任声明**）；session＝完整会话 id（短号只在唯一命中时接受）；
+//   · 键：岗位＝项目:岗位（**仍要求已有在任声明**）；session＝完整会话 id（短号只在唯一命中时接受）；
 //     project＝项目名小写；global＝唯一键 *（按/解都要 confirm）。
 //   · 判定＝OR 叠加（任一级按下就拦，回执列**全部**命中级别）；两端都查（接收端 + 发送端），
-//     但**不含**「本会话自己持有的域被暂停」。
-//   · 入队键＝被投递目标自身的键（域⇒域键，会话⇒会话 id），队列不按 scope 分片。
+//     但**不含**「本会话自己持有的岗位被暂停」。
+//   · 入队键＝被投递目标自身的键（岗位⇒岗位键，会话⇒会话 id），队列不按 scope 分片。
 //   · 恢复＝重评 OR（逐条）：仍被别的级压着 ⇒ 保持 pending 并给 stillPausedBy。
 //   · 降级不静默：坏状态文件 ⇒ 不拦但进 unreadableStateFiles；判不成的那一级 ⇒ 不拦但进 unresolved。
 
@@ -3534,17 +3722,17 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
 }
 
 {
-  // ① 键解析 + OR 叠加：项目级压着域级 ⇒ 投递被拦且**报出两级**；恢复时**重评 OR**（解一级不够）。
+  // ① 键解析 + OR 叠加：项目级压着岗位级 ⇒ 投递被拦且**报出两级**；恢复时**重评 OR**（解一级不够）。
   const book = bookFile('v042-or', { 'misas:asr': owner('misas', 'asr', ID.A) })
   const stateDir = path.join(root, 'state-v042-or')
 
-  const domPause = await pauseScope(book, stateDir, { domain: 'misas:asr', note: '域级按下' }, 'v042/or/domain', [], {
+  const domPause = await pauseScope(book, stateDir, { domain: 'misas:asr', note: '岗位级按下' }, 'v042/or/domain', [], {
     agent: sender,
   })
-  eq(domPause.outcome, 'paused', '域级按下应成功')
+  eq(domPause.outcome, 'paused', '岗位级按下应成功')
   eq(domPause.scope, 'domain', '不带 scope ⇒ 仍走 domain 级（向后兼容）')
   eq(domPause.scopePaused, true, '本级别已暂停')
-  eq(domPause.pausedScopes, ['domain'], '只按了域级 ⇒ 命中级别只有 domain')
+  eq(domPause.pausedScopes, ['domain'], '只按了岗位级 ⇒ 命中级别只有 domain')
 
   const projPause = await pauseScope(
     book,
@@ -3557,19 +3745,19 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   eq(projPause.scope, 'project', 'scope 应回显 project')
   eq(projPause.key, SENDER_CWD_PROJECT, '项目级键＝项目名小写')
   eq(projPause.scopePaused, true, '本级别已暂停')
-  eq(projPause.pausedScopes, ['project'], '这一级自己按下了 ⇒ 命中集合里至少要有 project（域键是**另一个 key**，不算"压着 project"）')
+  eq(projPause.pausedScopes, ['project'], '这一级自己按下了 ⇒ 命中集合里至少要有 project（岗位键是**另一个 key**，不算"压着 project"）')
   eq(projPause.state, '已暂停', 'project 级没有单会话的在线轴 ⇒ 对外状态就是政策轴的词')
   eq(projPause.pausedByScopes.length, 1, 'pausedByScopes 应逐条给命中级别')
   eq(readState(stateDir, SENDER_CWD_PROJECT, 'project').scope, 'project', '项目级记录里的 scope 必须是 project')
   eq(
     fs.existsSync(statePath(stateDir, SENDER_CWD_PROJECT, 'project')),
     true,
-    '非域级记录的文件名应带 scope 前缀（一 scope 一键一文件）',
+    '非岗位级记录的文件名应带 scope 前缀（一 scope 一键一文件）',
   )
   eq(
     fs.existsSync(statePath(stateDir, SENDER_CWD_PROJECT)),
     false,
-    '不得落到域级的同名文件名上（跨 scope 结构上不撞）',
+    '不得落到岗位级的同名文件名上（跨 scope 结构上不撞）',
   )
 
   const owner13 = makeAgent(ID.A)
@@ -3589,11 +3777,11 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
     ['domain', 'project'],
     'pausedByScopes 应逐条给全是哪几级',
   )
-  eq(blocked.queue.key, 'misas:asr', '目标是域 ⇒ 入队键＝域键（S5）')
+  eq(blocked.queue.key, 'misas:asr', '目标是岗位 ⇒ 入队键＝岗位键（S5）')
   eq(owner13.sent.length, 0, '绝不许偷投')
   const pendingId = blocked.queue.id
 
-  // 解开**域级**：项目级还压着 ⇒ pending 必须保持（drain 之前重评 OR）。
+  // 解开**岗位级**：项目级还压着 ⇒ pending 必须保持（drain 之前重评 OR）。
   const onlyDomainResumed = await call(
     mount({ domainsFile: book, stateDir, agents: [owner13] }),
     'set_domain_state',
@@ -3601,8 +3789,8 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
     { agent: sender },
     'v042/or/resume-domain-only',
   )
-  eq(onlyDomainResumed.outcome, 'resumed', '解域级应成功')
-  eq(onlyDomainResumed.scopePaused, false, '本级别（域级）已恢复活动')
+  eq(onlyDomainResumed.outcome, 'resumed', '解岗位级应成功')
+  eq(onlyDomainResumed.scopePaused, false, '本级别（岗位级）已恢复活动')
   eq(onlyDomainResumed.paused, true, 'OR：仍被项目级压着 ⇒ 有效暂停仍为 true')
   eq(onlyDomainResumed.state, '在线·已暂停', '派生状态体现 OR（负责人在线）')
   eq(onlyDomainResumed.pausedScopes, ['project'], '命中级别应只剩 project')
@@ -3680,16 +3868,16 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   eq(globalRec.paused, true, '状态记录应 paused:true')
   eq(globalRec.note, '全局停一轮', 'note 应原样落盘')
 
-  // 全局压着 ⇒ 域目标 / 会话目标都拦。
+  // 全局压着 ⇒ 岗位目标 / 会话目标都拦。
   const owner13 = makeAgent(ID.A)
   const byDomain = await call(
     mount({ domainsFile: book, stateDir, agents: [owner13] }),
     'send_to_domain',
-    { target: 'misas:asr', message: '全局压着（域目标）' },
+    { target: 'misas:asr', message: '全局压着（岗位目标）' },
     { agent: sender },
     'v042/global/block-domain',
   )
-  eq(byDomain.queued, true, '全局压着 ⇒ 域目标也拦')
+  eq(byDomain.queued, true, '全局压着 ⇒ 岗位目标也拦')
   eq(byDomain.pausedScopes, ['global'], '命中级别应为 global')
   eq(byDomain.pausedByScopes[0].via, 'global', 'via 应标明是 global 那条')
   const bySession = await call(
@@ -3717,7 +3905,7 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   eq(createBlocked.reason, 'domain-paused', "reason 仍是冻结的 'domain-paused'")
   eq(createBlocked.pausedScopes, ['global'], '拒绝回执也要列出命中级别')
 
-  // 全局恢复 ⇒ 扫 inbox 全量，把两条队列都重评（一条域键、一条会话键）。
+  // 全局恢复 ⇒ 扫 inbox 全量，把两条队列都重评（一条岗位键、一条会话键）。
   const resumed = await call(
     mount({ domainsFile: book, stateDir, agents: [owner13] }),
     'set_domain_state',
@@ -3727,14 +3915,14 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   )
   eq(resumed.outcome, 'resumed', '带 confirm 解全局应成功')
   eq(resumed.drain.multi, true, 'global 恢复要扫 inbox 全量 ⇒ 多队列聚合')
-  eq(resumed.drain.keys.length, 2, '应选中两条队列（域键 + 会话键）')
+  eq(resumed.drain.keys.length, 2, '应选中两条队列（岗位键 + 会话键）')
   eq(resumed.drain.delivered.length, 2, '两条 pending 都该投出去')
   eq(owner13.sent.length, 2, '负责人应收到两条')
 }
 
 {
   // ③ 两端都查：发送端自己（session / project）被按下 ⇒ 一样发不出去；
-  //    但**刻意不含**「本会话自己持有的域被暂停」——域级暂停只关那扇门，不禁言整个会话。
+  //    但**刻意不含**「本会话自己持有的岗位被暂停」——岗位级暂停只关那扇门，不禁言整个会话。
   const book = bookFile('v042-self', { 'misas:asr': owner('misas', 'asr', ID.A) })
   const stateDir = path.join(root, 'state-v042-self')
   const other = makeAgent(ID.B, { cwd: path.join(FIXTURE_PROJECTS, 'other') })
@@ -3772,20 +3960,20 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   eq(selfProjectBlocked.pausedByScopes[0].via, 'self-project', 'via 应标明 self-project')
   eq(selfProjectBlocked.queue.key, ID.B, '入队键＝被投递目标自身的键（会话 id）')
 
-  // (c) 边界：sender **自己持有** 'misas:asr' 且它被域级按下 ⇒ 发**别的**目标照样投得出去。
+  // (c) 边界：sender **自己持有** 'misas:asr' 且它被岗位级按下 ⇒ 发**别的**目标照样投得出去。
   const holdBook = bookFile('v042-self-holds-domain', { 'misas:asr': owner('misas', 'asr', ID.S) })
   const stateDir3 = path.join(root, 'state-v042-self-holds')
-  await pauseScope(holdBook, stateDir3, { domain: 'misas:asr', note: '本会话持有的域被按' }, 'v042/self/held-domain', [
+  await pauseScope(holdBook, stateDir3, { domain: 'misas:asr', note: '本会话持有的岗位被按' }, 'v042/self/held-domain', [
     other,
   ])
   const stillSends = await call(
     mount({ domainsFile: holdBook, stateDir: stateDir3, agents: [other] }),
     'send_to_domain',
-    { target: ID.B, message: '我持有的域被按，但这不该禁言我' },
+    { target: ID.B, message: '我持有的岗位被按，但这不该禁言我' },
     { agent: sender },
     'v042/self/held-domain-not-silencing',
   )
-  eq(stillSends.delivered, true, '“本会话自己持有的域被暂停”**不禁言整个会话**（刻意边界）')
+  eq(stillSends.delivered, true, '“本会话自己持有的岗位被暂停”**不禁言整个会话**（刻意边界）')
   eq(other.sent.length, 1, '应真的投出去')
 }
 
@@ -3850,7 +4038,7 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   eq(badScope.reason, 'invalid-scope', 'reason 应为 invalid-scope')
   eq(badScope.accepted, ['domain', 'session', 'project', 'global'], '应给出可接受的四个字面量')
 
-  // domain 级的「承认现状」**不许**被顺手删掉：域级仍要求声明册里有这个 key。
+  // domain 级的「承认现状」**不许**被顺手删掉：岗位级仍要求声明册里有这个 key。
   const noDecl = await call(
     mount({ domainsFile: bookFile('v042-no-decl', {}), stateDir: path.join(root, 'state-v042-no-decl') }),
     'set_domain_state',
@@ -3876,18 +4064,18 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   )
   eq(out.scope, 'domain', '不带 scope ⇒ 仍是 domain 级')
   eq(out.key, 'misas:asr', 'key 不变')
-  eq(out.domain, 'asr', 'domain 兼容字段＝短的域部分（v0.4.1 语义：这里是 asr，不是完整 key）')
+  eq(out.domain, 'asr', 'domain 兼容字段＝短的岗位部分（v0.4.1 语义：这里是 asr，不是完整 key）')
   eq(out.project, 'misas', 'project 兼容字段仍在')
-  eq(out.paused, true, 'paused 字段语义不变（只有域级记录时 OR 就等于它）')
+  eq(out.paused, true, 'paused 字段语义不变（只有岗位级记录时 OR 就等于它）')
   eq(out.scopePaused, true, 'scopePaused 是新增字段（本级别）')
   eq(out.wrote, true, 'wrote 不变')
   eq(typeof out.file, 'string', 'file 不变')
   eq(
     fs.existsSync(statePath(stateDir, 'misas:asr')),
     true,
-    '域级记录**必须**沿用 v0.4.1 的文件名（否则历史状态文件会失联）',
+    '岗位级记录**必须**沿用 v0.4.1 的文件名（否则历史状态文件会失联）',
   )
-  eq(readState(stateDir, 'misas:asr').scope, 'domain', '域级记录 scope=domain')
+  eq(readState(stateDir, 'misas:asr').scope, 'domain', '岗位级记录 scope=domain')
 
   const clean = path.join(root, 'state-v042-compat-clean')
   await pauseScope(book, clean, { scope: 'session', domain: ID.X1 }, 'v042/compat/other-session', [], {
@@ -4024,18 +4212,18 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
 }
 
 {
-  // ⑧ drain 的**驱动范围**：session 恢复扫"该会话键 + 它持有的域键"；project 恢复扫 `P:*` + 属于 P 的会话键。
+  // ⑧ drain 的**驱动范围**：session 恢复扫"该会话键 + 它持有的岗位键"；project 恢复扫 `P:*` + 属于 P 的会话键。
   const book = bookFile('v042-drain-scope', { 'misas:asr': owner('misas', 'asr', ID.A) })
   const stateDir = path.join(root, 'state-v042-drain-scope')
   const owner13 = makeAgent(ID.A)
   const agents = [owner13]
 
-  // 只按 session 级（ID.A）⇒ 目标是域名 或 会话名 两条都会被拦（域名那条经由"负责人会话"命中）。
+  // 只按 session 级（ID.A）⇒ 目标是岗位名 或 会话名 两条都会被拦（岗位名那条经由"负责人会话"命中）。
   await pauseScope(book, stateDir, { scope: 'session', domain: ID.A }, 'v042/drain-scope/session', agents)
   const toDomain = await call(
     mount({ domainsFile: book, stateDir, agents }),
     'send_to_domain',
-    { target: 'misas:asr', message: '目标是域（负责人会话被按）' },
+    { target: 'misas:asr', message: '目标是岗位（负责人会话被按）' },
     { agent: sender },
     'v042/drain-scope/queue-domain-key',
   )
@@ -4046,10 +4234,10 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
     { agent: sender },
     'v042/drain-scope/queue-session-key',
   )
-  eq(toDomain.pausedScopes, ['session'], '域目标经由"负责人会话"命中 session 级')
-  eq(toDomain.queue.key, 'misas:asr', '域目标 ⇒ 域键队列')
+  eq(toDomain.pausedScopes, ['session'], '岗位目标经由"负责人会话"命中 session 级')
+  eq(toDomain.queue.key, 'misas:asr', '岗位目标 ⇒ 岗位键队列')
   eq(toSession.queue.key, ID.A, '会话目标 ⇒ 会话键队列')
-  eq(readQueue(stateDir, 'misas:asr').filter((r) => r.status === 'pending').length, 1, '域键队列 1 条 pending')
+  eq(readQueue(stateDir, 'misas:asr').filter((r) => r.status === 'pending').length, 1, '岗位键队列 1 条 pending')
   eq(readQueue(stateDir, ID.A, 'session').filter((r) => r.status === 'pending').length, 1, '会话键队列 1 条 pending')
 
   const resumed = await call(
@@ -4061,13 +4249,13 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
   )
   eq(resumed.outcome, 'resumed', '解 session 级应成功')
   eq(resumed.drain.multi, true, 'session 恢复要扫两个键 ⇒ 多队列聚合')
-  eq(resumed.drain.keys.sort(), [ID.A, 'misas:asr'].sort(), 'session 恢复＝该会话键 + 它持有的域键')
+  eq(resumed.drain.keys.sort(), [ID.A, 'misas:asr'].sort(), 'session 恢复＝该会话键 + 它持有的岗位键')
   eq(resumed.drain.delivered.length, 2, '两条 pending 都应重投')
   eq(owner13.sent.length, 2, '负责人应收到两条')
-  eq(readQueue(stateDir, 'misas:asr')[0].status, 'delivered', '域键队列应标 delivered')
+  eq(readQueue(stateDir, 'misas:asr')[0].status, 'delivered', '岗位键队列应标 delivered')
   eq(readQueue(stateDir, ID.A, 'session')[0].status, 'delivered', '会话键队列应标 delivered')
 
-  // project 恢复：扫 `P:*` 域键 + 属于 P 的会话键。
+  // project 恢复：扫 `P:*` 岗位键 + 属于 P 的会话键。
   const dir2 = path.join(root, 'state-v042-drain-project')
   await pauseScope(book, dir2, { scope: 'project', domain: SENDER_CWD_PROJECT }, 'v042/drain-scope/project', agents)
   await call(
@@ -4092,7 +4280,7 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
     'v042/drain-scope/resume-project',
   )
   eq(projResume.drain.multi, true, 'project 恢复要扫它覆盖的所有队列')
-  ok(projResume.drain.keys.includes('misas:asr'), '应覆盖 `P:*` 域键')
+  ok(projResume.drain.keys.includes('misas:asr'), '应覆盖 `P:*` 岗位键')
   ok(projResume.drain.keys.includes(ID.A), '应覆盖属于 P 的会话键')
   eq(projResume.drain.delivered.length, 2, '两条 pending 都应重投')
   eq(projResume.drain.skipped.length, 0, '这两个队列的归属都判得出 ⇒ drain.skipped 应为空')
@@ -4138,10 +4326,10 @@ async function pauseScope(book, stateDir, args, label, agents, exec) {
 }
 
 {
-  // ⑨ F1（核验者阶段二抓到、主会话裁决"要真拦"）：**裸短名 + 域名册里没有声明**的目标，
+  // ⑨ F1（核验者阶段二抓到、主会话裁决"要真拦"）：**裸短名 + 在任声明册里没有声明**的目标，
   //    也要先按 send_to_domain 那套解析（会话 id 片段 / **索引标注**）落到一条在线会话上——
   //    落到了就按 ②会话级 ③它的项目 ④global 判，**命中即拦**；落不到才"不拦 + unresolved"。
-  const book = bookFile('v042-f1-label', {}) // 域名册里**没有** asr2 的声明
+  const book = bookFile('v042-f1-label', {}) // 在任声明册里**没有** asr2 的声明
   const stateDir = path.join(root, 'state-v042-f1-label')
   const labeled = makeAgent(ID.A) // cwd 默认 FIXTURE_CWD ⇒ 项目 misas
   const agents = [labeled]
@@ -4547,7 +4735,7 @@ function modelCreateFixture(options = {}) {
 }
 
 {
-  // list_models ⑤c（v0.6.1）：target 传域键 ⇒ 先解析成负责人会话，再读投影。
+  // list_models ⑤c（v0.6.1）：target 传岗位键 ⇒ 先解析成负责人会话，再读投影。
   const book = bookFile('v061-list-models-domain', { 'misas:asr': owner('misas', 'asr', ID.B) })
   const fixture = dispatchFixture({
     projections: { kind: 'sequenced', asOfSeq: 3, values: { modelSelection: { lastUsed: null, next: null } } },
@@ -4559,7 +4747,7 @@ function modelCreateFixture(options = {}) {
     {},
     'v061/list-models/session-domain',
   )
-  eq(byDomain.session.target, ID.B, '域键应解析到负责人会话再读投影')
+  eq(byDomain.session.target, ID.B, '岗位键应解析到负责人会话再读投影')
   eq(byDomain.session.matchedBy, 'declaration', 'matchedBy 应记下解析方式')
   eq(byDomain.session.lastUsed, null, '宿主说没有 lastUsed 就如实报 null')
   const projectionsCall = fixture.calls.find((call) => call.kind === 'projections')
@@ -4682,7 +4870,7 @@ function modelCreateFixture(options = {}) {
 }
 
 {
-  // set_model ⑤：target 传域键 ⇒ 解析到域名册里的负责人会话。
+  // set_model ⑤：target 传岗位键 ⇒ 解析到在任声明册里的负责人会话。
   const book = bookFile('v060-set-model-domain', { 'misas:asr': owner('misas', 'asr', ID.A) })
   const fixture = dispatchFixture()
   const out = await call(
@@ -4692,10 +4880,10 @@ function modelCreateFixture(options = {}) {
     {},
     'v060/set-model/domain',
   )
-  eq(out.ok, true, '域键目标应成功')
+  eq(out.ok, true, '岗位键目标应成功')
   eq(out.sessionId, ID.A, '应解析到负责人会话')
   eq(out.matchedBy, 'declaration', 'matchedBy 应为 declaration')
-  eq(out.target, 'misas:asr', 'target 回执应是域键')
+  eq(out.target, 'misas:asr', 'target 回执应是岗位键')
   eq(fixture.calls[1].request.sessionId, ID.A, 'selectModel 应作用于负责人会话')
 }
 
@@ -5163,7 +5351,7 @@ const SET_DEFAULT_NOTE = '影响之后新建的、且尚无会话级选择的 Ag
 }
 
 // ── v0.8.6（主会话换届）：layer=system 必须写**注册册**、按层出身份摘要与信封标签，
-// 且不再把新会话引去 /register domain —— 这就是「主会话换届被当成域会话换届」的根因回归。
+// 且不再把新会话引去 /register domain —— 这就是「主会话换届被当成负责人换届」的根因回归。
 {
   const book = bookFile('v085-system-layer', {})
   const created = makeAgent('session-sys0001')
@@ -5177,13 +5365,13 @@ const SET_DEFAULT_NOTE = '影响之后新建的、且尚无会话级选择的 Ag
   )
   eq(out.created, true, '体系层应建成功')
   eq(out.session.layer, 'system', 'layer 应如实回报')
-  ok(out.taskIdentity.includes('体系主会话'), '身份摘要必须说「体系主会话」，不能叫域负责人')
+  ok(out.taskIdentity.includes('体系主会话'), '身份摘要必须说「体系主会话」，不能叫岗位负责人')
   ok(!out.taskIdentity.includes('/register domain'), '主会话的身份摘要不能再把新会话引去 /register domain')
   const text = created.sent[0].payload.content[0].text
-  ok(text.includes('体系主会话交接任务'), '信封标签应是主会话交接任务，不是域会话开工任务')
+  ok(text.includes('体系主会话交接任务'), '信封标签应是主会话交接任务，不是负责人开工任务')
   const doc = JSON.parse(fs.readFileSync(book, 'utf8'))
   eq(doc.registrations['tixiweihu:system'].sessionId, 'session-sys0001', '体系层必须写 registrations')
-  ok(!(doc.owners || {})['tixiweihu:system'], '体系层不该写 owners（那是域的账本）')
+  ok(!(doc.owners || {})['tixiweihu:system'], '体系层不该写 owners（那是岗位的账本）')
   ok(String(out.titled.title || '').startsWith('【体系】'), '默认标题应带【体系】前缀')
 }
 
@@ -5270,11 +5458,20 @@ console.warn = realWarn
   eq(listed.entries.length, 3, '三条 pending 都应列出')
   eq(listed.totals.pending, 3, 'pending 总数应为 3')
   eq(listed.queues[0].key, 'misas:asr', '队列行应给出 key')
-  eq(listed.queues[0].scope, 'domain', '域键的 scope 应为 domain')
+  eq(listed.queues[0].scope, 'domain', '岗位键的 scope 应为 domain')
   ok(listed.entries.every((entry) => entry.id && entry.status === 'pending'), '每条都要有 id 且状态 pending')
   ok(typeof listed.entries[0].fromShort === 'string' || listed.entries[0].fromShort === null, '应给发件人短号')
-  eq(listed.latestId, theirs.queue.id, 'latestId 应是全局最新一条 pending（含别人发的）')
-  eq(listed.latestMineId, mine2.queue.id, 'latestMineId 应是"我自己发的"里最新一条')
+  // F-20（2026-10-25）：同毫秒入队时**不许**再按时间戳猜"最新"——队列 seq（文件内单调）才是唯一口径。
+  // 原断言依赖"后发的 at 更大"，三条常在同一个毫秒 ⇒ 约 20% 概率随机变红（撤错方向也是同一个根因）。
+  const seqRows = fs
+    .readFileSync(queueFile, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+  const latestRow = seqRows.reduce((best, row) => (!best || Number(row.seq) > Number(best.seq) ? row : best), null)
+  eq(latestRow.id, theirs.queue.id, '入队 seq 单调：后写的第三条 seq 必须最大')
+  eq(listed.latestId, latestRow.id, 'latestId 必须是 seq 最大的那条 pending（不按时间戳、不按数组末位猜）')
+  eq(listed.latestMineId, mine2.queue.id, 'latestMineId 应是"我自己发的"里最新一条（按 seq）')
 
   const delivered = await call(
     mount({ domainsFile: book, stateDir }),
@@ -5313,7 +5510,7 @@ console.warn = realWarn
     { agent: sender },
     'v0814/list-other-domain',
   )
-  eq(otherDomain.entries.length, 0, '别的域没有队列 ⇒ 空列表（不是报错）')
+  eq(otherDomain.entries.length, 0, '别的岗位没有队列 ⇒ 空列表（不是报错）')
 
   // 与 withdraw 配合：只给 domain ⇒ 撤最新一条「自己的」pending（别人的要先 force）
   const latestMine = await call(

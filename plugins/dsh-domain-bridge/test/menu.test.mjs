@@ -4,27 +4,64 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { buildMenuOptions, runMenuChoice, registerMenuRoutes } from '../lib/core/menu.js'
-import { upsertRegistration } from '../lib/core/registrations.js'
+import { wizardData } from '../lib/core/wizard.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-menu-'))
 const domainsFile = path.join(root, 'domains.json')
 const cwd = path.join(root, 'tixiweihu')
 fs.mkdirSync(cwd, { recursive: true })
-fs.writeFileSync(
-  domainsFile,
-  JSON.stringify(
-    {
-      schemaVersion: 1,
-      updatedAt: new Date().toISOString(),
-      owners: { 'qidongchengxu:asr': { project: 'qidongchengxu', domain: 'asr', sessionId: 'session-owner0001', since: new Date().toISOString(), by: null, note: '' } },
-    },
-    null,
-    2,
-  ) + '\n',
-  'utf8',
-)
+const stateDir = path.join(root, 'state')
+const postsPath = path.join(stateDir, 'posts.json')
 
-const config = { domainsFile, stateDir: path.join(root, 'state') }
+/**
+ * 2.0（T16 收尾）：夹具从"旧声明册 owners"改成**直接写账本**。
+ * 语义保持不变：同一个「项目:岗位」只有一条岗位，换人＝改 ownerSessionId（不是新建一条）。
+ */
+let postSeq = 0
+function seedPost({ project, name, layer = 'domain', ownerSessionId = null, postId = null }) {
+  fs.mkdirSync(stateDir, { recursive: true })
+  let book
+  try {
+    book = JSON.parse(fs.readFileSync(postsPath, 'utf8'))
+  } catch {
+    book = { schemaVersion: 2, updatedAt: new Date().toISOString(), seq: {}, posts: {} }
+  }
+  book.posts = book.posts && typeof book.posts === 'object' ? book.posts : {}
+  book.seq = book.seq && typeof book.seq === 'object' ? book.seq : {}
+  const existing = Object.values(book.posts).find(
+    (post) => post && post.project === project && post.name === name && !post.terminatedAt,
+  )
+  const id = postId || (existing && existing.postId) || `${project}:p${++postSeq}`
+  const base = existing || {
+    postId: id,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    createdBy: 'session-seed',
+    revision: 0,
+    lastOperationId: null,
+    pendingHandoff: null,
+    meta: {},
+    history: [],
+    terminatedAt: null,
+    terminatedBy: null,
+    terminateNote: null,
+  }
+  book.posts[id] = {
+    ...base,
+    postId: id,
+    name,
+    layer,
+    project,
+    ownerSessionId: ownerSessionId || null,
+    since: ownerSessionId ? base.since || new Date().toISOString() : base.since || null,
+    by: null,
+    note: base.note || '',
+    revision: (base.revision || 0) + 1,
+  }
+  fs.writeFileSync(postsPath, JSON.stringify(book, null, 2) + '\n', 'utf8')
+}
+seedPost({ project: 'qidongchengxu', name: 'asr', ownerSessionId: 'session-owner0001' })
+
+const config = { domainsFile, stateDir }
 const deps = { config, commandDefs: [] }
 const ctx = { get: () => undefined, agents: { get: () => null } }
 const sessionId = 'session-menu0001'
@@ -40,27 +77,28 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(!!system, 'register 菜单应有 system')
   ok(system.id === 'system --confirm' && system.confirmation, '缺体系口径源时体系主选项应带一次确认')
   ok(ids.includes('project'), 'register 菜单应有 project')
-  ok(ids.includes('domain qidongchengxu:asr takeover'), 'register 菜单应列出可继承的域')
-  const takeover = out.options.find((o) => o.id === 'domain qidongchengxu:asr takeover')
-  ok(takeover.confirmation && takeover.confirmation.confirmLabel, '接管域必须带二次确认')
+  // v1.2（2026-10-29 奥卡姆）：删掉一切 takeover —— 非本人在任的岗位只显示「谁在任」，不再提供接手入口。
+  ok(!ids.some((id) => / takeover$/.test(id)), 'register 菜单不应再有 takeover 选项')
+  const ownedRow = out.options.find((o) => String(o.label).includes('qidongchengxu:asr'))
+  ok(!!ownedRow && ownedRow.id === '', '已在任的岗位应显示为不可点的一行（id 为空）')
   ok(out.options.every((o) => typeof o.label === 'string' && o.label.length > 0), '每个选项都要有 label')
 }
 
-// 2. pause menu reflects missing authority instead of hiding it（v0.8.5 起多了「按域」一组）
+// 2. 1.0（2026-11-03）：`/pause` / `/resume` / `/pause-all` 三条命令已随「暂停」能力一起下线
+// ⇒ 菜单必须回 unknown-command，一行可点选项都不给（静默给空菜单会让人以为面板坏了）。
 {
-  const out = buildMenuOptions(ctx, deps, { command: 'pause', sessionId, cwd })
-  const ids = out.options.map((o) => o.id)
-  ok(ids.includes('domain qidongchengxu:asr'), 'pause 菜单应列出可暂停的域')
-  ok(ids.includes('self') && ids.includes('project') && ids.includes('global'), 'pause 菜单仍要有 self/project/global')
-  const project = out.options.find((o) => o.id === 'project')
-  ok(project && project.detail.includes('会被拒绝'), '无身份时项目档应如实说明会被拒绝')
-  const domainRow = out.options.find((o) => o.id === 'domain qidongchengxu:asr')
-  ok(!domainRow.confirmation, '按域暂停是可逆动作，不需要确认')
+  for (const command of ['pause', 'resume', 'pause-all']) {
+    const out = buildMenuOptions(ctx, deps, { command, sessionId, cwd })
+    ok(out.ok === false, `${command} 菜单应已下线（ok 必须 false）`)
+    ok(String(out.error).startsWith('unknown-command'), `${command} 菜单应回 unknown-command（实际 ${out.error}）`)
+    ok(out.options.length === 0, `${command} 菜单不能再给任何可点行`)
+  }
 }
 
-// 2b. v0.8.5（菜单 A）：所有行都要带分组标题，且除「新域」那条提示外都是可直接执行的动作
+// 2b. v0.8.5（菜单 A）：所有行都要带分组标题，且除「新岗位」那条提示外都是可直接执行的动作
 {
-  for (const command of ['register', 'initialize', 'handoff', 'retire', 'pause', 'pause-all']) {
+  // 1.0：只剩这五条命令有菜单面（post / newpost / unpost / deretire 走「直接执行」，不弹菜单）。
+  for (const command of ['register', 'initialize', 'handoff', 'retire', 'release']) {
     const out = buildMenuOptions(ctx, deps, { command, sessionId, cwd })
     ok(out.ok === true, `${command} 菜单应成功`)
     ok(out.options.length > 0, `${command} 菜单不能为空`)
@@ -68,13 +106,25 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   }
 }
 
-// 3. pause-all asks for confirmation on project/global
+// 3. 1.0：菜单/健康检查的命令名单必须与 `buildCommandDefs` 的九条逐字对齐
+//   （原来那份名单还挂着 pause / resume / pause-all ⇒ /health 里那三项永远 false，反而掩盖真问题）。
 {
-  const out = buildMenuOptions(ctx, deps, { command: 'pause-all', sessionId, cwd })
-  const project = out.options.find((o) => o.id.startsWith('project'))
-  const global = out.options.find((o) => o.id.startsWith('global'))
-  ok(project.confirmation && global.confirmation, '强制暂停项目/全局都必须带确认')
-  ok(!out.options.find((o) => o.id.startsWith('self')).confirmation, '暂停自己不需要确认')
+  const { buildCommandDefs } = await import('../lib/core/commands.js')
+  const real = buildCommandDefs({}, { config, primitives: {}, commandDefs: [] }).map((def) => def.name).sort()
+  ok(real.length === 9, `真实命令表应是九条（实际 ${real.length}：${real.join('/')}）`)
+  const source = fs.readFileSync(new URL('../lib/core/menu.js', import.meta.url), 'utf8')
+  const match = /const names = \[([^\]]+)\]/.exec(source)
+  ok(!!match, '/health 的命令名单应能在 menu.js 里找到（格式变了就同步改这条）')
+  const healthNames = match
+    ? match[1]
+        .split(',')
+        .map((item) => item.trim().replace(/^'|'$/g, ''))
+        .sort()
+    : []
+  ok(
+    JSON.stringify(healthNames) === JSON.stringify(real),
+    `/health 的命令名单必须与 buildCommandDefs 逐字对齐（名单 ${healthNames.join('/')} vs 真实 ${real.join('/')}）`,
+  )
 }
 
 // 4. retire is confirmable and initialize/handoff expose their choices
@@ -84,11 +134,11 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd }).options.length >= 2, 'handoff 应给出两档以上')
 }
 
-// 5. identity-aware details come from the registration book
+// 5. identity-aware details come from the duty table（本夹具还没有账本 ⇒ 由 dutiesOf 的旧册兜底读出）
 {
-  upsertRegistration(domainsFile, { key: 'tixiweihu:system', layer: 'system', project: 'tixiweihu', domain: 'system', sessionId, since: new Date().toISOString(), by: sessionId, title: '', note: '' })
-  const out = buildMenuOptions(ctx, deps, { command: 'pause', sessionId, cwd })
-  ok(out.options.find((o) => o.id === 'global').detail.includes('有权'), '体系主会话应看到 global 有权')
+  seedPost({ project: 'tixiweihu', name: 'system', layer: 'system', ownerSessionId: sessionId })
+  const out = buildMenuOptions(ctx, deps, { command: 'retire', sessionId, cwd })
+  ok(out.options[0].detail.includes('撤注册（1 条）'), '身份条数必须来自在任表（dutiesOf），不再直读旧册的 registrations 节')
 }
 
 // 6. unknown command and offline session
@@ -108,18 +158,35 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(system.active === true, '自己已在任应标 active')
 }
 
-// 8. resume 菜单只列**真的被按下的**那些，并按层级给出恢复行
+// 8. 1.0（2026-11-03）：菜单与换届向导的身份都只从 `dutiesOf(config)` 来 —— 源码里不许再直接读旧账
 {
-  const { writeDomainStateAtomic } = await import('../lib/core/pause.js')
-  writeDomainStateAtomic(config.stateDir, 'qidongchengxu:asr', { paused: true, pausedAt: new Date().toISOString(), pausedBy: 'sess-presser', note: '注入风险，先停住' }, 'domain')
-  writeDomainStateAtomic(config.stateDir, sessionId, { paused: true, pausedAt: new Date().toISOString(), pausedBy: sessionId, note: '自己这一级' }, 'session')
-  const out = buildMenuOptions(ctx, deps, { command: 'resume', sessionId, cwd })
-  const ids = out.options.map((o) => o.id)
-  ok(ids.includes('domain qidongchengxu:asr'), 'resume 应列出被按下的域')
-  ok(ids.includes('self'), '自己那一级被按下时应给出 self')
-  ok(out.options.find((o) => o.id === '').detail.includes('2'), '只读行应报告被按下的条数')
-  ok(out.options.find((o) => o.id === 'domain qidongchengxu:asr').detail.includes('注入风险'), '恢复行应带暂停备注')
-  ok(ids.every((id) => typeof id === 'string'), '恢复行的 id 必须能直接当命令参数')
+  const FORBIDDEN = ['readRegistrations', 'identityOf', 'loadDeclarations', 'loadDomainStates']
+  const strip = (raw) =>
+    raw
+      .split('\n')
+      .filter((line) => {
+        const t = line.trim()
+        return t !== '' && !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*')
+      })
+      .join('\n')
+  for (const file of ['menu.js', 'wizard.js']) {
+    const live = strip(fs.readFileSync(new URL(`../lib/core/${file}`, import.meta.url), 'utf8'))
+    const hits = FORBIDDEN.filter((name) => new RegExp(`\\b${name}\\s*\\(`).test(live))
+    ok(hits.length === 0, `${file} 不许再直接读旧账（发现：${hits.join(' / ')}）——身份只走 dutiesOf(config)`)
+    ok(live.includes('dutiesOf('), `${file} 必须仍从 dutiesOf(config) 取身份`)
+  }
+
+  // 向导的层级来自同一张在任表（此时账本还没有 posts.json ⇒ dutiesOf 用旧册兜底读出体系那一条）。
+  const wizard = await wizardData(ctx, deps, { sessionId, cwd })
+  ok(wizard.ok === true, '向导数据应返回成功')
+  ok(
+    wizard.layers.length === 1 && wizard.layers[0].key === 'tixiweihu:system' && wizard.layers[0].layer === 'system',
+    `向导的层级必须来自在任表（实际 ${JSON.stringify(wizard.layers)}）`,
+  )
+  ok(
+    wizard.defaultLayer.layer === 'system' && wizard.defaultLayer.key === 'tixiweihu:system',
+    '默认层级必须与在任表的层级/键一致',
+  )
 }
 
 // 9. handoff 菜单把"前任要不要当场退役"变成一次显式选择
@@ -130,16 +197,16 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(row.confirmation && row.confirmation.confirmLabel, '一步到位必须带确认')
   ok(out.options.some((o) => o.group.name === 'then'), '它应落在「建完之后」分组里')
 }
-// 10. v0.8.6：别人在任时，"接手"那一行必须真的带 takeover（以前弹了确认却执行 /register → 必撞冲突）
+// 10. v1.2（2026-10-29 奥卡姆）：别人在任时不再提供「接手」，只显示谁在任、换人走 /handoff
 {
-  upsertRegistration(domainsFile, { key: 'tixiweihu:system', layer: 'system', project: 'tixiweihu', domain: 'system', sessionId: 'session-other0001', since: new Date().toISOString(), by: 'session-other0001', title: '', note: '' }, { force: true })
+  seedPost({ project: 'tixiweihu', name: 'system', layer: 'system', ownerSessionId: 'session-other0001' })
   const out = buildMenuOptions(ctx, deps, { command: 'register', sessionId, cwd })
-  const sys = out.options.find((o) => o.id.startsWith('system'))
+  const sys = out.options.find((o) => String(o.label).includes('体系主'))
   ok(!!sys, 'register 菜单应有体系层那一行')
-  ok(sys.id.includes('takeover'), `接手行的 id 必须带 takeover（实际 ${sys.id}）`)
-  ok(sys.confirmation && sys.confirmation.confirmLabel, '接手仍要带确认浮层')
-  const proj = out.options.find((o) => o.id.startsWith('project'))
-  ok(!proj.id.includes('takeover'), '项目层没人占时不该带 takeover')
+  ok(sys.id === '', `别人在任时体系主行应不可点（id 空，实际 ${sys.id}）`)
+  ok(!out.options.some((o) => String(o.id).includes('takeover')), '不应再有 takeover 行')
+  const proj = out.options.find((o) => o.id === 'project')
+  ok(!!proj, '项目层没人占时仍可注册（id=project）')
 }
 
 // 11. F-11 / F-12：真跑 registerMenuRoutes 注册的 handler —— Host 闸（IPv6 本机）与请求体上限
@@ -195,7 +262,7 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
     return res
   }
 
-  const small = JSON.stringify({ command: 'pause', sessionId })
+  const small = JSON.stringify({ command: 'register', sessionId })
   for (const host of ['127.0.0.1:8652', 'localhost:8652', '[::1]:8652', '[::1]']) {
     const res = await post('/api/dsh-domain-bridge/menu', host, small)
     ok(res.status === 200, `F-11：本机 Host「${host}」应放行（实际 ${res.status}）`)
@@ -205,7 +272,7 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
     ok(res.status === 403, `F-11：非本机 Host「${host}」必须拒绝（实际 ${res.status}）`)
   }
 
-  const big = JSON.stringify({ command: 'pause', sessionId, pad: 'x'.repeat(70000) })
+  const big = JSON.stringify({ command: 'register', sessionId, pad: 'x'.repeat(70000) })
   const tooLarge = await post('/api/dsh-domain-bridge/menu', '127.0.0.1:8652', big)
   ok(tooLarge.status === 413, `F-12：>64KB 请求体应回 413（实际 ${tooLarge.status}）`)
   let rejected = null
@@ -224,12 +291,94 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(runTooLarge.status === 413, '/run 也必须回 413（三条读 body 的路由同一口径）')
 
   // 正常大小的请求体不受影响（别把上限做成"一律拒绝"）。
-  const nearLimit = JSON.stringify({ command: 'pause', sessionId, pad: '' })
+  const nearLimit = JSON.stringify({ command: 'register', sessionId, pad: '' })
   const nearRes = await post('/api/dsh-domain-bridge/menu', '127.0.0.1:8652', nearLimit)
   ok(nearRes.status === 200, '正常大小的请求体不受影响')
 
   dispose()
   ok(!routes.has('/api/dsh-domain-bridge/menu'), 'disposer 应摘掉路由')
+}
+
+// 12. v0.8.20 /release 菜单：只列**我持有的**岗位，文案说清「只交出这个岗位，会话继续」，且 id 就是可执行的岗位键
+{
+  seedPost({ project: 'qidongchengxu', name: 'docs', ownerSessionId: sessionId })
+
+  const out = buildMenuOptions(ctx, deps, { command: 'release', sessionId, cwd })
+  ok(out.ok === true, 'release 菜单应成功')
+  const ids = out.options.map((o) => o.id)
+  ok(ids.includes('qidongchengxu:docs'), 'release 菜单要列出我持有的岗位，且 id 就是能直接执行的岗位键')
+  ok(!ids.includes('qidongchengxu:asr'), '别人的岗位不出现在「交出」清单里（只能交自己持有的）')
+  const row = out.options.find((o) => o.id === 'qidongchengxu:docs')
+  ok(row.label.includes('交出'), '行文案要说清这是在「交出」一个岗位')
+  ok(row.detail.includes('会话继续'), '行详情必须写清「只交出这个岗位，会话继续」')
+  ok(row.confirmation && row.confirmation.confirmLabel, '交出任在声明是写盘动作，必须带二次确认')
+  ok(out.options.every((o) => o.group && typeof o.group.label === 'string'), 'release 每一行都要有分组标题')
+
+  // 一个岗位都没持有时：只给一行只读提示，不留空白菜单
+  const none = buildMenuOptions(ctx, deps, { command: 'release', sessionId: 'session-nobody0001', cwd })
+  ok(none.ok === true && none.options.length === 1 && none.options[0].id === '', '没有可交出的岗位时应给一行只读提示')
+
+  // 菜单执行路径必须把岗位键原样带给 /release（id === 命令的 rawInput）
+  const seen = []
+  const withRelease = {
+    ...deps,
+    commandDefs: [
+      {
+        name: 'release',
+        async handler(invocation) {
+          seen.push(invocation.rawInput)
+          return { kind: 'success', text: 'release-fake-receipt' }
+        },
+      },
+    ],
+  }
+  const runCtx = { get: (name) => (name === 'agents' ? { get: (id) => ({ id, session: { header: {} } }) } : undefined) }
+  const run = await runMenuChoice(runCtx, withRelease, { command: 'release', sessionId, input: 'qidongchengxu:docs' })
+  ok(run.ok === true, '菜单点「交出」应执行成功')
+  ok(seen.length === 1 && seen[0] === 'qidongchengxu:docs', `菜单执行路径必须把岗位键带给 /release（实际 ${JSON.stringify(seen)}）`)
+}
+
+// 13. 1.0 真值优先级：账本 `posts.json` 一存在，菜单/向导就**只认账本**（旧册里的行一律不再参与）。
+//   这是「换数据源」最该钉死的一条：此时旧册里仍有 tixiweihu:system / qidongchengxu:docs，
+//   若菜单还读它，面板就会显示出账本里已经不存在的身份。
+{
+  const ledgerStateDir = path.join(root, 'state-ledger')
+  fs.mkdirSync(ledgerStateDir, { recursive: true })
+  const book = {
+    schemaVersion: 2,
+    updatedAt: new Date().toISOString(),
+    seq: {},
+    posts: {
+      'tixiweihu:p1': { name: 'ops', layer: 'domain', project: 'tixiweihu', ownerSessionId: sessionId, since: '2026-11-01T00:00:00.000Z' },
+      'tixiweihu:p2': { name: 'system', layer: 'system', project: 'tixiweihu', ownerSessionId: 'session-other0001', since: '2026-11-01T00:00:00.000Z' },
+      'other:p1': { name: 'asr', layer: 'domain', project: 'other', ownerSessionId: 'session-other0001', since: '2026-11-01T00:00:00.000Z' },
+    },
+  }
+  fs.writeFileSync(path.join(ledgerStateDir, 'posts.json'), JSON.stringify(book, null, 2) + '\n', 'utf8')
+  const ledgerDeps = { ...deps, config: { ...config, stateDir: ledgerStateDir } }
+
+  const register = buildMenuOptions(ctx, ledgerDeps, { command: 'register', sessionId, cwd })
+  const ids = register.options.map((o) => o.id)
+  ok(ids.includes('domain tixiweihu:ops'), '账本里我持有的岗位必须出现，且 id 可直接执行')
+  ok(!ids.includes('domain qidongchengxu:docs'), '旧册里我的岗位在账本存在时**不许**再出现（账本优先）')
+  ok(
+    register.options.some((o) => o.id === '' && String(o.label).includes('other:asr')),
+    '别人在任的岗位只显示谁在任（id 空）',
+  )
+  ok(register.options.find((o) => String(o.label).includes('体系主'))?.id === '', '账本里的体系主是别人 ⇒ 这一行不可点')
+
+  const release = buildMenuOptions(ctx, ledgerDeps, { command: 'release', sessionId, cwd })
+  ok(
+    release.options.map((o) => o.id).join('|') === 'tixiweihu:ops',
+    `交出清单只该有账本里我持有的那个岗位（实际 ${release.options.map((o) => o.id).join('|')}）`,
+  )
+
+  const wizard = await wizardData(ctx, ledgerDeps, { sessionId, cwd })
+  ok(
+    wizard.layers.length === 1 && wizard.layers[0].key === 'tixiweihu:ops' && wizard.layers[0].layer === 'domain',
+    `向导层级必须只来自账本（实际 ${JSON.stringify(wizard.layers)}）`,
+  )
+  ok(wizard.defaultLayer.layer === 'domain', '默认层级按账本层级走（这里是岗位层）')
 }
 
 console.log(`[menu] 用例 ${passed} 条全部通过`)

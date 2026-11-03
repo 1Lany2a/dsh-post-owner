@@ -15,22 +15,43 @@
  * config and the Host model catalog, and the run path calls the command definition itself.
  */
 
-import { VERSION, textOf } from './shared.js'
-import { readRegistrations, identityOf, projectOfCwd } from './registrations.js'
-import { catalogFromController, catalogFromLlm } from './session-factory.js'
+import { VERSION, textOf, stateRoot } from './shared.js'
+import { dutiesOf, projectOfCwd } from './identity.js'
+import { readBook } from './posts.js'
+import { catalogFromController, catalogFromLlm, resolveCreatePermission, DANGER_PERMISSION_PRESET } from './session-factory.js'
 import { defaultHandoffTask, defaultHandoffTitle } from './commands.js'
 
 const PERMISSION_CHOICES = [
-  { value: '', label: '部署默认（config.domainSessionPreset）', detail: '不覆盖，交给部署配置；本机缺省 workspace-write' },
-  { value: 'workspace-write', label: 'workspace-write', detail: '只能写工作区，审批仍会问' },
-  { value: 'read-only', label: 'read-only', detail: '只读：不让写任何文件' },
-  { value: 'danger-full-access', label: 'danger-full-access', detail: '全盘写：后台无人值守要写工作区外时才用' },
+  {
+    value: '',
+    label: '部署默认（config.domainSessionPreset）',
+    detail: '留给部署配置；部署配置也没给就按 workspace-write。⚠️ 部署配置若写 danger-full-access，这里**不会**自动采用它。',
+  },
+  { value: 'workspace-write', label: 'workspace-write', detail: '只能写工作区；需要审批的操作仍会等人点同意。' },
+  { value: 'read-only', label: 'read-only', detail: '只读：不给写任何文件。' },
+  {
+    value: DANGER_PERMISSION_PRESET,
+    label: 'danger-full-access（危险）',
+    detail:
+      '全盘写 + 免审批：能改这台机器上**任何**文件（不只工作区）。只有明确需要时才选；选了还要在第 4 步勾选二次确认。',
+    danger: true,
+  },
 ]
 
-const LAYER_WORDS = { system: '体系主会话', project: '项目主会话', domain: '域会话' }
+const LAYER_WORDS = { system: '体系主会话', project: '项目主会话', domain: '负责人' }
 
 function layerLabel(layer) {
   return LAYER_WORDS[layer] || layer
+}
+
+/** 层序：体系 → 项目 → 岗位 → 未知殿后（与旧 `identityOf()` 的 `compareRows` 同一口径），层内按 key。 */
+const LAYER_RANK = { system: 0, project: 1, domain: 2 }
+
+function compareDutyRow(a, b) {
+  const ra = LAYER_RANK[a.layer] ?? 9
+  const rb = LAYER_RANK[b.layer] ?? 9
+  if (ra !== rb) return ra - rb
+  return String(a.key).localeCompare(String(b.key))
 }
 
 /** 一次模型目录读取：控制器优先、llm 兜底（与 list_models 同一个来源顺序）。 */
@@ -49,13 +70,25 @@ async function readCatalog(ctx) {
  */
 export async function wizardData(ctx, deps, { sessionId, cwd }) {
   const config = deps.config || {}
-  const read = readRegistrations(config.domainsFile)
-  const doc = read.doc || { registrations: {}, owners: {} }
-  const identity = identityOf(doc, sessionId)
+  // 1.0（2026-11-03）：身份只认账本的在任表（`dutiesOf` 是唯一读出口），不再读旧声明册
+  // （`readRegistrations` / `identityOf` 读的是 domains.json，两本账不同步时会给出错答案）。
+  const book = dutiesOf(config)
+  const roles = (book.get(String(sessionId ?? '').trim()) || [])
+    .map((row) => ({ layer: row.layer || 'domain', key: row.key, project: row.project ?? null, domain: row.domain ?? null }))
+    .sort(compareDutyRow)
   const project = projectOfCwd(cwd)
   const projectName = project && project.project ? project.project : null
+  // 账本读不懂时如实说一句（这句话以前说的是"注册册读不懂"）：层级只能按 cwd 推。
+  const bookError = (() => {
+    try {
+      const read = readBook(stateRoot(config.stateDir))
+      return read && read.ok === true ? null : (read && read.error) || '账本读不懂（原因未知）'
+    } catch (error) {
+      return error?.message || String(error)
+    }
+  })()
 
-  const layers = identity.roles.map((role) => ({
+  const layers = roles.map((role) => ({
     key: role.key,
     layer: role.layer,
     label: layerLabel(role.layer),
@@ -70,7 +103,7 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
     })
   }
 
-  const current = identity.roles.length ? identity.roles[0] : { layer: 'project', key: layers[0].key }
+  const current = roles.length ? roles[0] : { layer: 'project', key: layers[0].key }
   const layer = current.layer
   const key = current.key
 
@@ -82,6 +115,12 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
   }
 
   const configuredModel = config.domainSessionModel || null
+  // G-07：默认权限档**不再**把部署配置的 danger-full-access 预选出来。表单默认值留空（＝跟着
+  // 部署配置走），同时把「实际会生效的档」和「为什么」都算出来给页面显示；真正解析仍在
+  // create_domain_session 里（resolveCreatePermission），页面不重复实现一份。
+  const permissionPlan = resolveCreatePermission({}, config)
+  const configuredPermission = textOf(config.domainSessionPreset) || null
+  const dangerousConfigured = configuredPermission === DANGER_PERMISSION_PRESET
   return {
     ok: true,
     version: VERSION,
@@ -101,16 +140,26 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
     },
     permissions: PERMISSION_CHOICES,
     defaults: {
-      // 权限档默认＝部署配置（空串表示"不覆盖"，回执里会写清楚）
-      permission: typeof config.domainSessionPreset === 'string' ? config.domainSessionPreset : '',
+      // 空串＝"跟着部署配置"（真解析在 create_domain_session 里；回执会写 permission.source）。
+      permission: '',
+      // 页面只用来展示"实际会是哪一档"，不是最终事实（最终以回执为准）。
+      permissionEffective: permissionPlan.preset || '（不改，保持宿主默认档）',
+      permissionSource: permissionPlan.source,
+      permissionConfigured: configuredPermission,
+      permissionNotice: dangerousConfigured
+        ? `部署配置 domainSessionPreset=${DANGER_PERMISSION_PRESET} **不会**被自动采用：全盘写必须在这里显式选择并勾选二次确认。`
+        : null,
       model: configuredModel ? `${configuredModel.provider}/${configuredModel.model}` : '',
       title: defaultHandoffTitle(layer, key),
       task: defaultHandoffTask({ layer, key, cwd }),
     },
     notes: [
-      ...(read.error ? [`注册册读不懂（${read.error}）⇒ 层级只能按 cwd 推。`] : []),
+      ...(bookError ? [`账本读不懂（${bookError}）⇒ 层级只能按 cwd 推。`] : []),
       ...(catalog.empty ? ['宿主没有给出可路由的模型目录 ⇒ 模型可以手填 provider/model。'] : []),
       ...(configuredModel ? [] : ['部署配置没有 domainSessionModel ⇒ 不填模型时新会话跟随宿主全局默认。']),
+      ...(dangerousConfigured
+        ? [`部署配置里的 ${DANGER_PERMISSION_PRESET} 不会自动采用（安全默认）：要全盘写请在第 4 步显式选择并勾选二次确认。`]
+        : []),
     ],
   }
 }
@@ -170,6 +219,8 @@ export function wizardHtml(data) {
   table.sum th { width: 32%; color:var(--dim); font-weight:500; }
   pre.receipt { white-space: pre-wrap; word-break: break-word; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:14px; font-size:13px; }
   .note { color: var(--warn); font-size:13px; }
+  .danger-confirm { display:none; border-color: var(--warn); }
+  .danger-confirm.on { display:block; }
   .hint { color: var(--dim); font-size:12.5px; margin-top:6px; }
 </style>
 </head>
@@ -208,6 +259,8 @@ export function wizardHtml(data) {
     <section data-step="3">
       <h2>4. 权限档</h2>
       <div id="perms"></div>
+      <label class="row danger-confirm" id="permConfirmRow"><input type="checkbox" id="permConfirm"> <strong>二次确认</strong>：我明白 danger-full-access = 全盘写 + 免审批，能改这台机器上任何文件（不只工作区）。</label>
+      <div class="note" id="permError"></div>
     </section>
 
     <section data-step="4">
@@ -247,8 +300,9 @@ export function wizardHtml(data) {
 </div>
 <script>
 const DATA = ${inlineJson(data)};
-const state = { step: 0, layer: DATA.defaultLayer.key, preset: DATA.defaultPreset, presetCustom: '', model: '', modelCustom: '', perm: DATA.defaults.permission, title: DATA.defaults.title, task: DATA.defaults.task, retireNow: false };
+const state = { step: 0, layer: DATA.defaultLayer.key, preset: DATA.defaultPreset, presetCustom: '', model: '', modelCustom: '', perm: DATA.defaults.permission, permConfirm: false, title: DATA.defaults.title, task: DATA.defaults.task, retireNow: false };
 const STEP_TITLES = ['身份','模式','模型','权限','收尾','确认','结果'];
+const DANGER_PERM = (DATA.permissions.find((row) => row.danger) || {}).value || 'danger-full-access';
 const $ = (id) => document.getElementById(id);
 
 function el(tag, props = {}, children = []) { const node = document.createElement(tag); Object.assign(node, props); for (const child of children) node.append(child); return node; }
@@ -290,7 +344,21 @@ function renderModels() {
   $('modelSource').textContent = DATA.models.empty ? '宿主没有可路由的模型目录，手填 provider/model 即可' : '目录来源：' + DATA.models.source;
 }
 function renderPerms() {
-  radioRows($('perms'), DATA.permissions.map((row) => ({ value: row.value, label: row.label, detail: row.detail })), state.perm, (value) => { state.perm = value; });
+  radioRows($('perms'), DATA.permissions.map((row) => ({ value: row.value, label: row.label, detail: row.detail })), state.perm, (value) => { state.perm = value; syncPermConfirm(); });
+  syncPermConfirm();
+}
+function syncPermConfirm() {
+  const danger = state.perm === DANGER_PERM;
+  $('permConfirmRow').classList.toggle('on', danger);
+  if (!danger) $('permConfirm').checked = false;
+  state.permConfirm = danger && $('permConfirm').checked;
+  $('permError').textContent = '';
+}
+
+function permissionSummary() {
+  if (!state.perm) return '部署默认（实际：' + DATA.defaults.permissionEffective + '；来源：' + DATA.defaults.permissionSource + '）' + (DATA.defaults.permissionNotice ? ' ⚠️ ' + DATA.defaults.permissionNotice : '');
+  if (state.perm === DANGER_PERM) return 'danger-full-access（全盘写 + 免审批，已二次确认）';
+  return state.perm;
 }
 
 function summaryRows() {
@@ -300,7 +368,7 @@ function summaryRows() {
     ['身份', state.layer],
     ['模式', state.presetCustom.trim() || state.preset],
     ['模型', model || '（跟随宿主全局默认）'],
-    ['权限档', state.perm || '（部署默认）'],
+    ['权限档', permissionSummary()],
     ['标题', state.title],
     ['开工任务', state.task.length > 160 ? state.task.slice(0, 160) + '…' : state.task],
     ['建完退役我', state.retireNow ? '是' : '否'],
@@ -332,10 +400,22 @@ $('next').onclick = () => {
   if (state.step === 4) { state.title = $('title').value; state.task = $('task').value; state.retireNow = $('retireNow').checked; }
   if (state.step === 1) state.presetCustom = $('presetCustom').value;
   if (state.step === 2) state.modelCustom = $('modelCustom').value;
+  // G-07：danger-full-access 必须显式选择 + **二次确认**；没勾确认不许往下一步走。
+  if (state.step === 3 && state.perm === DANGER_PERM && !$('permConfirm').checked) {
+    $('permError').textContent = 'danger-full-access = 全盘写 + 免审批：请先勾选上面的二次确认，或改选 workspace-write / read-only。';
+    return;
+  }
+  state.permConfirm = state.perm === DANGER_PERM && $('permConfirm').checked;
   show(Math.min(5, state.step + 1));
 };
 $('back4').onclick = () => show(4);
+$('permConfirm').addEventListener('change', () => { state.permConfirm = $('permConfirm').checked; $('permError').textContent = ''; });
 $('submit').onclick = async () => {
+  if (state.perm === DANGER_PERM && !$('permConfirm').checked) {
+    $('receipt').textContent = '拒绝提交：danger-full-access（全盘写 + 免审批）必须在第 4 步勾选二次确认。';
+    show(6);
+    return;
+  }
   const button = $('submit'); button.disabled = true; button.textContent = '正在建…';
   const payload = {
     sessionId: DATA.sessionId,
@@ -343,6 +423,7 @@ $('submit').onclick = async () => {
     preset: (state.presetCustom.trim() || state.preset),
     model: (state.modelCustom.trim() || state.model),
     perm: state.perm,
+    permConfirm: state.perm === DANGER_PERM && $('permConfirm').checked,
     title: state.title,
     task: state.task,
     retireNow: Boolean(state.retireNow),
@@ -390,6 +471,24 @@ export async function runWizard(ctx, deps, { sessionId, params }) {
 
   const model = textOf(params && params.model)
   const permission = textOf(params && params.perm)
+  /* G-07 二次确认：**两种字段名都认**。
+   * 老的分步表单页（wizard.js 自己的 HTML）送 `permConfirm`；
+   * 应用内换届面板（lib/client.js 的 dbhp-* 面板）送的是语义更明确的 `permissionPresetConfirm`。
+   * 2026-10-26 真机事故：面板只送后者、这里只认前者 ⇒ 人明明勾了确认，仍被拒"必须勾选二次确认"，
+   * 换届当场卡死。字段名不一致属于契约漏配，接受两侧名字是最小且不会放宽门槛的修法
+   * （仍然是"必须有人显式传来 true"，不传就是 false）。 */
+  const permissionConfirmed = Boolean(
+    params && (params.permConfirm === true || params.permissionPresetConfirm === true),
+  )
+  // G-07：服务端也要挡一道——页面上的勾选不能只靠前端。全盘写必须「显式选择 + 二次确认」。
+  if (permission === DANGER_PERMISSION_PRESET && !permissionConfirmed) {
+    return {
+      ok: false,
+      text:
+        '拒绝执行：`danger-full-access`＝全盘写 + 免审批，必须在第 4 步**显式选择**并勾选**二次确认**才放行。' +
+        '本次没有建会话、没有写任何文件；需要全盘写请回到第 4 步勾选确认，否则请选 workspace-write / read-only。',
+    }
+  }
   const retireNow = Boolean(params && params.retireNow)
   try {
     const result = await definition.handler({
@@ -401,6 +500,9 @@ export async function runWizard(ctx, deps, { sessionId, params }) {
         preset: textOf(params && params.preset),
         ...(model ? { model } : {}),
         ...(permission ? { perm: permission } : {}),
+        /* 把"人已确认危险档"这件事原样传给命令层：命令层还要再传给 create_domain_session，
+           否则宿主侧 G-07 门（session-factory）会用"没确认"再拒一次（第二处断点）。 */
+        ...(permissionConfirmed ? { permConfirm: true } : {}),
         title: textOf(params && params.title),
         ...(textOf(params && params.task) ? { task: textOf(params && params.task) } : {}),
         target: 'new',

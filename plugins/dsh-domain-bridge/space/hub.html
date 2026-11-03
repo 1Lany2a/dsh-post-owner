@@ -1,0 +1,1577 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话管理 · 会话状态</title>
+<style>
+:root{
+  --sans:-apple-system,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono","Liberation Mono",monospace;
+  --ease:cubic-bezier(.2,.7,.3,1);
+  --dur:200ms;
+  --w:360px;
+}
+
+/* ---------- 暗：冷黑 + 微网格 ---------- */
+html[data-theme="dark"]{
+  --bg:#161a1c;
+  --panel:#0a0b0b;
+  --card:rgba(38,43,41,.97);
+  /* 三层：面板底板 → 卡片托盘 → 会话片（最亮、带影，浮在托盘上） */
+  --shadow-card:0 1px 1px rgba(0,0,0,.6), 0 3px 6px -2px rgba(0,0,0,.55), 0 22px 44px -24px rgba(0,0,0,1);
+  --shadow-btn:0 1px 1px rgba(0,0,0,.5), 0 6px 14px -11px rgba(0,0,0,.95);
+  --shadow-btn-hover:0 1px 1px rgba(0,0,0,.55), 0 10px 20px -12px rgba(0,0,0,1);
+  --shadow-panel:0 34px 80px -46px rgba(0,0,0,.98), 0 0 0 1px rgba(255,255,255,.015) inset;
+  /* 拓扑母线/支线：看得见但不抢戏 */
+  --conn:rgba(214,228,222,.26);
+  --tick-key:rgba(216,224,219,.50);
+  --well:rgba(20,24,23,.62);
+  --well-hover:rgba(28,33,32,.72);
+  --well-main:rgba(26,32,29,.66);
+  /* 会话片：比卡片托盘亮一档 + 顶边高光 + 投影＝浮起来 */
+  --slot:rgba(60,68,64,.985);
+  --slot-main:rgba(69,78,73,.99);
+  --slot-line:rgba(216,226,222,.14);
+  --slot-lip:rgba(255,255,255,.10);
+  --ico:rgba(223,232,229,.64);
+  --dash:rgba(216,226,222,.26);
+  --shadow-slot:0 1px 1px rgba(0,0,0,.4), 0 3px 6px -2px rgba(0,0,0,.5), 0 12px 20px -14px rgba(0,0,0,.75);
+  --shadow-slot-main:0 1px 1px rgba(0,0,0,.45), 0 4px 9px -3px rgba(0,0,0,.55), 0 16px 26px -16px rgba(0,0,0,.8);
+  --hair:rgba(216,226,222,.11);
+  --hair2:rgba(216,226,222,.075);
+  --line:#242b28;
+  --line2:#303834;
+  --fg:#d7dfe0;
+  --dim:#879396;
+  --dim2:#5f6d72;
+  --engrave:rgba(215,223,224,.52);
+  --tick:rgba(216,224,219,.17);
+  --tick-major:rgba(216,224,219,.34);
+  --accent:#6ea79a;
+  --accent-soft:rgba(110,167,154,.07);
+  --accent-line:rgba(110,167,154,.30);
+  --on:#6ea79a;
+  --paused:#c9a227;
+  --paused-line:rgba(201,162,39,.32);
+  --paused-soft:rgba(201,162,39,.12);
+  --off:#6b7a86;
+  --retired:#7d858a;
+  --r-card:6px;
+  --r-well:4px;
+  --shadow:0 22px 48px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.045);
+  --card-shadow:none;
+  --noise-op:.05;
+  --well-shadow:none;
+  --panel-glow:none;
+  --panel-bg:rgba(8,10,10,.88);
+  --panel-inset:none;
+  --lip:rgba(255,255,255,.075);
+  --sheen:rgba(255,255,255,.055);
+  --fg-strong:#f3f8f8;
+  --emboss:0 1px 0 rgba(0,0,0,.55);
+  --trace:rgba(233,240,236,.48);
+  --track:.16em;
+  --lh:1.5;
+}
+/* ---------- 亮：暖纸 + 墨 ---------- */
+html[data-theme="light"]{
+  --bg:#faf6ee;
+  --panel:#f4eedf;
+  --card:rgba(250,245,235,.99);
+  --shadow-card:0 1px 1px rgba(92,76,54,.10), 0 3px 6px -2px rgba(92,76,54,.12), 0 22px 40px -20px rgba(92,76,54,.5);
+  --shadow-btn:0 1px 1px rgba(92,76,54,.12), 0 6px 14px -11px rgba(92,76,54,.4);
+  --shadow-btn-hover:0 1px 1px rgba(92,76,54,.14), 0 10px 20px -12px rgba(92,76,54,.5);
+  --shadow-panel:0 34px 74px -46px rgba(92,76,54,.5), 0 0 0 1px rgba(255,255,255,.55) inset;
+  --conn:rgba(66,56,44,.26);
+  --tick-key:rgba(43,38,32,.45);
+  --well:rgba(246,239,226,.75);
+  --well-hover:rgba(240,231,215,.88);
+  --well-main:rgba(243,236,223,.8);
+  /* 会话片：白纸一片，浮在米色托盘上 */
+  --slot:rgba(255,253,249,.99);
+  --slot-main:rgba(255,254,251,1);
+  --slot-line:rgba(72,60,45,.17);
+  --slot-lip:rgba(255,255,255,.95);
+  --ico:rgba(43,38,32,.58);
+  --dash:rgba(72,60,45,.24);
+  --shadow-slot:0 1px 2px rgba(92,76,54,.16), 0 6px 14px -5px rgba(92,76,54,.26), 0 18px 28px -18px rgba(92,76,54,.42);
+  --shadow-slot-main:0 1px 2px rgba(92,76,54,.18), 0 7px 16px -5px rgba(92,76,54,.28), 0 22px 32px -20px rgba(92,76,54,.46);
+  --hair:rgba(72,60,45,.13);
+  --hair2:rgba(72,60,45,.09);
+  --line:#ded4bf;
+  --line2:#cec3aa;
+  --fg:#2b2620;
+  --dim:#766d5f;
+  --dim2:#9d9384;
+  --engrave:rgba(43,38,32,.42);
+  --tick:rgba(43,38,32,.16);
+  --tick-major:rgba(43,38,32,.30);
+  --accent:#4e7461;
+  --accent-soft:rgba(78,116,97,.07);
+  --accent-line:rgba(78,116,97,.28);
+  --on:#4e7461;
+  --paused:#a3811c;
+  --paused-line:rgba(163,129,28,.28);
+  --paused-soft:rgba(163,129,28,.10);
+  --off:#5c7787;
+  --retired:#8a8078;
+  --r-card:9px;
+  --r-well:6px;
+  --shadow:0 14px 30px rgba(90,72,45,.13), inset 0 1px 0 rgba(255,255,255,.7);
+  --card-shadow:none;
+  --noise-op:.085;
+  --well-shadow:none;
+  --panel-glow:none;
+  --panel-bg:rgba(238,230,213,.78);
+  --panel-inset:none;
+  --lip:rgba(255,255,255,.75);
+  --sheen:rgba(255,255,255,.9);
+  --fg-strong:#1a1611;
+  --emboss:0 1px 0 rgba(255,255,255,.85);
+  --trace:rgba(58,48,36,.34);
+  --track:.11em;
+  --lh:1.6;
+}
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--fg);
+  font-family:var(--sans);font-size:12.5px;line-height:var(--lh);
+  -webkit-font-smoothing:antialiased;overflow-y:auto;
+}
+body::-webkit-scrollbar{width:10px}
+body::-webkit-scrollbar-thumb{background:var(--line2);border-radius:10px;border:3px solid var(--bg)}
+::selection{background:var(--accent-line)}
+
+/* ---------- 悬浮工具条（草图参数，不是产品 UI） ---------- */
+.bar{
+  position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:40;
+  display:flex;align-items:center;gap:8px;padding:4px 5px;
+  background:var(--panel);border:1px solid var(--hair);border-radius:8px;
+  box-shadow:var(--shadow);max-width:calc(100vw - 16px);
+}
+.seg{display:flex;gap:2px;background:var(--well);border-radius:5px;padding:2px}
+.seg button{
+  font:inherit;font-size:10.5px;line-height:1;letter-spacing:.04em;
+  color:var(--dim2);background:none;border:0;padding:4px 7px;border-radius:3px;
+  cursor:pointer;transition:color 140ms,background 140ms;
+}
+.seg button:hover{color:var(--fg)}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--fg);box-shadow:inset 0 0 0 1px var(--line2)}
+
+/* ---------- 背景：尺规作图痕迹（透过半透明面板可见） ---------- */
+.panel > .draft{
+  position:absolute;inset:0;z-index:0;border-radius:inherit;overflow:hidden;
+  color:var(--trace);pointer-events:none;
+}
+.panel > .draft svg{width:100%;height:100%;display:block}
+/* ---------- 舞台 ---------- */
+.stage{position:relative;z-index:1;min-height:100%;display:flex;justify-content:center;padding:76px 12px 48px}
+.side{width:var(--w);max-width:100%}
+
+/* ---------- 块 ---------- */
+/* 板块＝半透明底板：作图痕迹直接铺在板上，卡片是板上一层更亮的玻璃片 */
+.panel{
+  position:relative;isolation:isolate;
+  background-color:var(--panel-bg);
+  border:1px solid var(--hair2);
+  border-radius:calc(var(--r-card) + 4px);
+  padding:17px 16px 16px;
+  box-shadow:var(--shadow-panel);
+}
+.panel::after{
+  content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;
+  opacity:var(--noise-op);pointer-events:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+}
+.panel > *{position:relative;z-index:1}
+.blk-hd{display:flex;align-items:center;gap:8px;padding:2px 2px 10px}
+.blk-title{
+  margin:0;font-size:13px;font-weight:600;letter-spacing:var(--track);
+  color:var(--fg);
+}
+.blk-all{
+  margin-left:auto;font:inherit;font-size:11px;line-height:1;color:var(--dim);
+  background:var(--card);border:1px solid var(--hair);border-radius:var(--r-well);
+  padding:5px 9px;cursor:pointer;
+  box-shadow:var(--shadow-btn);
+  transition:color 140ms,border-color 140ms,background 140ms,box-shadow 140ms;
+}
+.blk-all:hover{color:var(--fg);border-color:var(--line2);box-shadow:var(--shadow-btn-hover)}
+
+/* 主尺：面板顶边＝卡尺主尺。三级刻度（4px 细 / 20px 中 / 40px 长），零位用强调色标死 */
+.scale{
+  height:12px;margin:-4px 0 8px;
+  border-bottom:1px solid var(--line2);
+  background-image:
+    linear-gradient(to right, var(--accent) 0 2px, transparent 2px),                   /* 零位 */
+    repeating-linear-gradient(to right, var(--tick) 0 1px, transparent 1px 4px),       /* 细刻度 */
+    repeating-linear-gradient(to right, var(--tick-major) 0 1px, transparent 1px 20px), /* 中刻度 */
+    repeating-linear-gradient(to right, var(--tick-key) 0 1px, transparent 1px 40px);  /* 长刻度 */
+  background-repeat:no-repeat;
+  background-size:2px 12px, 100% 3px, 100% 6.5px, 100% 11.5px;
+  background-position:0 100%, 0 100%, 0 100%, 0 100%;
+}
+/* ---------- 卡片：头就是主会话槽 ---------- */
+.card{
+  background:var(--card);
+  border:1px solid var(--hair);border-top-color:var(--lip);
+  border-radius:var(--r-card);
+  box-shadow:var(--shadow-card);
+  transition:border-color 160ms,background 160ms;
+}
+.card+.card{margin-top:13px;position:relative}
+/* 卡与卡之间的留白：一条测量线（两端界标），只画在缝里，不碰卡片 */
+.card+.card::before{
+  content:"";position:absolute;left:16px;right:16px;top:-7px;height:6px;
+  pointer-events:none;opacity:.85;
+  background:
+    linear-gradient(var(--conn),var(--conn)) 0 100%/100% 1px no-repeat,
+    linear-gradient(var(--conn),var(--conn)) 0 100%/1px 4px no-repeat,
+    linear-gradient(var(--conn),var(--conn)) 100% 100%/1px 4px no-repeat;
+}
+
+.hd{position:relative;display:block;padding:9px 9px 8px;cursor:pointer;outline:none;border-radius:var(--r-card)}
+.hd:focus-visible{box-shadow:inset 0 0 0 2px var(--accent-line)}
+
+/* ---------- 会话片：浮在卡片托盘上的一层白/亮片 ---------- */
+.slot{
+  margin-top:0;padding:7px 8px 6px;
+  background:var(--slot);
+  border:1px solid var(--slot-line);border-top-color:var(--slot-lip);
+  border-radius:calc(var(--r-well) + 1px);
+  box-shadow:var(--shadow-slot);
+  transition:background 150ms,border-color 150ms,box-shadow 150ms;
+}
+.slot.is-main{background:var(--slot-main);box-shadow:var(--shadow-slot-main)}
+.slots{display:flex;flex-direction:column;gap:6px}
+.slot-top{display:flex;align-items:center;gap:6px;min-width:0}
+
+.lab{display:flex;align-items:baseline;gap:2px;min-width:0}
+.kind{flex:none;font-size:13px;color:var(--dim);letter-spacing:.02em;transform:translateY(-1px)}
+.nm{
+  font-size:18.75px;font-weight:700;color:var(--fg-strong);letter-spacing:-.01em;line-height:1.25;
+  text-shadow:var(--emboss);
+  white-space:normal;word-break:break-word;min-width:0;
+}
+.card.is-sys .slot.is-main .kind{color:var(--accent)}
+
+.dot{width:5px;height:5px;border-radius:50%;flex:none;background:var(--dim2)}
+.dot.on{background:var(--on)}
+.dot.off{background:var(--off)}
+.dot.paused{background:var(--paused)}
+.dot.retired{background:var(--retired)}
+
+.acts{margin-left:auto;display:flex;align-items:center;gap:1px;flex:none}
+.act{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:20px;padding:0;border:0;border-radius:4px;
+  background:none;color:var(--ico);opacity:.9;cursor:pointer;
+  transition:opacity 140ms,color 140ms,background 140ms,box-shadow 140ms;
+}
+.act svg{width:14px;height:14px;display:block;stroke:currentColor;fill:none;
+  stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.act:hover,.act:focus-visible{opacity:1;color:var(--fg);background:var(--well-hover);outline:none}
+.act.is-resume{color:var(--paused);opacity:1;background:var(--paused-soft)}
+
+.slot-meta{
+  display:flex;align-items:center;gap:6px;margin-top:4px;min-height:16px;
+  font-size:10.5px;color:var(--dim);letter-spacing:.01em;
+}
+.m-model{
+  font-family:var(--mono);font-size:9.5px;color:var(--engrave);letter-spacing:.01em;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;
+}
+.dotsep{flex:none;width:2px;height:2px;border-radius:50%;background:var(--dim2)}
+.m-time{flex:none;white-space:nowrap;color:var(--dim);font-variant-numeric:tabular-nums}
+.meta-r{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.unread{font-size:10px;color:var(--accent);letter-spacing:0;font-variant-numeric:tabular-nums}
+.st-chip{
+  font-size:9.5px;line-height:1;letter-spacing:.02em;color:var(--paused);
+  border:1px solid var(--paused-line);border-radius:3px;padding:1.5px 4px;
+}
+
+.caret{
+  flex:none;width:6px;height:6px;margin-right:2px;
+  border-right:1.6px solid var(--dim);border-bottom:1.6px solid var(--dim);
+  transform:rotate(-45deg);transition:transform var(--dur) var(--ease),border-color 160ms;
+}
+.card.open .caret{transform:rotate(45deg);border-color:var(--accent)}
+
+/* ---------- 退役确认（在同一行原地换掉 meta） ---------- */
+.cfm{gap:6px}
+.cfm-t{margin-right:auto;font-size:10.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cfm-ok,.cfm-no{
+  flex:none;font:inherit;font-size:10.5px;line-height:1;border-radius:4px;
+  padding:4px 7px;cursor:pointer;background:none;border:1px solid var(--dash);
+  color:var(--dim);transition:color 140ms,border-color 140ms,background 140ms;
+}
+.cfm-ok{color:var(--paused);border-color:var(--paused-line)}
+.cfm-ok:hover{background:var(--paused-soft)}
+.cfm-no:hover{color:var(--fg);border-color:var(--dim)}
+
+/* ---------- 空槽（虚线占位） ---------- */
+.slot-empty{
+  width:100%;margin-top:5px;height:24px;display:flex;align-items:center;justify-content:center;
+  padding:0;border:1px dashed var(--dash);border-radius:var(--r-well);
+  background:none;color:var(--dim2);font:inherit;font-size:12px;
+  cursor:pointer;
+  transition:border-color 150ms,color 150ms,background 150ms;
+}
+.slot-empty:hover{border-color:var(--accent-line);color:var(--fg);background:var(--accent-soft)}
+.slot-empty > span:not(.plus){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.plus{flex:none;font-size:12px;line-height:1;color:var(--dim2)}
+
+/* 主会话空缺：卡片头里的虚线槽（两行，跟实心槽同形） */
+.slot.is-vacant{background:none;border-style:dashed;border-color:var(--dash);box-shadow:none}
+.slot.is-vacant .ph-t{font-size:11.5px;color:var(--dim);white-space:nowrap}
+.join{
+  flex:none;margin-left:auto;font:inherit;font-size:10.5px;line-height:1;
+  letter-spacing:.06em;color:var(--accent);background:var(--accent-soft);
+  border:1px solid var(--accent-line);border-radius:4px;padding:4.5px 8px;cursor:pointer;
+  transition:background 150ms,color 150ms;
+}
+.join:hover{background:var(--accent);color:var(--bg)}
+
+/* ---------- 小节 ---------- */
+.sect{
+  display:flex;align-items:center;gap:7px;margin:11px 0 6px;
+  font-size:10px;letter-spacing:var(--track);color:var(--dim);
+}
+.sect .sq{flex:none;width:1px;height:9px;background:var(--accent-line)}
+.sect .rule{flex:1;height:1px;background:var(--hair)}
+.sect .n{font-family:var(--mono);font-size:9.5px;letter-spacing:0;color:var(--dim)}
+html[data-theme="light"] .sect .sq{display:none}
+
+/* ---------- 展开体 ---------- */
+.body{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--dur) var(--ease)}
+.card.open .body{grid-template-rows:1fr}
+.clip{overflow:hidden;min-height:0}
+.body-in{display:flow-root;padding:0 10px 10px}
+
+/* ---------- 详情（卡片级页脚） ---------- */
+.det{margin-top:10px;border-top:1px solid var(--hair);padding-top:1px}
+.det-btn{
+  display:flex;align-items:center;gap:7px;width:100%;padding:7px 2px;
+  background:none;border:0;font:inherit;font-size:11px;color:var(--dim2);
+  cursor:pointer;text-align:left;transition:color 140ms;
+}
+.det-btn:hover{color:var(--fg)}
+.det-hint{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--dim);letter-spacing:0;font-variant-numeric:tabular-nums}
+.caret2{
+  flex:none;width:5px;height:5px;margin-bottom:2px;
+  border-right:1.3px solid currentColor;border-bottom:1.3px solid currentColor;
+  transform:rotate(45deg);transition:transform var(--dur) var(--ease);
+}
+.det-btn[aria-expanded="true"] .caret2{transform:rotate(225deg)}
+.det-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--dur) var(--ease)}
+.det-body.open{grid-template-rows:1fr}
+.dclip{overflow:hidden;min-height:0}
+.din{padding:1px 0 5px}
+.d-label{
+  display:flex;align-items:center;gap:7px;margin:9px 0 3px;
+  font-size:9.5px;letter-spacing:var(--track);color:var(--dim);
+}
+.d-label .rule{flex:1;height:1px;background:var(--hair)}
+.hrow{display:flex;align-items:center;gap:8px;padding:4px 2px;min-width:0}
+.hrow .lab{min-width:0}
+.hrow .nm{font-size:11.5px;font-weight:500;color:var(--dim)}
+.hrow .kind{font-size:10.5px;color:var(--dim2)}
+.hrow .hnote{margin-left:auto;font-size:10px;color:var(--dim);white-space:nowrap;flex:none}
+.empty-line{padding:3px 2px 2px;font-size:10.5px;color:var(--dim)}
+
+.rec{
+  display:flex;align-items:center;gap:8px;padding:5px 3px;border-radius:5px;
+  cursor:pointer;text-decoration:none;transition:background 140ms;
+}
+.rec:hover{background:var(--well)}
+.rec-name{flex:none;font-size:12px;font-weight:700;color:var(--fg-strong);text-shadow:var(--emboss)}
+.rec-path{
+  flex:1;min-width:0;font-family:var(--mono);font-size:9.5px;color:var(--dim);
+  text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.copy{flex:none;opacity:.4;transition:opacity 140ms;display:inline-flex}
+.copy svg{width:13px;height:13px;display:block;stroke:currentColor;fill:none;
+  stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.rec:hover .copy{opacity:.95}
+
+/* ---------- 回执（一行，无标签） ---------- */
+.rcs:empty{display:none}
+.rc{
+  display:flex;align-items:center;gap:7px;margin-top:9px;padding-top:6px;
+  border-top:1px solid var(--hair);font-size:11px;color:var(--dim2);
+  animation:rcIn 180ms var(--ease) both;
+}
+.rc+.rc{margin-top:3px;padding-top:0;border-top:0}
+.rc .ok{flex:none;font-size:11px;color:var(--accent)}
+.rc .ok.warn{color:var(--paused)}
+.rc .rt{flex:none;font-family:var(--mono);font-size:9.5px;color:var(--dim2);font-variant-numeric:tabular-nums}
+.rc .txt{min-width:0;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc .cp{
+  margin-left:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;
+  width:20px;height:18px;padding:0;border:0;border-radius:4px;background:none;
+  color:var(--dim2);cursor:pointer;opacity:.6;transition:opacity 140ms,color 140ms,background 140ms;
+}
+.rc .cp:hover,.rc .cp:focus-visible{opacity:1;color:var(--fg);background:var(--well);outline:none}
+.rc .cp svg{width:12px;height:12px;display:block;stroke:currentColor;fill:none;
+  stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+@keyframes rcIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+
+/* ---------- 悬浮提示（JS 定位，避免被裁切） ---------- */
+.tipbox{
+  position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;
+  padding:5px 8px;background:var(--card);border:1px solid var(--line2);
+  border-radius:5px;box-shadow:var(--shadow);pointer-events:none;white-space:nowrap;
+}
+.tipbox[hidden]{display:none}
+.tipbox b{font-size:11.5px;font-weight:500;color:var(--fg);letter-spacing:.02em}
+.tipbox code{font-family:var(--mono);font-size:9.5px;color:var(--dim)}
+
+/* 卡片重绘时不要重放动画 */
+.instant .body,.instant .det-body,.instant .rc,.instant .caret,.instant .caret2{
+  transition:none!important;animation:none!important;
+}
+
+
+html[data-theme="light"] .blk-hd{padding-bottom:9px;border-bottom:1px solid var(--hair);margin-bottom:4px}
+
+@media (max-width:380px){
+  .bar{gap:6px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition-duration:1ms !important;animation-duration:1ms !important}
+}
+
+/* 映射：把 --c-* 落到页面真正使用的变量上（放在 <style> 末尾，才压得住上面的值） */
+html[data-theme="dark"],html[data-theme="light"]{
+  --bg:var(--c-canvas);
+  --card:var(--c-card);
+  --slot:var(--c-chip);
+  --slot-main:var(--c-chip-main);
+  --glass:var(--c-glass);
+}
+</style>
+<style>
+/* ============================================================================
+   ★ 颜色入口（只改这一段）★  —— 与 v9-tokens.css 顶部同名的一段保持一致
+   --c-canvas   画布 / 舞台底色
+   --c-navbar   顶部工具条（导航栏）底色
+   --c-card     面板卡片・暗档（详情卡、筛选卡、筛选标题卡）
+   --c-chip     卡内按钮・亮档（实体/状态/证据/图例 这些 chip）
+   --c-chip-main 卡内按钮・主档（hover / 强调）
+   --c-glass    半透明浮层底色
+   ========================================================================== */
+:root{
+  --c-canvas:#161a1c;
+  --c-navbar:#161a1c;
+  --c-card:#262b29;
+  --c-chip:#3c4440;
+  --c-chip-main:#454e49;
+  --c-glass:rgba(10,13,12,.64);
+}
+html[data-theme="light"]{
+  --c-canvas:#faf6ee;
+  --c-navbar:#faf6ee;
+  --c-card:#faf5eb;
+  --c-chip:#fffdf9;
+  --c-chip-main:#fffefb;
+  --c-glass:rgba(250,246,238,.62);
+}
+
+/* ============================================================
+   会话协作空间 · 统一视觉基线（合并稿增量，只两样）
+   ① A 的状态语言：页首一行层级总览 + 四态计数条 + 统一状态徽章
+   ② B 的拓扑：主会话垂下一条竖线，域会话从左缘短横线接入（正交折线，纯 CSS）
+   ============================================================ */
+
+/* ---------- 页首：层级总览（一行字，不做大图） ---------- */
+.topo-line{
+  display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;
+  margin:0 2px 9px;font-size:11px;line-height:1.6;color:var(--dim2);
+}
+.topo-line b{flex:none;font-weight:600;letter-spacing:.02em;color:var(--fg)}
+.topo-line b i{font-style:normal;margin:0 4px;color:var(--dim2)}
+.topo-line span{flex:1 0 100%;min-width:0;color:var(--dim2)}
+
+/* ---------- 四态计数条：数字大字等宽，每个词各带一个色点 ---------- */
+.stat{
+  display:flex;align-items:baseline;flex-wrap:wrap;row-gap:4px;
+  margin:0 2px 10px;font-size:11px;line-height:1.4;color:var(--dim);
+}
+.stat-i{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+.stat-i + .stat-i::before{content:"·";margin:0 6px;color:var(--line2)}
+.stat-i b{
+  font-family:var(--mono);font-size:16px;font-weight:600;line-height:1;
+  letter-spacing:-.01em;color:var(--fg);font-variant-numeric:tabular-nums;
+}
+html[data-theme="light"] .stat-i b{color:var(--accent)}
+.sd{flex:none;align-self:center;width:8px;height:8px;border-radius:50%}
+.sd-on{background:var(--on)}
+.sd-pause{background:transparent;border:1.5px solid var(--paused)}
+.sd-empty{background:transparent;border:1px dashed var(--dim2)}
+.sd-ret{background:var(--retired)}
+
+/* ---------- 统一状态徽章（替换原「已暂停」小片；永不换行） ---------- */
+.st{
+  display:inline-flex;align-items:center;gap:4px;flex:none;
+  font-size:9.5px;line-height:1.55;letter-spacing:.02em;
+  padding:0 4px;border:1px solid var(--hair);border-radius:3px;
+  background:transparent;color:var(--dim);white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.st::before{content:"";flex:none;width:4px;height:4px;border-radius:50%;background:currentColor}
+.st-on{color:var(--on);border-color:var(--accent-line)}
+.st-paused{color:var(--paused);border-color:var(--paused-line)}
+.st-off{color:var(--off);border-color:var(--hair2)}
+.st-empty{color:var(--dim);border-style:dashed;border-color:var(--dash)}
+.st-empty::before{background:transparent;border:1px dashed currentColor;width:3px;height:3px}
+.st-ret{color:var(--retired);border-style:dashed;border-color:var(--hair)}
+.st-ret::before{background:transparent;border:1px dashed currentColor;width:3px;height:3px}
+
+/* ---------- 拓扑：主会话 → 域会话（一条母线 + 每个节点一段短横线） ---------- */
+.tree{position:relative;padding-left:26px}
+/* 母线：2px，从卡片头下沿（＝卡片体上缘）起，止于最后一个节点（＋ 空槽）中心 */
+.tree::before{
+  content:"";position:absolute;left:8px;top:-11px;bottom:12px;width:2px;
+  background:var(--conn);pointer-events:none;
+}
+.tnode{position:relative;margin-top:6px}
+.sect + .tnode{margin-top:0}
+/* 短横线：母线 → 节点左缘（2px，与母线同粗；-18 + 18 = 从 x=8 接到节点边 x=26） */
+.tnode::after{
+  content:"";position:absolute;left:-18px;top:calc(50% - 1px);width:18px;height:2px;
+  background:var(--conn);pointer-events:none;
+}
+/* 空槽的支线用虚线 */
+.tnode.is-empty::after{background:none;border-top:2px dashed var(--conn);height:0}
+.tnode .slot-empty{margin-top:0}
+.tnode .slot + .slot{margin-top:6px}
+</style>
+<style>
+
+/* ===== hub：两块平级面板（会话状态 / 会话协作空间），各自标题行与滚动区 ===== */
+.bar{display:none!important}
+body{margin:0;overflow-x:hidden}
+.topbar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--hair2);flex-wrap:wrap}
+.topbar b{font-size:14px;letter-spacing:.02em;color:var(--fg-strong);text-shadow:var(--emboss)}
+.topbar .sp{flex:1 1 auto}
+.src{font-family:var(--mono);font-size:10px;color:var(--dim2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38vw}
+.src.bad{color:var(--paused)}
+
+.panes{
+  display:grid;grid-template-columns:var(--left,1fr) 8px minmax(0,1fr);
+  height:calc(100vh - 53px);min-height:520px;padding:14px 14px 14px 14px;box-sizing:border-box;
+}
+.pane{
+  position:relative;isolation:isolate;display:flex;flex-direction:column;min-width:0;min-height:0;
+  background-color:var(--bg);border:1px solid var(--hair2);   /* 与右栏 iframe 的画布底色一致，两块面板看起来才是同一张纸 */
+  border-radius:calc(var(--r-card) + 4px);box-shadow:var(--shadow-panel);
+}
+.pane::after{
+  content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;opacity:var(--noise-op);pointer-events:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+}
+.pane>*{position:relative;z-index:1}
+.pane-hd{
+  display:flex;align-items:center;gap:8px;flex:none;
+  padding:10px 14px;border-bottom:1px solid var(--hair2);min-height:44px;box-sizing:border-box;
+}
+.pane-title{margin:0;font-size:13px;font-weight:600;letter-spacing:var(--track);color:var(--fg);white-space:nowrap}
+.pane-hd .seg{margin-left:2px}
+.pane-hd .grow{flex:1 1 auto}
+.pane-bd{flex:1 1 auto;min-height:0;overflow:auto;padding:14px;position:relative;
+  scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+.pane-bd::-webkit-scrollbar{width:8px}
+.pane-bd::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
+.pane-bd::-webkit-scrollbar-track{background:transparent}
+.pane-bd-flush{padding:0;overflow:hidden;display:flex}
+.pane-bd .draft{position:absolute;inset:0;z-index:0;color:var(--trace);pointer-events:none;overflow:hidden;border-radius:inherit}
+.pane-bd .draft svg{width:100%;height:100%;display:block}
+.pane-bd>*{position:relative;z-index:1}
+.viewframe{flex:1 1 auto;width:100%;height:100%;border:0;background:var(--bg);display:block}
+.split{position:relative;cursor:col-resize;background:transparent;outline:none}
+.split::before{content:"";position:absolute;left:3px;top:14px;bottom:14px;width:2px;border-radius:2px;
+  background:var(--hair);transition:background 140ms}
+.split:hover::before,.split:focus-visible::before,.split.dragging::before{background:var(--accent-line)}
+.toast{
+  position:fixed;left:50%;top:60px;transform:translate(-50%,-6px);z-index:60;
+  background:var(--card);border:1px solid var(--accent-line);border-radius:var(--r-well);
+  padding:6px 11px;font-size:11px;color:var(--fg);box-shadow:var(--shadow-slot);
+  opacity:0;pointer-events:none;transition:opacity 160ms,transform 160ms;max-width:70vw;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.slot.is-sel{box-shadow:var(--shadow-slot-main),inset 0 0 0 2px var(--accent-line)}
+.slot[data-sid]:hover{border-color:var(--accent-line)}
+@media (max-width:900px){
+  .panes{grid-template-columns:minmax(0,1fr);height:auto;min-height:0;padding:12px}
+  .split{display:none}
+  #paneLeft{max-height:56vh}
+  #paneRight{height:78vh;min-height:420px;margin-top:12px}
+  .src{max-width:52vw}
+}
+@media (max-width:640px){
+  .panes{padding:10px}
+  .pane-hd{padding:9px 11px}
+  .pane-bd{padding:11px}
+  #paneRight{height:70vh;min-height:380px}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <b>会话管理</b>
+  <span class="sp"></span>
+  <span class="src" id="srcState">正在读 /api/dsh-domain-bridge/state …</span>
+  <button type="button" class="blk-all" id="btnReload" title="刷新左栏 /state 与右栏当前视图（全局）">刷新</button>
+  <button type="button" class="blk-all" id="btnTheme" title="切换明暗主题（全局，快捷键 T）">明 / 暗</button>
+</header>
+
+<main class="panes">
+  <section class="pane" id="paneLeft">
+    <header class="pane-hd">
+      <h2 class="pane-title">会话状态</h2>
+      <button type="button" class="blk-all" id="hdAll">全部展开</button>
+    </header>
+    <div class="pane-bd">
+      <div class="draft" aria-hidden="true">
+<svg viewBox="0 0 360 980" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <pattern id="hatch45" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M 0 0 V 7" stroke="currentColor" stroke-width=".7" opacity=".55"/>
+    </pattern>
+  </defs>
+  <g fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="butt">
+    <!-- 0. 四角套准线 -->
+    <g opacity=".14">
+      <path d="M 2 10 V 2 H 10"/>
+      <path d="M 350 2 H 358 V 10"/>
+      <path d="M 2 970 H 10 V 978"/>
+      <path d="M 350 978 H 358 V 970"/>
+    </g>
+
+    <!-- 1. 两条竖向轴线（x=32 / x=328）：整张图的基准，圆弧与尺寸都挂在它们上 -->
+    <g opacity=".16">
+      <path d="M 32 96 V 913" stroke-dasharray="22 4 5 4" stroke-width=".8"/>
+      <path d="M 328 96 V 913" stroke-dasharray="22 4 5 4" stroke-width=".8"/>
+    </g>
+
+    <!-- 2. 基准 A（右上：x=328 × y=146），同心构造弧 -->
+    <g opacity=".20">
+      <circle cx="328" cy="146" r="24"/>
+      <circle cx="328" cy="146" r="40"/>
+      <path d="M 328 96 V 196" stroke-dasharray="16 4 4 4" stroke-width=".7"/>
+      <path d="M 268 146 H 348" stroke-dasharray="16 4 4 4" stroke-width=".7"/>
+      <circle cx="328" cy="146" r="1.6"/>
+    </g>
+    <g opacity=".28">
+      <circle cx="328" cy="146" r="10"/>
+      <path d="M 319 153 L 292 170" stroke-width=".7"/>
+      <circle cx="291" cy="171" r="1.5" fill="currentColor" stroke="none"/>
+      <text x="328" y="149.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-family="ui-monospace, Cascadia Mono, Consolas, monospace">A</text>
+    </g>
+
+    <!-- 3. 基准 B（左下：x=32 × y=820），同一套制图语言 -->
+    <g opacity=".18">
+      <circle cx="32" cy="820" r="24"/>
+      <circle cx="32" cy="820" r="40"/>
+      <circle cx="32" cy="820" r="1.6"/>
+      <text x="32" y="823.5" font-size="8" text-anchor="middle" fill="currentColor" stroke="none" font-family="ui-monospace, Cascadia Mono, Consolas, monospace">B</text>
+    </g>
+
+    <!-- 4. 底部尺寸线：两端界标落在两条轴线上（x=32 / x=328） -->
+    <g opacity=".18">
+      <path d="M 32 900 v 18 M 328 900 v 18"/>
+      <path d="M 40 913 H 320"/>
+      <path d="M 48 913 l 10 -3.2 v 6.4 Z" fill="currentColor" stroke="none"/>
+      <path d="M 312 913 l -10 -3.2 v 6.4 Z" fill="currentColor" stroke="none"/>
+    </g>
+
+    <!-- 5. 左缘细剖面带：只占左边距 -->
+    <g opacity=".15">
+      <rect x="0" y="250" width="11" height="190" fill="url(#hatch45)"/>
+      <path d="M 11 250 V 440"/>
+    </g>
+
+    <!-- 6. 右下角剖面线带 -->
+    <g opacity=".14">
+      <rect x="268" y="940" width="76" height="30" fill="url(#hatch45)"/>
+      <rect x="268" y="940" width="76" height="30"/>
+    </g>
+  </g>
+</svg>
+</div>
+<div class="scale" aria-hidden="true"></div>
+      <p class="topo-line"><b>体系 <i>—</i> 项目 <i>—</i> 域</b></p>
+      <div class="stat" aria-live="polite" aria-label="状态概览">
+        <span class="stat-i" title="在岗：在线且未被暂停的会话（按 sessionId 去重）"><i class="sd sd-on"></i><span>在岗</span><b id="c-on">1</b></span>
+        <span class="stat-i" title="已暂停（可恢复）：/state.sessions[].paused=true，可用 /resume 抬起；暂停期间发来的消息会入队。history 里同一会话的留痕也只算暂停，不算退役。"><i class="sd sd-pause"></i><span>已暂停</span><b id="c-pause">1</b></span>
+        <span class="stat-i" title="空缺：主会话位置空着，还没登记"><i class="sd sd-empty"></i><span>空缺</span><b id="c-empty">2</b></span>
+        <span class="stat-i" title="退役（终局）：只算 /state.history[] 里 sessionId 已不在 sessions[] 的留痕（注册已撤、域已释放）。归属优先级：域声明 > 项目主 > 体系主 > 体系兜底；同一 sessionId 只出现一次。"><i class="sd sd-ret"></i><span>退役</span><b id="c-ret">2</b></span>
+      </div>
+      <div id="cards"></div>
+    </div>
+  </section>
+
+  <div class="split" id="split" role="separator" aria-orientation="vertical" tabindex="0" title="拖动调整两栏宽度；双击复位为等宽"></div>
+
+  <section class="pane" id="paneRight">
+    <header class="pane-hd">
+      <h2 class="pane-title">会话协作空间</h2>
+      <div class="seg" role="group" aria-label="空间视图">
+        <button type="button" data-view="topology" aria-pressed="true" title="体系·项目·域·会话拓扑（分层堆叠）">拓扑图</button>
+        <button type="button" data-view="network" aria-pressed="false" title="机制·功能·文件三维网络">三维网络</button>
+      </div>
+      <span class="grow"></span>
+    </header>
+    <div class="pane-bd pane-bd-flush">
+      <iframe id="spaceFrame" class="viewframe" title="会话协作空间：拓扑图 / 三维网络"></iframe>
+    </div>
+  </section>
+  <div class="toast" id="toast"></div>
+</main>
+
+<div id="tip" class="tipbox" role="tooltip" hidden><b></b><code></code></div>
+
+<script>
+/* ===== 左栏：v9「会话管理入口」原样（数据改成 /state 映射，动作只读） ===== */
+let DATA = [];
+/* ------------------------------------------------------------------
+   停用台账（唯一口径）：由第二段胶水里的 mapState 算好，卡片渲染与顶部四个
+   数字都只读它。顶部计数**不再从卡片上做加法**——同一会话被多卡计入会让
+   「退役」虚高。判据全部来自 /state 的结构化字段，不读 note 文本：
+     · 已暂停 = /state.sessions[] 里 paused === true（配合 pausedScopes /
+                pausedByScopes；可被 /resume 抬起，不是终局）
+     · 已退役 = /state.history[] 里 sessionId **不再**出现在 sessions[] 的那批
+                （注册已撤 / 域已释放的终局留痕）
+     · history 行若 sessionId 仍在上册 ⇒ 那只是 session 级暂停留痕，
+                记「已暂停」，绝不记「已退役」；两者互不吸收
+     · 归属优先级：域声明 > 项目主 > 体系主 > 体系兜底；一个 sessionId 全局只出现一次
+   ------------------------------------------------------------------ */
+let LEDGER = { paused: new Set(), rows: [], counts: { on: 0, paused: 0, retired: 0 } };
+const RULE_TEXT = '口径：已暂停＝/state.sessions[].paused=true（可用 /resume 恢复）；已退役＝history 里 sessionId 已不在 sessions[] 的终局留痕；history 行若仍在上册则记暂停、不记退役。归属优先级：域声明 > 项目主 > 体系主 > 体系兜底，同一 sessionId 只出现一次。';
+/* ============================================================
+   图标
+   ============================================================ */
+const ICON = {
+  /* 交接 = 双向交换（替换在任），不是「进入」 */
+  handoff:'<path d="M3 4.4h7.4"/><path d="M8.6 2.5l1.9 1.9-1.9 1.9"/><path d="M11 9.6H3.6"/><path d="M5.4 7.7l-1.9 1.9 1.9 1.9"/>',
+  pause:'<path d="M4.9 3.2v7.6"/><path d="M9.1 3.2v7.6"/>',
+  play:'<path d="M4.7 2.9l6.2 4.1-6.2 4.1z" fill="currentColor" stroke="none"/>',
+  /* 退役 = 走出门（下线），不是「返回」 */
+  retire:'<path d="M8.4 2.6H4.4a1.2 1.2 0 0 0-1.2 1.2v6.4a1.2 1.2 0 0 0 1.2 1.2h4"/><path d="M7 7h4.4"/><path d="M9.6 5.2 11.4 7l-1.8 1.8"/>',
+  copy:'<rect x="5" y="2.6" width="6" height="6.6" rx="1.2"/><path d="M3.2 5.4v5a1.4 1.4 0 0 0 1.4 1.4h4.6"/>'
+};
+
+/* ============================================================
+   工具
+   ============================================================ */
+const $  = (s, r=document) => r.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad2 = n => String(n).padStart(2,'0');
+function nowHM(){ const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+function todayMD(){ const d = new Date(); return pad2(d.getMonth()+1) + '-' + pad2(d.getDate()); }
+
+/* ============================================================
+   模板
+   ============================================================ */
+function labHtml(kind, name, extraClass){
+  return `<span class="lab ${extraClass || ''}"><span class="kind">【${esc(kind)}】</span><b class="nm">${esc(name)}</b></span>`;
+}
+
+function actsHtml(s){
+  const paused = s.state === 'paused';
+  const toggleCmd = (paused ? '/resume' : '/pause') + ' session ' + s.sid;
+  return `<span class="acts">
+      <button type="button" class="act" data-act="handoff"
+              data-tip="交接给新会话（替换在任）" data-cmd="${esc('/handoff ' + s.domain)}"
+              aria-label="交接给新会话">
+        <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.handoff}</svg>
+      </button>
+      <button type="button" class="act ${paused ? 'is-resume' : ''}" data-act="toggle"
+              data-tip="${paused ? '恢复此会话' : '暂停此会话'}" data-cmd="${esc(toggleCmd)}"
+              aria-label="${paused ? '恢复此会话' : '暂停此会话'}">
+        <svg viewBox="0 0 14 14" aria-hidden="true">${paused ? ICON.play : ICON.pause}</svg>
+      </button>
+      <button type="button" class="act" data-act="retire"
+              data-tip="退役（终局）：复制 /retire，到该会话自己的窗口执行" data-cmd="/retire"
+              aria-label="复制 /retire（到该会话自己的窗口执行）">
+        <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.retire}</svg>
+      </button>
+    </span>`;
+}
+
+/* 统一状态语言：一行徽章，色点 + 文字，颜色只做点缀 */
+function stateOf(s){
+  if (!s) return { k:'empty', t:'空缺' };
+  if (s.state === 'on')     return { k:'on',     t:'在线·活动' };
+  if (s.state === 'paused') return { k:'paused', t:'已暂停' };
+  return { k:'off', t:'离线' };
+}
+
+function metaHtml(s){
+  if (s.confirm){
+    return `<div class="slot-meta cfm">
+        <span class="cfm-t">退役后不释放域声明</span>
+        <button type="button" class="cfm-ok" data-act="retire-ok" data-sid="${s.sid}">确认</button>
+        <button type="button" class="cfm-no" data-act="retire-no" data-sid="${s.sid}">取消</button>
+      </div>`;
+  }
+  const st = stateOf(s);
+  return `<div class="slot-meta">
+      <span class="m-model" title="${esc(s.model)}">${esc(s.model)}</span>
+      <i class="dotsep"></i>
+      <span class="m-time">${esc(s.last)}</span>
+      <span class="meta-r">
+        ${s.unread ? `<span class="unread">未读 ${s.unread}</span>` : ''}
+        <span class="st st-${st.k}">${st.t}</span>
+      </span>
+    </div>`;
+}
+
+function slotHtml(c, s){
+  return `<div class="slot ${s.main ? 'is-main' : ''}" data-sid="${s.sid}" data-state="${s.state}">
+      <div class="slot-top">
+        ${s.main ? '<i class="caret" aria-hidden="true"></i>' : ''}
+        <i class="dot ${s.state}"></i>
+        ${labHtml(s.kind, s.name)}
+        ${actsHtml(s)}
+      </div>
+      ${metaHtml(s)}
+    </div>`;
+}
+
+function vacantHtml(c){
+  const note = c.domains.length ? '主会话空缺 · 没有在任记录人' : '从未接入 · 目录里有 PROJECT.md';
+  return `<div class="slot is-vacant">
+      <div class="slot-top">
+        <i class="caret" aria-hidden="true"></i>
+        ${labHtml(c.kind, c.name)}
+        <button type="button" class="join" data-act="adopt"
+                data-cmd="${esc(c.adopt.cmd)}" data-kind="${c.adopt.kind}"
+                data-text="${esc(c.adopt.text)}"
+                data-tip="登记并建主会话" aria-label="登记并建主会话">接入</button>
+      </div>
+      <div class="slot-meta">
+        <span class="st st-empty">空缺</span>
+        <span class="m-time">${note}</span>
+      </div>
+    </div>`;
+}
+
+/* 域会话不再平铺成列：挂在主会话垂下的竖线上，每个节点一段短横线接入 */
+function domainsSection(c){
+  const kids = c.domains.map(s => `<div class="tnode">${slotHtml(c, s)}</div>`).join('');
+  return `<div class="tree">
+      <div class="sect"><span>域会话</span><span class="n">${c.domains.length}</span><i class="rule"></i></div>
+      ${kids}
+      <div class="tnode is-empty">
+        <button type="button" class="slot-empty" data-act="register"
+                data-cmd="${esc(c.joinHint)}" data-text="需先给域名"
+                data-tip="放入一个新域会话" aria-label="放入一个新域会话">
+          <span class="plus">＋</span><span>新域会话</span>
+        </button>
+      </div>
+    </div>`;
+}
+
+function detailHtml(c){
+  /* 每行的「已暂停 / 已退役」来自结构化字段（row.paused，见 mapState 台账），
+     不看 note 文本：暂停（可恢复）与退役（终局）是两种状态、两种样式。 */
+  const hist = c.retired.length
+    ? c.retired.map(r => `<div class="hrow" title="${esc(r.sid)}">
+          ${labHtml(r.kind, r.name, 'dim')}
+          <span class="st ${r.paused ? 'st-paused' : 'st-ret'}">${r.paused ? '已暂停 · 可恢复' : '已退役'}</span>
+          <span class="hnote">${esc(r.at || '')}</span>
+        </div>`).join('')
+    : `<div class="empty-line">暂无历史会话</div>`;
+  const recs = c.records.length
+    ? c.records.map(r => `<div class="rec" role="button" tabindex="0" data-path="${esc(r.path)}">
+          <span class="rec-name">${esc(r.label)}</span>
+          <span class="rec-path">${esc(r.path)}</span>
+          <span class="copy"><svg viewBox="0 0 14 14" aria-hidden="true">${ICON.copy}</svg></span>
+        </div>`).join('')
+    : `<div class="empty-line">暂无记录</div>`;
+  return `<div class="det">
+      <button type="button" class="det-btn" aria-expanded="${c.detailOpen ? 'true' : 'false'}">
+        <span>详情</span>
+        <span class="det-hint">历史 ${c.retired.length} · 记录 ${c.records.length}</span>
+        <i class="caret2"></i>
+      </button>
+      <div class="det-body ${c.detailOpen ? 'open' : ''}"><div class="dclip"><div class="din">
+        <div class="d-label" title="${esc(RULE_TEXT)}"><span>历史会话</span><i class="rule"></i></div>
+        ${hist}
+        <div class="d-label"><span>记录</span><i class="rule"></i></div>
+        ${recs}
+      </div></div></div>
+    </div>`;
+}
+
+function receiptsHtml(c){
+  if (!c.receipts.length) return '<div class="rcs"></div>';
+  return `<div class="rcs">${c.receipts.map(r => `
+      <div class="rc">
+        <span class="ok ${r.kind === 'warn' ? 'warn' : ''}">${r.kind === 'warn' ? '⚠' : '✓'}</span>
+        <span class="rt">${esc(r.time)}</span>
+        <span class="txt">${esc(r.text)}</span>
+        <button type="button" class="cp" data-cmd="${esc(r.cmd)}" data-tip="复制命令" aria-label="复制命令">
+          <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.copy}</svg>
+        </button>
+      </div>`).join('')}</div>`;
+}
+
+function cardHtml(c){
+  const head = c.main ? slotHtml(c, c.main) : vacantHtml(c);
+  const hasDetail = c.retired.length || c.records.length;
+  return `<section class="card ${c.kind === '体系' ? 'is-sys' : ''} ${c.open ? 'open' : ''}" data-id="${esc(c.id)}">
+      <div class="hd" role="button" tabindex="0" aria-expanded="${c.open ? 'true' : 'false'}">
+        ${head}
+      </div>
+      <div class="body"><div class="clip"><div class="body-in">
+        ${domainsSection(c)}
+        ${hasDetail ? detailHtml(c) : ''}
+        ${receiptsHtml(c)}
+      </div></div></div>
+    </section>`;
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+/* 四态计数：**唯一口径**＝LEDGER（mapState 里按 sessionId 去重算好）。
+   以前这里 ret += c.retired.length（各卡相加）——同一会话被两张卡计入就重复计数，
+   顶部「退役」于是和体系卡「历史」、右栏拓扑对不上。现在一律读台账，不再做加法。 */
+function statCounts(){
+  const empty = DATA.filter(c => !c.main).length;   /* 主会话空缺的卡片数 */
+  return {
+    on: LEDGER.counts.on,
+    paused: LEDGER.counts.paused,
+    empty,
+    ret: LEDGER.counts.retired,
+  };
+}
+
+function paintStat(){
+  const n = statCounts();
+  $('#c-on').textContent = n.on;
+  $('#c-pause').textContent = n.paused;
+  $('#c-empty').textContent = n.empty;
+  $('#c-ret').textContent = n.ret;
+}
+
+function paintAll(){
+  $('#cards').innerHTML = DATA.map(cardHtml).join('');
+  syncAllLabel();
+  paintStat();
+}
+
+function refreshCard(id){
+  const c = DATA.find(x => x.id === id);
+  const old = document.querySelector('.card[data-id="' + id + '"]');
+  if (!c || !old) return;
+  const box = document.createElement('div');
+  box.innerHTML = cardHtml(c);
+  const next = box.firstElementChild;
+  next.classList.add('instant');
+  old.replaceWith(next);
+  requestAnimationFrame(() => requestAnimationFrame(() => next.classList.remove('instant')));
+  paintStat();
+}
+
+function syncAllLabel(){
+  const allOpen = DATA.every(c => c.open);
+  $('#hdAll').textContent = allOpen ? '全部折叠' : '全部展开';
+}
+
+function pushReceipt(c, kind, text, cmd){
+  c.receipts.push({ kind, text, time: nowHM(), cmd });
+  while (c.receipts.length > 2) c.receipts.shift();
+}
+
+function findSession(c, sid){
+  return [c.main].concat(c.domains).filter(Boolean).find(x => x.sid === sid);
+}
+
+
+function doAction(el){
+  const cardEl = el.closest('.card');
+  const c = cardEl ? DATA.find(x => x.id === cardEl.dataset.id) : null;
+  if (!c) return;
+  const act = el.dataset.act || '';
+  const cmd = el.dataset.cmd || '';
+  if (act === 'retire'){
+    /* 复制的一律是宿主真有的斜杠命令：/retire 只能由会话自己执行 ⇒ 文案必须说清去哪执行。 */
+    const rc = cmd || '/retire';
+    copyText(rc).then(ok => { pushReceipt(c, ok ? 'ok' : 'warn', ok ? '只读：/retire 已复制，到该会话自己的窗口执行' : '复制失败', rc); refreshCard(c.id); });
+    return;
+  }
+  if (cmd){
+    copyText(cmd).then(ok => { pushReceipt(c, ok ? 'ok' : 'warn', ok ? '只读：命令已复制，未执行' : '复制失败', cmd); refreshCard(c.id); });
+  } else {
+    pushReceipt(c, 'ok', '只读：这里不执行动作', '');
+    refreshCard(c.id);
+  }
+}
+
+/* ============================================================
+   悬浮提示（固定层）
+   ============================================================ */
+const tipEl = $('#tip');
+function showTip(src){
+  const label = src.dataset.tip;
+  const cmd = src.dataset.cmd || src.dataset.cmd2;
+  if (!label) return;
+  tipEl.querySelector('b').textContent = label;
+  tipEl.querySelector('code').textContent = cmd || '';
+  tipEl.hidden = false;
+  const r = src.getBoundingClientRect();
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+  if (src.classList.contains('blk-title')){
+    /* 标题说明：放到标题下方，不遮住标题本身 */
+    tipEl.style.left = Math.max(6, Math.min(r.left, window.innerWidth - tw - 6)) + 'px';
+    tipEl.style.top = (r.bottom + 7) + 'px';
+    return;
+  }
+  let left = r.left - tw - 9;
+  if (left < 6) left = Math.min(r.right + 9, window.innerWidth - tw - 6);
+  let top = r.top + r.height / 2 - th / 2;
+  top = Math.max(6, Math.min(top, window.innerHeight - th - 6));
+  tipEl.style.left = left + 'px';
+  tipEl.style.top = top + 'px';
+}
+function hideTip(){ tipEl.hidden = true; }
+
+/* ============================================================
+   事件
+   ============================================================ */
+$('#cards').addEventListener('click', e => {
+  const cp = e.target.closest('.cp');
+  if (cp){ copyText(cp.dataset.cmd).then(ok => { if (ok) cp.style.color = 'var(--accent)'; }); return; }
+
+  const actEl = e.target.closest('[data-act]');
+  if (actEl){ doAction(actEl); return; }
+
+  const rec = e.target.closest('.rec');
+  if (rec){
+    copyText(rec.dataset.path).then(ok => {
+      const p = $('.rec-path', rec);
+      const old = p.textContent;
+      p.textContent = ok ? '已复制路径' : '复制失败';
+      if (ok) p.style.color = 'var(--accent)';
+      setTimeout(() => { p.textContent = old; p.style.color = ''; }, 1100);
+    });
+    return;
+  }
+
+  const detBtn = e.target.closest('.det-btn');
+  if (detBtn){
+    const cardEl = detBtn.closest('.card');
+    const c = DATA.find(x => x.id === cardEl.dataset.id);
+    c.detailOpen = !c.detailOpen;
+    cardEl.querySelector('.det-body').classList.toggle('open', c.detailOpen);
+    detBtn.setAttribute('aria-expanded', String(c.detailOpen));
+    return;
+  }
+
+  const hd = e.target.closest('.hd');
+  if (hd){
+    const cardEl = hd.closest('.card');
+    const c = DATA.find(x => x.id === cardEl.dataset.id);
+    c.open = !c.open;
+    cardEl.classList.toggle('open', c.open);
+    hd.setAttribute('aria-expanded', String(c.open));
+    syncAllLabel();
+  }
+});
+
+$('#cards').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const t = e.target;
+  if (t.classList.contains('hd')){ e.preventDefault(); t.click(); }
+  else if (t.classList.contains('rec')){ e.preventDefault(); t.click(); }
+});
+
+$('#cards').addEventListener('pointerover', e => {
+  const src = e.target.closest('.act, .cp, .join, .slot-empty');
+  if (src) showTip(src);
+});
+$('#cards').addEventListener('pointerout', e => {
+  const src = e.target.closest('.act, .cp, .join, .slot-empty');
+  if (src && !src.contains(e.relatedTarget)) hideTip();
+});
+$('#cards').addEventListener('focusin', e => {
+  const src = e.target.closest('.act, .cp, .join, .slot-empty');
+  if (src) showTip(src);
+});
+$('#cards').addEventListener('focusout', hideTip);
+/* 标题上的悬浮说明：走同一套固定层提示，不用原生 title */
+const titleEl = $('.blk-title');
+if (titleEl && titleEl.dataset.tip){
+  titleEl.addEventListener('pointerenter', () => showTip(titleEl));
+  titleEl.addEventListener('pointerleave', hideTip);
+  titleEl.style.cursor = 'help';
+}
+window.addEventListener('scroll', hideTip, { passive: true });
+
+$('#hdAll').addEventListener('click', () => {
+  const target = !DATA.every(c => c.open);
+  DATA.forEach(c => { c.open = target; });
+  document.querySelectorAll('.card').forEach(el => {
+    el.classList.toggle('open', target);
+    el.querySelector('.hd').setAttribute('aria-expanded', String(target));
+  });
+  syncAllLabel();
+});
+
+async function copyText(t){
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+    return ok;
+  }
+}
+/* ============================================================
+   草图参数
+   ============================================================ */
+function setWidth(w){
+  document.documentElement.style.setProperty('--w', w + 'px');
+  document.querySelectorAll('[data-w]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.w === String(w))));
+}
+function setTheme(t){
+  document.documentElement.dataset.theme = t;
+  document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
+}
+document.querySelector('[data-w="360"]').parentElement.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) setWidth(b.dataset.w);
+});
+document.querySelector('[data-t="dark"]').parentElement.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) setTheme(b.dataset.t);
+});
+</script>
+<script>
+/* hub 胶水：全局主题/刷新 + 右侧「会话协作空间」iframe + 左栏 v9 卡片 ↔ 右栏节点联动
+   依赖 v9 面板脚本的全局：DATA / paintAll / paintStat / setTheme / refreshCard / copyText */
+(function () {
+  'use strict';
+  window.__errors = window.__errors || [];
+  window.addEventListener('error', (e) => window.__errors.push(String((e && e.message) || e)));
+  window.addEventListener('unhandledrejection', (e) => window.__errors.push('reject:' + String((e && e.reason) || '')));
+
+  // 真机侧栏里本页可能是 blob:dsh-app://app/… 文档（宿主把面板沙箱化成 blob）。
+  // blob 文档没有可用的 base 路径 ⇒ 相对/绝对路径 URL 都解析不了（实测报
+  // "Failed to parse URL from /api/dsh-domain-bridge/state"）。所以一律用 location.origin 拼**绝对地址**。
+  const ORIGIN = (() => {
+    try { const o = location.origin; return o && o !== 'null' ? o : 'dsh-app://app'; } catch (e) { return 'dsh-app://app'; }
+  })();
+  const STATE_URL = ORIGIN + '/api/dsh-domain-bridge/state';
+  const VIEW = {
+    topology: ORIGIN + '/api/dsh-domain-bridge/hub/view/topology',
+    network: ORIGIN + '/api/dsh-domain-bridge/hub/view/network',
+  };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let STATE = null, lastOk = 0, loading = false, selNodeId = null, pollTimer = null;
+  let sidMap = new Map();          // 短号 → 节点 id（只认这个，猜不到就不联）
+
+  /* ---------- 主题（全局） ---------- */
+  const q = new URLSearchParams(location.search);
+  let theme = q.get('theme');
+  if (theme !== 'light' && theme !== 'dark') { theme = 'dark'; try { theme = localStorage.getItem('space-theme') || 'dark'; } catch (e) {} }
+  function applyTheme(t) {
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('space-theme', t); } catch (e) {}
+    setTheme(t);
+    const f = document.getElementById('spaceFrame');
+    if (f && f.dataset.view) setFrameSrc(f.dataset.view);   // 主题全局：右栏跟着换
+  }
+
+  /* ---------- 右栏 iframe ---------- */
+  function frameUrl(view) {
+    const t = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    return `${VIEW[view]}?embed=1&panels=none&theme=${t}`;
+  }
+  function setFrameSrc(view) {
+    const f = document.getElementById('spaceFrame');
+    if (!f) return;
+    f.dataset.view = view;
+    f.src = frameUrl(view);
+    syncSeg();
+  }
+  function currentView() {
+    const f = document.getElementById('spaceFrame');
+    const raw = f && f.dataset.view ? f.dataset.view : 'topology';
+    return raw === 'network' ? 'network' : 'topology';
+  }
+
+  /* ---------- 数据 → v9 DATA（左栏）+ sid 映射 ---------- */
+  function relTime(iso) {
+    if (!iso) return '—';
+    const t = new Date(iso).getTime();
+    if (isNaN(t)) return '—';
+    const d = Date.now() - t;
+    if (d < 90 * 1000) return '刚刚';
+    if (d < 3600 * 1000) return Math.round(d / 60000) + ' 分钟前';
+    if (d < 86400 * 1000) return Math.round(d / 3600000) + ' 小时前';
+    return Math.round(d / 86400000) + ' 天前';
+  }
+  const stateOf = (s) => (s ? (s.paused ? 'paused' : s.online ? 'on' : 'off') : 'off');
+  function mapState(st) {
+    const sessions = (st.sessions || []).filter((s) => s && s.id);
+    const systems = (st.systems || []).filter((s) => s && s.id);
+    const projects = (st.projects || []).filter((p) => p && p.name);
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const sys = systems[0] || sessions.find((s) => s.layer === 'system') || null;
+    const hist = (st.history || []).filter((h) => h && h.sessionId);
+    const recs = st.records || {};
+    const so = (kind, name, domain, s, main) => ({
+      kind, name, domain: domain || '',
+      sid: s.short || String(s.id).slice(0, 13), sessionId: s.id,
+      model: s.model || '—', last: relTime(s.lastActivity),
+      state: stateOf(s), unread: s.pending || 0, main: Boolean(main),
+    });
+    const cards = projects.map((p) => {
+      const mainSess = p.isSystem ? sys : sessions.find((s) => s.layer === 'project' && s.project === p.name) || null;
+      const kinds = p.isSystem ? '体系' : '项目';
+      const domains = (p.domains || []).filter((d) => d && d.key).map((d) => {
+        const s = byId.get(d.sessionId) || null;
+        return s ? so('域', d.domain || d.key, d.key, s) : {
+          kind: '域', name: d.domain || d.key, domain: d.key, sid: d.short || '—', sessionId: d.sessionId || null,
+          model: '—', last: relTime(d.since), state: d.paused ? 'paused' : d.online ? 'on' : 'off', unread: d.pending || 0,
+        };
+      });
+      /* 卡归属在下面用**结构化字段**统一算（域声明 > 项目主 > 体系主 > 体系兜底）；
+         这里不再用 note 子串匹配项目名——note 里出现 "test" 就让项目 test 收下退役会话，
+         同一个 sessionId 于是同时挂在体系卡和项目卡上，退役数被重复计。 */
+      const records = p.isSystem
+        ? [['交接包', recs.handoff], ['changelog', recs.changelog], ['projectlog', recs.projectlog]]
+          .filter((x) => x[1]).map(([label, path]) => ({ label, path }))
+        : [];
+      return {
+        id: p.name, kind: kinds, name: p.name,
+        main: mainSess ? so(kinds, p.name, p.isSystem ? (p.system && p.system.key) || '' : '', mainSess, true) : null,
+        domains, joinHint: `/register ${p.name}:<域名>`,
+        adopt: {
+          cmd: `/adopt ${p.name} --dry-run`,
+          kind: p.adoption === 'unregistered' ? 'warn' : 'ok',
+          text: p.adoption === 'unregistered' ? '未接入：目录里有 PROJECT.md，还没登记' : '已接入：' + String(p.adoption || ''),
+        },
+        retired: [], records, open: Boolean(p.isSystem), detailOpen: false, receipts: [],
+      };
+    });
+
+    /* ------------------------------------------------------------------
+       停用台账：一次算清「已暂停 / 已退役」和每张卡该收哪些历史会话。
+       判据全是 /state 的结构化字段，不读 note：
+         · 已暂停 = sessions[].paused === true（配合 pausedScopes / pausedByScopes）
+         · 已退役 = history[] 里 sessionId 已不在 sessions[] 的终局留痕
+         · history 行若 sessionId 仍上册 ⇒ 暂停留痕，只记暂停、不进历史、不算退役
+       归属（每个 sessionId 只落一张卡）：域声明 > 项目主 > 体系主 > 体系兜底
+       ------------------------------------------------------------------ */
+    const sysCardName = (((projects.find((p) => p.isSystem) || projects[0]) || {}).name) || null;
+    const owner = new Map();
+    const claim = (sid, cardName) => {
+      const k = String(sid || '');
+      if (k && cardName && !owner.has(k)) owner.set(k, cardName);
+    };
+    for (const p of projects) for (const d of (p.domains || [])) claim(d && d.sessionId, p.name);
+    for (const p of projects) claim(p.main && p.main.sessionId, p.name);
+    for (const s of systems) claim(s.id, sysCardName);
+
+    const pausedIds = new Set();
+    for (const s of sessions) if (s.paused === true) pausedIds.add(s.id);
+    const slotIds = new Set();
+    for (const c of cards) {
+      if (c.main && c.main.sessionId) slotIds.add(c.main.sessionId);
+      for (const d of c.domains) if (d.sessionId) slotIds.add(d.sessionId);
+    }
+
+    const rows = [];
+    const seenHist = new Set();
+    for (const h of hist) {
+      const sid = String(h.sessionId);
+      if (seenHist.has(sid)) continue;              /* 同一 sessionId 全局只算一次 */
+      seenHist.add(sid);
+      const base = {
+        kind: '会话', name: h.short || sid.slice(0, 13), sid: h.short || sid.slice(0, 13), sessionId: sid,
+        at: String(h.retiredAt || '').slice(5, 10),
+        cardId: owner.get(sid) || sysCardName,
+      };
+      if (byId.has(sid)) {                          /* 仍上册 ⇒ 不是退役，是暂停留痕 */
+        pausedIds.add(sid);
+        if (slotIds.has(sid)) continue;             /* 已作为会话片显示 ⇒ 不重复列进历史 */
+        rows.push({ ...base, paused: true });
+        continue;
+      }
+      rows.push({ ...base, paused: false });
+    }
+
+    LEDGER = {
+      paused: pausedIds,
+      rows,
+      counts: {
+        on: sessions.filter((s) => s.paused !== true && s.online === true).length,
+        paused: pausedIds.size,
+        retired: rows.filter((r) => !r.paused).length,
+      },
+    };
+    for (const c of cards) c.retired = rows.filter((r) => r.cardId === c.id);
+
+    const prev = new Map((DATA || []).map((c) => [c.id, c]));
+    for (const c of cards) {
+      const old = prev.get(c.id);
+      if (old) { c.open = old.open; c.detailOpen = old.detailOpen; c.receipts = old.receipts || []; }
+    }
+    return cards;
+  }
+
+  function rebuildSidMap() {
+    sidMap = new Map();
+    if (!DATA) return;
+    for (const c of DATA) {
+      if (c.main && c.main.sessionId) {
+        sidMap.set(c.main.sid, c.kind === '体系' ? 'session:' + c.main.sessionId : 'session:' + c.main.sessionId);
+      }
+      for (const d of c.domains) if (d.sessionId) sidMap.set(d.sid, 'session:' + d.sessionId);
+    }
+  }
+
+  /* ---------- 轮询（前台 5s / 后台 15s） ---------- */
+  function schedulePoll() {
+    if (pollTimer) clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => { load().finally(schedulePoll); }, document.visibilityState === 'hidden' ? 15000 : 5000);
+  }
+  async function load() {
+    if (loading) return;
+    loading = true;
+    try {
+      const r = await fetch(STATE_URL, { headers: { accept: 'application/json' }, cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (!j || j.ok !== true) throw new Error('state.ok != true');
+      STATE = j; lastOk = Date.now();
+      const src = document.getElementById('srcState');
+      if (src) {
+        const d = new Date(j.generatedAt || Date.now());
+        const p2 = (n) => String(n).padStart(2, '0');
+        src.classList.remove('bad');
+        src.textContent = 'state ' + (isNaN(d) ? '—' : p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds())) + '（本地） · 插件 ' + String(j.plugin || '—').slice(0, 18);
+      }
+      DATA = mapState(j);
+      paintAll();
+      rebuildSidMap();
+      markSelected();
+    } catch (e) {
+      const src = document.getElementById('srcState');
+      const detail = (e && (e.name ? e.name + ': ' + e.message : String(e))) || String(e);
+      try { console.error('[hub] state fetch failed:', detail, location.href); } catch {}
+      if (src) { src.classList.add('bad'); src.textContent = '读不到 /state · 每 5 秒重试'; }
+      if (!STATE) {
+        DATA = []; paintAll();
+        const box = document.getElementById('cards');
+        if (box) box.innerHTML = '<div class="empty-line" style="padding:10px 2px;line-height:1.7">读不到 /api/dsh-domain-bridge/state（' + esc(detail) + '）。本页只读 HTTP 数据，没有数据就显示空态；每 5 秒重试。</div>';
+      }
+    } finally { loading = false; }
+  }
+
+  /* ---------- 只读动作：复制命令（不执行） ---------- */
+  window.doAction = function (el) {
+    const cardEl = el && el.closest ? el.closest('.card') : null;
+    const c = cardEl ? DATA.find((x) => x.id === cardEl.dataset.id) : null;
+    if (!c) return;
+    const act = (el.dataset && el.dataset.act) || '';
+    const cmd = (el.dataset && el.dataset.cmd) || '';
+    if (act === 'retire') {
+      /* 同上一段：只复制宿主命令 /retire，不拼插件内部函数名。 */
+      const rc = cmd || '/retire';
+      copyText(rc).then((ok) => { pushReceipt(c, ok ? 'ok' : 'warn', ok ? '只读：/retire 已复制，到该会话自己的窗口执行' : '复制失败', rc); refreshCard(c.id); });
+      return;
+    }
+    if (cmd) copyText(cmd).then((ok) => { pushReceipt(c, ok ? 'ok' : 'warn', ok ? '只读：命令已复制，未执行' : '复制失败', cmd); refreshCard(c.id); });
+    else { pushReceipt(c, 'ok', '只读：这里不执行动作', ''); refreshCard(c.id); }
+  };
+
+  /* ---------- 联动：左 → 右 ---------- */
+  function frameWin() {
+    const f = document.getElementById('spaceFrame');
+    try { return f && f.contentWindow && f.contentWindow.__space ? f.contentWindow : null; } catch (e) { return null; }
+  }
+  let pendingSel = null;      // 右栏还没就绪时挂起的联动（加载完自动补，不用点第二次）
+  let pendingTimer = 0;
+  function selectInFrame(nodeId) {
+    const w = frameWin();
+    if (!w) return false;
+    try { w.__space.select(nodeId); return true; } catch (e) { return false; }
+  }
+  function flushPendingSel() {
+    if (!pendingSel) return true;
+    if (currentView() !== 'topology') { pendingSel = null; return true; }
+    if (!selectInFrame(pendingSel)) return false;
+    pendingSel = null;
+    clearInterval(pendingTimer);
+    return true;
+  }
+  function selectBySid(sid) {
+    const nodeId = sid ? sidMap.get(sid) : null;
+    if (!nodeId) { toastMsg('右栏找不到这个会话（数据没同步到），不联'); return; }
+    if (currentView() !== 'topology') { toastMsg('当前右栏是三维网络（按机制/文件组织）；切到拓扑图才能按会话定位'); return; }
+    selNodeId = nodeId;
+    markSelected();
+    if (selectInFrame(nodeId)) { pendingSel = null; clearInterval(pendingTimer); return; }
+    // 右栏（iframe）还在加载：挂起，等它起来自己补上
+    pendingSel = nodeId;
+    clearInterval(pendingTimer);
+    let tries = 0;
+    pendingTimer = setInterval(() => {
+      if (flushPendingSel() || ++tries > 40) {
+        clearInterval(pendingTimer);
+        if (pendingSel) { pendingSel = null; toastMsg('右栏一直没就绪：看一下右栏有没有报错'); }
+      }
+    }, 150);
+  }
+  (function hookFrameLoad() {
+    const f = document.getElementById('spaceFrame');
+    if (!f) return;
+    f.addEventListener('load', () => setTimeout(flushPendingSel, 80));
+  })();
+  function markSelected() {
+    document.querySelectorAll('.slot').forEach((el) => {
+      const sid = el.dataset.sid;
+      const id = sid ? sidMap.get(sid) : null;
+      el.classList.toggle('is-sel', Boolean(id && id === selNodeId));
+    });
+  }
+  // 右 → 左：子页面 select() 里 postMessage 回来
+  window.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || d.type !== 'space-select') return;
+    selNodeId = d.id || null;
+    markSelected();
+    if (!selNodeId) return;
+    const el = document.querySelector('.slot.is-sel');
+    if (el) {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      const card = el.closest('.card');
+      if (card && !card.classList.contains('open')) {
+        card.classList.add('open');
+        const hd = card.querySelector('.hd'); if (hd) hd.setAttribute('aria-expanded', 'true');
+        const c = DATA.find((x) => x.id === card.dataset.id); if (c) c.open = true;
+      }
+    }
+  });
+
+  function toastMsg(t) {
+    const box = document.getElementById('toast');
+    if (!box) return;
+    box.textContent = t; box.classList.add('show');
+    clearTimeout(toastMsg._t);
+    toastMsg._t = setTimeout(() => box.classList.remove('show'), 2400);
+  }
+
+  const cardsEl = document.getElementById('cards');
+  if (cardsEl) {
+    cardsEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-act], .cp, .rec, .det-btn, .join, .slot-empty')) return;
+      const slot = e.target.closest('.slot[data-sid]');
+      if (slot) selectBySid(slot.dataset.sid);
+    });
+  }
+
+  /* ---------- 全局按钮 ---------- */
+  const bt = document.getElementById('btnTheme');
+  if (bt) bt.addEventListener('click', () => {
+    applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  });
+  const br = document.getElementById('btnReload');
+  if (br) br.addEventListener('click', () => {
+    const f = document.getElementById('spaceFrame');
+    if (f) setFrameSrc(currentView());
+    load().finally(schedulePoll);
+    toastMsg('已刷新：左栏 /state + 右栏当前视图');
+  });
+  document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setFrameSrc(b.dataset.view)));
+  function syncSeg() {
+    const v = currentView();
+    document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.key === 't' || e.key === 'T') { const b = document.getElementById('btnTheme'); if (b) b.click(); }
+    if (e.key === 'Escape') { selNodeId = null; markSelected(); const w = frameWin(); if (w) try { w.__space.select(null); } catch (err) {} }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load().finally(schedulePoll); else schedulePoll(); });
+
+  /* ---------- 入口 ---------- */
+  setTheme(theme);
+  const view = q.get('view') === 'network' ? 'network' : 'topology';
+  setFrameSrc(view);
+  const bv0 = document.getElementById('btnViewToggle');
+  syncSeg();
+  load().finally(schedulePoll);
+  window.__hub = {
+    get state() { return STATE; }, get data() { return DATA; },
+    sel: () => selNodeId, selectBySid, reload: load, setView: setFrameSrc,
+    view: currentView, errors: () => window.__errors, sidMap: () => sidMap,
+    /* 自检/排障用：顶部四个数字与右上「退役」口径的唯一来源 */
+    ledger: () => ({ counts: { ...LEDGER.counts }, paused: [...LEDGER.paused], rows: LEDGER.rows.map((r) => ({ ...r })) }),
+    counts: () => statCounts(),
+  };
+
+  /* ---------- 两栏等宽，可拖拽调整（双击复位） ---------- */
+  (function splitter() {
+    const panes = document.querySelector('.panes');
+    const split = document.getElementById('split');
+    if (!panes || !split) return;
+    const KEY = 'hub-split-left';
+    const setLeft = (px) => {
+      if (px > 0) panes.style.setProperty('--left', Math.round(px) + 'px');
+      else panes.style.removeProperty('--left');
+    };
+    try { const v = parseInt(localStorage.getItem(KEY) || '', 10); if (v > 0) setLeft(v); } catch (e) {}
+    let dragging = false;
+    const clampPx = (px) => {
+      const w = panes.getBoundingClientRect().width;
+      return Math.max(260, Math.min(w - 268, px));
+    };
+    split.addEventListener('pointerdown', (ev) => {
+      dragging = true; split.classList.add('dragging');
+      try { split.setPointerCapture(ev.pointerId); } catch (e) {}
+      ev.preventDefault();
+    });
+    split.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      const r = panes.getBoundingClientRect();
+      setLeft(clampPx(ev.clientX - r.left - 14));
+    });
+    const stop = () => {
+      if (!dragging) return;
+      dragging = false; split.classList.remove('dragging');
+      const v = parseInt(panes.style.getPropertyValue('--left') || '', 10);
+      try { if (v > 0) localStorage.setItem(KEY, v); } catch (e) {}
+    };
+    split.addEventListener('pointerup', stop);
+    split.addEventListener('pointercancel', stop);
+    split.addEventListener('dblclick', () => { setLeft(0); try { localStorage.removeItem(KEY); } catch (e) {} });
+    split.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      const cur = document.getElementById('paneLeft').getBoundingClientRect().width;
+      setLeft(clampPx(cur + (ev.key === 'ArrowRight' ? 40 : -40)));
+      ev.preventDefault();
+    });
+    window.addEventListener('resize', () => {
+      const v = parseInt(panes.style.getPropertyValue('--left') || '', 10);
+      if (v > 0) setLeft(clampPx(v));
+    });
+  })();
+  void clamp;
+})();
+
+</script>
+</body>
+</html>

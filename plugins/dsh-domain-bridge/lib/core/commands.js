@@ -1,33 +1,32 @@
 /**
- * dsh-domain-bridge — v0.7.0 slash commands (thin orchestrators over the governance layer).
+ * dsh-post-owner — 斜杠命令层（薄编排：解析输入 → 查身份 → 调一条原语 → 回中文回执）。
  *
- * Design rule (frozen contract: D:\dsh\Generated\2026-10-19\spec\commands-v1.md §3):
+ * Design rule (frozen contract: `docs/CONTRACT.md` §3，仓库内文档):
  *   a command only parses the typed line, checks the caller's identity, calls ONE existing tool
- *   definition (claim / release / pause / create) or one registry write, and returns a Chinese
- *   receipt. It never reads state to make a model call and never re-implements governance.
+ *   definition, and returns a Chinese receipt. It never re-implements governance.
+ *   **判定读账本（`state/posts.json`），不读回执、不读旧账。**
  *
- * Registered commands: /register /initialize /handoff /retire /pause /pause-all
- * All six are HOST commands (ctx.commands.register): the line is executed by the Host, never sent
- * to the model, and the invocation carries the calling Agent (§3.1).
+ * Registered commands: /register /initialize /handoff /retire /release /post /newpost /unpost /deretire
+ * All of them are HOST commands (ctx.commands.register): the line is executed by the Host, never sent
+ * to the model, and the invocation carries the calling Agent.
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
-import {
-  readRegistrations,
-  readRegistrationsForWrite,
-  upsertRegistration,
-  removeRegistration,
-  identityOf,
-  projectOfCwd,
-  listRegistrations,
-} from './registrations.js'
-import { loadDeclarations } from './declaration.js'
-import { loadDomainStates } from './pause.js'
-import { sessionOf, markRetired, minuteStamp } from './session-factory.js'
-import { stateRoot, webOrigin, isFullSessionId, isSessionIdLike, messageOf } from './shared.js'
+// 2.0（T16 收尾）：身份相关的纯函数统一从 identity.js 取（旧账模块正在删）。
+// 1.0（旧账剥离）：命令层只留 `dutiesOf` 一个身份出口（它内部：账本优先、旧账仅在账本缺席时兜底）。
+// 以前这里还 import 了 loadDeclarations / identityOf / readRegistrations / listRegistrations —— 全删了。
+import { dutiesOf, describeSelf, splitDomainTarget, projectOfCwd } from './identity.js'
+import { retireSessionAtomic } from './session-records.js'
+import { sessionOf, markRetired, minuteStamp, downgradeRetiredSession } from './session-factory.js'
+import { commandRetireGate, splitArgv } from './retire.js'
+import { eventFromCommandCall, noteEvent } from './ledger.js'
+import { stateRoot, webOrigin, isFullSessionId, isSessionIdLike, messageOf, emptyIndex } from './shared.js'
 import { warn } from './tools.js'
 import { buildHandoffCard, handoffTaskText } from './handoff-card.js'
+import { broadcastLeadChange, summarizeBroadcast } from './handoff-notice.js'
+// 1.0（T16a-1 ②）：岗位交接走六步编排（prepare → card → ack → confirm → swap → broadcast）。
+import { runDomainPostHandoff } from './handoff-wiring.js'
 
 const HANDOFF_DEFAULTS = {
   model: { provider: 'wb', model: 'cn:deepseek-v4.1-flash' },
@@ -36,13 +35,19 @@ const HANDOFF_DEFAULTS = {
 }
 
 /**
+ * v0.8.20 `/release` 的审计 trace（三段式：入口 / 分支 / 结果 / 异常）。
+ * 形如 `bridge-v061-1017` 的既有约定：`bridge-v<版本>-<月日>`，出问题按这串一搜就是整条故事线。
+ */
+const TRACE_ID_RELEASE = 'bridge-v0820-1026'
+
+/**
  * 交接默认标题：`【体系】2026-10-22 19:48 · tixiweihu:system 接任`。
  * v0.8.9：把时间戳放回来——v0.8.5 改「按层建会话」时默认标题被简化成 `【体系】<键> 接任`，
  * 时间戳丢了，侧栏里连着几次换届看不出先后（用户 2026-10-22 报的 bug）。
  * 这里是**唯一**一处拼默认标题：`/handoff` 命令行与分步表单都从它取，不会再分叉。
  */
 export function defaultHandoffTitle(layer, key, date = new Date()) {
-  const prefix = layer === 'system' ? '【体系】' : layer === 'project' ? '【项目】' : '【域】'
+  const prefix = layer === 'system' ? '【体系】' : layer === 'project' ? '【项目】' : '【岗位】'
   return `${prefix}${minuteStamp(date)} · ${key} 接任`
 }
 
@@ -83,7 +88,19 @@ function parseFlags(tokens) {
 
 /** The caller's cwd without throwing when the host service is absent. */
 export function callerCwd(ctx, agent) {
+  // cwd 的三条来源，按**确定性**排序：
+  //   ① `agent.cwd`——宿主若直接挂上就用它（最省事，但不是所有宿主版本都挂）；
+  //   ② `agent.session.header.cwd`——**一定存在**的那一处：dsh-session 的 `create()` 要求
+  //      `meta.cwd` 必须是绝对路径，验证过才写进 immutable header。
+  //      （2026-11-03 隔离 GUI 实测：只有 ①③ 时 `/initialize` 报「拿不到 cwd」——
+  //       沙箱 profile 里 `ctx.get('workingDirectory')` 拿不到服务，而 ① 在真机 Agent 上本来就没有。
+  //       同一份代码在真实宿主上能跑，纯粹因为那边服务在 ⇒ 少这一条就是"换台机器就坏"。）
+  //   ③ `workingDirectory.get(session)`——需要服务在场，作为最后兜底。
   try {
+    const direct = agent && typeof agent.cwd === 'string' ? agent.cwd.trim() : ''
+    if (direct) return direct
+    const header = agent && agent.session && agent.session.header ? agent.session.header.cwd : null
+    if (typeof header === 'string' && header.trim()) return header.trim()
     const wd = ctx && typeof ctx.get === 'function' ? ctx.get('workingDirectory') : ctx && ctx.workingDirectory
     if (!wd || typeof wd.get !== 'function') return null
     const session = sessionOf(agent)
@@ -106,36 +123,67 @@ function projectNameOf(cwd) {
   return resolved && resolved.project ? resolved.project : null
 }
 
-/** Read owners from the declarations file (domains live there; not duplicated in registrations). */
-function ownedDomains(domainsFile, sessionId) {
-  const declarations = loadDeclarations(domainsFile)
-  const rows = declarations && Array.isArray(declarations.entries) ? declarations.entries : []
-  return rows.filter((row) => row && row.sessionId === sessionId)
+/**
+ * 1.0（2026-11-02 旧账剥离）：**在任表只有一本账**——`dutiesOf(config)`（内部就是 `posts.json`，
+ * 只在账本缺席/读不懂时才退回旧两本册子）。命令层这些"我持有哪几个岗"的读取一律走它。
+ *
+ * 旧写法 `ownedDomains(domainsFile, sessionId)` 直接读 `domains.json` 的 owners；
+ * 那本册子早就跟账本不同步，读它只会给出**错的答案**（`/release` 曾因此退错人）。
+ */
+function ownedPostsOf(deps, sessionId) {
+  try {
+    const list = dutiesOf(deps && deps.config).get(String(sessionId)) || []
+    return list.filter((row) => row && row.layer === 'domain')
+  } catch {
+    return []
+  }
 }
 
-function identitySummary(doc, domainsFile, sessionId, cwd) {
-  const identity = identityOf(doc, sessionId)
-  const domains = ownedDomains(domainsFile, sessionId)
+/** 全体系里短名＝这个的全部在任岗位（跨项目，只读；用于把"我明明有 asr"这类错觉解释清楚）。 */
+function postsByShortName(deps, short) {
+  const wanted = String(short || '').trim().toLowerCase()
+  if (!wanted) return []
+  const out = []
+  try {
+    for (const list of dutiesOf(deps && deps.config).values()) {
+      for (const row of list) if (String(row.domain || '').toLowerCase() === wanted) out.push(row)
+    }
+  } catch {
+    /* 读不到就当没有：这是提示信息，不是判定 */
+  }
+  return out
+}
+
+function identitySummary(deps, sessionId, cwd) {
+  const rows = (() => {
+    try {
+      return dutiesOf(deps && deps.config).get(String(sessionId)) || []
+    } catch {
+      return []
+    }
+  })()
+  const domains = rows.filter((row) => row && row.layer === 'domain')
   const project = projectNameOf(cwd)
   const systemRoot = projectOfCwd(cwd).isSystemRoot
   const layerWords = {
     system: '体系主会话',
     project: '项目主会话',
-    domain: '域会话',
+    domain: '负责人',
   }
-  const roles = identity.roles.map((role) => `${layerWords[role.layer] || role.layer}（${role.key}）`)
-  for (const row of domains) roles.push(`域负责人（${row.key}）`)
-  return { identity, domains, project, systemRoot, roles }
+  const roles = rows.map((role) => `${layerWords[role.layer] || role.layer}（${role.key}）`)
+  return { identity: { roles: rows }, domains, project, systemRoot, roles }
 }
 
 /* ------------------------------------------------------------------ /register */
 
 function registerCommand(ctx, deps) {
   const { config, defs } = deps
+  // 1.0：五原语走独立通道（defs 里那几个同名键是旧实现，写 domains.json）
+  const prims = (deps && deps.prims) || {}
   return {
     name: 'register',
-    description: '把当前会话注册为体系主会话 / 项目主会话 / 域会话（不带参数＝只看当前身份与可选项）',
-    input: { hint: 'system | project [项目名] | domain <域> [takeover]' },
+    description: '把当前会话注册为体系主会话 / 项目主会话 / 空岗负责人（不带参数＝只看当前身份与可选项）',
+    input: { hint: 'system | project [项目名] | domain <岗位>' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
       const sessionId = callerId(agent)
@@ -143,25 +191,33 @@ function registerCommand(ctx, deps) {
 
       const cwd = callerCwd(ctx, agent)
       const tokens = words(invocation.rawInput)
-      const read = readRegistrations(config.domainsFile)
-      const doc = read.doc || { schemaVersion: 1, owners: [], registrations: {} }
-      const summary = identitySummary(doc, config.domainsFile, sessionId, cwd)
+      // v1.2（2026-10-29 奥卡姆）：删除「强制接手 / 代退役」——不再接受 takeover / --retire。
+      if (tokens.some((t) => t === 'takeover' || t === '--takeover' || t === 'retire' || t === '--retire')) {
+        return reply(false, [
+          '❌ 不再支持 `takeover` / `--retire`（强制接手、代退役已移除）。',
+          '· 换人：走 `/handoff`（正规换届，必须新建会话接班）。',
+          '· 退役：由现任会话自己 `/retire`；空岗终结用 `/unpost`。',
+        ])
+      }
+      // 1.0（旧账剥离）：身份与"我持有哪几个岗"一律从 `dutiesOf(config)` 出（账本在前、旧册只兜底）。
+      // 以前这里还读 `domains.json` 的 registrations 打"册子读不懂"警告——那本册子已经不是真值了，
+      // 继续读它只会让人以为它还算数。
+      const summary = identitySummary(deps, sessionId, cwd)
 
       if (tokens.length === 0) {
         const lines = []
         lines.push(`**当前身份**：${summary.roles.length ? summary.roles.join('、') : '未注册任何身份'}`)
         lines.push(`**cwd**：${cwd || '(取不到)'}　**项目名**：${summary.project || '(推不出)'}`)
         if (!cwd) lines.push('⚠️ 拿不到 cwd ⇒ 注册会失败。请确认这条命令是在一个有工作目录的会话里执行。')
-        lines.push(ownedDomains(config.domainsFile, sessionId).length
-          ? `**持有的域**：${ownedDomains(config.domainsFile, sessionId).map((row) => row.key).join('、')}`
-          : '**持有的域**：无')
+        lines.push(summary.domains.length
+          ? `**持有的岗位**：${summary.domains.map((row) => row.key).join('、')}`
+          : '**持有的岗位**：无')
         lines.push('')
         lines.push('**你现在能做什么**：')
         lines.push('· `/register system`　注册为**体系主会话**（cwd 应含体系口径源 SYSTEM-OVERVIEW.md；新建体系根时加 `--confirm`）')
         lines.push('· `/register project [项目名]`　注册为**项目主会话**（默认用 cwd 目录名；骨架还没建也能先注册，之后再 `/initialize`）')
-        lines.push('· `/register domain <域> [takeover]`　注册/接任**域会话**（`takeover`＝强制交接，会通知前任）')
-        lines.push('· `/handoff`　把职责交给新建会话　·　`/retire`　结束自己的任职')
-        if (read.error) lines.push('', `⚠️ 注册册读不懂（${read.error}）⇒ 现在只读；修好文件再注册，我不会覆盖它。`)
+        lines.push('· `/register domain <岗位>`　认领一个**空岗**（岗位已有人时不可认领；换人走 `/handoff`；退役由本人 `/retire`）')
+        lines.push('· `/handoff`　把职责交给新建会话　·　`/release <项目:岗位>`　只交出**一个**岗位（会话继续在岗）　·　`/retire`　结束整个会话的任职（交出全部岗位 + 撤注册 + session 暂停 + 改标题）')
         return reply(true, lines)
       }
 
@@ -173,9 +229,8 @@ function registerCommand(ctx, deps) {
         // 顺序约定：注册在前、初始化在后。缺 SYSTEM-OVERVIEW.md 时不再拒绝（那正是"新体系根还没建骨架"
         // 的正常状态），改成要一次显式确认——自封体系主是高权限动作，值得按一下；但卡住流程不值得。
         const isSystemRoot = projectOfCwd(cwd).isSystemRoot
-        const takeover = tokens.slice(1).some((token) => token === 'takeover' || token === '--takeover')
         const confirm = tokens.slice(1).some((token) => token === '--confirm' || token === 'confirm')
-        if (!isSystemRoot && !confirm && !takeover) {
+        if (!isSystemRoot && !confirm) {
           return reply(false, [
             `cwd 里没有体系口径源 SYSTEM-OVERVIEW.md：${cwd}`,
             '若这就是新建的体系根（骨架还没建），确认一次即可注册：',
@@ -183,46 +238,48 @@ function registerCommand(ctx, deps) {
             '若走错目录了，请到体系根目录下的会话里执行，或改用 `/register project`。',
           ])
         }
-        return writeRegistration(config, sessionId, {
-          key: `${project}:system`,
-          layer: 'system',
-          project,
-          domain: 'system',
-          cwd,
-        }, { skeletonMissing: !isSystemRoot }, { force: takeover })
+        // ── 1.0（T16a-1，体系主 2026-11-02 第四轮）：**三层统一走 claim 原语**。
+        // claim 本来就支持 system/project 层（posts.json 里就有这两种层的岗位）；
+        // 之前那版"另两层拒绝"只是接线没到位时的临时措施，不该固化进 1.0。
+        return claimViaPrimitive(deps, { name: 'system', project }, agent)
       }
 
       if (layer === 'project') {
-        // v0.8.5：`--takeover` 以前会被当成项目名（键落成 `--takeover:main` 的脏数据）。
-        const takeover = tokens.slice(1).some((token) => token === 'takeover' || token === '--takeover')
-        const positional = tokens.slice(1).filter((token) => !token.startsWith('--') && token !== 'takeover' && token !== 'confirm')
+        const positional = tokens.slice(1).filter((token) => !token.startsWith('--') && token !== 'confirm')
         const project = (positional[0] || projectNameOf(cwd) || '').toLowerCase()
         if (!project) return reply(false, ['推不出项目名：cwd 拿不到，也没传项目名。用法：`/register project <项目名>`。'])
         // 注册在前、初始化在后：不再要求项目根先有 PROJECT.md（新目录默认是空的）。
         // 仍保留「把 cwd 规整到项目根」——防止在子目录里注册，键必须落在项目根目录名下。
         const root = (cwd && path.basename(cwd).toLowerCase() === project ? cwd : maybeProjectRoot(cwd, project)) || cwd
-        return writeRegistration(config, sessionId, {
-          key: `${project}:main`,
-          layer: 'project',
-          project,
-          domain: 'main',
-          cwd: root,
-        }, { skeletonMissing: !root || !fs.existsSync(path.join(root, 'PROJECT.md')) }, { force: takeover })
+        // 1.0（体系主第四轮）：三层统一走 claim 原语。
+        return claimViaPrimitive(deps, { name: 'main', project }, agent)
       }
 
       if (layer === 'domain') {
         const target = tokens[1]
         if (!target) {
-          return reply(false, ['用法：`/register domain <域>` 或 `/register domain <项目:域> [takeover]`。',
-            '想看现有域：打开 `_registry\\domains.json`，或在会话里问一句「列出在任声明」。'])
+          return reply(false, ['用法：`/register domain <岗位>`（认领一个空岗）。',
+            '想看现有岗位：打开 `_registry\\domains.json`，或在会话里问一句「列出在任声明」。'])
         }
-        const takeover = tokens.slice(2).some((token) => token === 'takeover' || token === '--takeover')
-        if (!defs || !defs.claim) return reply(false, ['claim 工具不可用（插件未完整加载），域注册暂不可用。'])
-        const result = await defs.claim.execute(
-          { domain: target, force: takeover === true, note: takeover ? 'takeover via /register domain' : '' },
-          { agent },
-        )
-        return reply(true, [`**域注册回执**（原样来自 claim_domain）`, '```json', JSON.stringify(result, null, 2), '```'])
+        if (!defs || !prims.claim) return reply(false, ['claim 原语不可用（插件未完整加载），岗位注册暂不可用。'])
+        // v1.2：认领只走 claim（空岗才成；有人则 conflict）。不再传 force/retire。
+        // 1.0：target 可能是「项目:岗位」——直接当 name 传会丢项目，claim 会按 cwd 猜错项目。
+        const colon = String(target).indexOf(':')
+        const claimArgs =
+          colon > 0
+            ? { name: target.slice(colon + 1), project: target.slice(0, colon) }
+            : { name: target }
+        const result = await prims.claim.execute(claimArgs, { agent })
+        // 2026-11-03：回执的 ok **必须跟着原语走**。以前这里写死 `reply(true, …)`，
+        // 于是 `claim` 回 POST_NOT_FOUND / POST_ALREADY_STAFFED 时，命令依然报"成功"，
+        // 只是因为下面把整个 JSON 摊给人看，才没被当成假绿（错误码藏在正文里）。
+        const succeeded = result && result.ok === true
+        return reply(succeeded, [
+          `**岗位注册回执**（原样来自 claim 原语${succeeded ? '' : '，**这次没成功**'}）`,
+          '```json',
+          JSON.stringify(result, null, 2),
+          '```',
+        ])
       }
 
       return reply(false, [`不认识的层级：\`${layer}\``, '可选：`system` / `project` / `domain`。不带参数执行 `/register` 看当前身份。'])
@@ -230,51 +287,106 @@ function registerCommand(ctx, deps) {
   }
 }
 
+/**
+ * 1.0（T16a-1，体系主 2026-11-02 第四轮）：`/register` 三层的**统一出口**。
+ *
+ * 为什么不再是"system/project 拒绝"：`claim` 原语本来就支持这两层（`posts.json` 里就有
+ * `layer:system` / `layer:project` 的岗位）；拒绝只是接线没到位时的临时措施，固化进 1.0 会留下
+ * "同一个命令四种说法"。
+ *
+ * 账本里没有这个岗位 ⇒ 说真话：**先 post 开岗，再 claim**（这是 claim 的正常前置，
+ * 不是"接线未完成"）。
+ */
+async function claimViaPrimitive(deps, { name, project }, agent) {
+  // ⚠️ 2026-11-03：这里原来写的是 `const claim = defs && prims.claim ? … : null`——
+  // 而 `prims` 是 `registerCommand()` **函数体内**的局部变量（`const prims = deps.prims`），
+  // 本函数在模块作用域，读到的 `prims` 是 undefined ⇒ **ReferenceError** ⇒ 被 apply / 命令闸的
+  // try-catch 吞成一句警告。后果：`/register system` 与 `/register project` 两条路**从来没跑通过**
+  // （与 832 行那条老注释是同一类 bug，那次修的是 /retire，漏了这一处）。
+  // 现在自己取一次：`deps.prims` 优先（新通道），`deps.primitives` 兜底（老调用形状）。
+  const prims = (deps && (deps.prims || deps.primitives)) || {}
+  const claim = prims.claim || null
+  if (!claim || typeof claim.execute !== 'function') {
+    return reply(false, ['claim 原语不可用（插件未完整加载），无法注册岗位。'])
+  }
+  const result = await claim.execute({ name, project }, { agent })
+  const code = result && result.code ? String(result.code) : ''
+  if (code === 'POST_NOT_FOUND') {
+    return reply(false, [
+      `❌ 账本里还没有 \`${project}:${name}\` 这个岗位 ⇒ **先开岗，再认领**。`,
+      `· ① 先 \`post\` 开岗：\`post(name='${name}', project='${project}')\``,
+      `· ② 再 \`claim\` 认领同一个岗位（空岗才能认领）。`,
+    ])
+  }
+  return reply(true, ['**岗位注册回执**（来自 claim 原语）', '```json', JSON.stringify(result, null, 2), '```'])
+}
+
+
+/**
+ * 1.0：把「项目:岗位 / 岗位 / postId」解析成账本里的 **postId**。
+ * v2 的 release / terminate 只认 postId；传 name/project 会被忽略，
+ * 而 release 的 postId=undefined 意味着"交出我自己"——那会退错人。
+ */
+
+/** 1.0：从 posts.json 读某会话**当前持有**的活跃岗位（旧账 ownedDomains 已不适用）。 */
+function ownedPostsInBook(deps, sessionId) {
+  try {
+    const stateDir = (deps.config && deps.config.stateDir) || ''
+    if (!stateDir) return []
+    const file = path.join(stateDir, 'posts.json')
+    if (!fs.existsSync(file)) return []
+    const book = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return Object.values((book && book.posts) || {})
+      .filter((row) => !row.terminatedAt && row.ownerSessionId === sessionId)
+      .map((row) => ({ key: row.postId, name: row.name, project: row.project }))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 在 `posts.json` 里按 key 找**未终结**的岗位行：`postId` 精确 > 「项目:岗位」> 裸名。
+ * 找不到（含账本不存在 / 读不懂 / 已终结）一律回 `null`——命令层据此如实回绝，绝不猜。
+ *
+ * 为什么命令层要自己读账本：v2 原语只回回执，而 `/newpost` 在**调原语之前**就要判断
+ * 「这个岗存在吗、有人吗」，否则会白建一个会话。读的是真值文件（不是回执、不是旧账）。
+ */
+function findActivePostByKey(deps, key) {
+  try {
+    const raw = String(key || '').trim()
+    if (!raw) return null
+    const stateDir = (deps.config && deps.config.stateDir) || ''
+    if (!stateDir) return null
+    const file = path.join(stateDir, 'posts.json')
+    if (!fs.existsSync(file)) return null
+    const book = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const posts = Object.values((book && book.posts) || {}).filter((row) => !row.terminatedAt)
+    const exact = posts.find((row) => row.postId === raw)
+    if (exact) return exact
+    const colon = raw.indexOf(':')
+    if (colon > 0) {
+      const project = raw.slice(0, colon).toLowerCase()
+      const name = raw.slice(colon + 1)
+      return (
+        posts.find((row) => String(row.name) === name && String(row.project || '').toLowerCase() === project) ||
+        null
+      )
+    }
+    return posts.find((row) => String(row.name) === raw) || null
+  } catch {
+    return null
+  }
+}
+
+function resolvePostIdByKey(deps, key) {
+  const hit = findActivePostByKey(deps, key)
+  return hit ? hit.postId : null
+}
+
 function maybeProjectRoot(cwd, project) {
   if (!cwd) return null
   const candidate = path.join(path.dirname(cwd), project)
   return fs.existsSync(candidate) ? candidate : null
-}
-
-function writeRegistration(config, sessionId, entry, extra = {}, opts = {}) {
-  const written = upsertRegistration(config.domainsFile, {
-    ...entry,
-    sessionId,
-    since: new Date().toISOString(),
-    by: sessionId,
-    title: '',
-    note: opts.force ? 'takeover via /register' : '',
-  }, { force: opts.force === true, by: sessionId })
-  if (written.ok) {
-    const fromHandover = written.handoverFrom || null
-    return reply(true, [
-      `✅ 已注册：**${entry.key}**（${layerWord(entry.layer)}）`,
-      `· 会话：${sessionId}`,
-      ...(fromHandover ? [`· 接手自：${fromHandover}（已写进 note 留痕；它不是被停掉，需要的话让它自己 \`/retire\`）`] : []),
-      `· 落账：${config.domainsFile} 的 \`registrations\` 节（owners 没动）`,
-      // 顺序约定：注册先行，骨架后补。缺骨架不是失败，只是下一件事还没做。
-      extra.skeletonMissing
-        ? '· 下一步：这个目录还没有骨架 ⇒ `/initialize`（只补不改；已有文件一字不动）'
-        : entry.layer === 'system'
-          ? '· 下一步：`/pause global` 现在有权限了；骨架可用 `/initialize check` 复查'
-          : '· 下一步：骨架已在，可随时 `/initialize check` 复查',
-    ])
-  }
-  if (written.conflict) {
-    const owner = written.owner
-    return reply(false, [
-      `❌ \`${entry.key}\` 已经有负责人：${owner && owner.sessionId ? owner.sessionId : '(读不到)'}（自 ${owner && owner.since ? owner.since : '?'}）`,
-      '三条出路：',
-      `· **强制接手**：\`/register ${entry.layer} --takeover\`（会把对方写进 note 留痕；它不会被停掉）`,
-      '· **对方自己退**：让在任会话执行 `/retire`，你再重跑这条注册',
-      '· **取消**：什么都不做',
-    ])
-  }
-  return reply(false, [`注册失败：${written.error || written.reason || 'unknown'}`, `文件：${config.domainsFile}`])
-}
-
-function layerWord(layer) {
-  return layer === 'system' ? '体系主会话' : layer === 'project' ? '项目主会话' : '域'
 }
 
 /* --------------------------------------------------------------- /initialize */
@@ -343,7 +455,7 @@ export function defaultHandoffTask(args = {}) {
   return handoffTaskText(args)
 }
 
-/** 已知的会话 id（在线顶层会话 ∪ 注册册 ∪ 在任声明）——短号解析只在**唯一命中**时接受。 */
+/** 已知的会话 id（在线顶层会话 ∪ 账本里的在岗会话）——短号解析只在**唯一命中**时接受。 */
 function knownSessionIds(ctx, deps) {
   const ids = new Set()
   try {
@@ -351,17 +463,11 @@ function knownSessionIds(ctx, deps) {
     const roots = agents && typeof agents.roots === 'function' ? agents.roots() : []
     for (const row of Array.isArray(roots) ? roots : []) if (row && row.id) ids.add(String(row.id))
   } catch {
-    /* agents unavailable: the books below still answer */
+    /* agents unavailable: 账本那一段还会补 */
   }
+  // 旧账剥离：以前这里并旧册 registrations + owners；1.0 只有账本说了算。
   try {
-    const read = readRegistrations(deps.config.domainsFile)
-    for (const row of listRegistrations(read.doc)) if (row.sessionId) ids.add(String(row.sessionId))
-  } catch {
-    /* ignore */
-  }
-  try {
-    const loaded = loadDeclarations(deps.config.domainsFile)
-    for (const row of (loaded && loaded.entries) || []) if (row && row.sessionId) ids.add(String(row.sessionId))
+    for (const [sid] of dutiesOf(deps && deps.config)) if (sid) ids.add(String(sid))
   } catch {
     /* ignore */
   }
@@ -392,10 +498,9 @@ function resolveSessionTarget(ctx, deps, raw) {
 
 /** 某个会话属于哪个项目（注册册 → 在线 cwd；推不出就 null）。权限闸用它判"项目主能不能动这个会话"。 */
 function projectOfSession(ctx, deps, sessionId) {
+  // 旧账剥离：项目归属先看账本（dutiesOf），推不出再看在线 cwd。
   try {
-    const read = readRegistrations(deps.config.domainsFile)
-    const doc = read.doc || { registrations: {}, owners: {} }
-    const role = identityOf(doc, sessionId).roles.find((row) => row.project)
+    const role = (dutiesOf(deps && deps.config).get(String(sessionId)) || []).find((row) => row.project)
     if (role) return String(role.project).toLowerCase()
   } catch {
     /* fall through to cwd */
@@ -425,8 +530,8 @@ function hasLiveAgent(ctx, sessionId) {
 
 /**
  * `/handoff target=<会话id>`：把**在任身份**交给一个已经存在的会话。
- * 只写注册册（体系/项目两层）；域层归 owners，注册册不碰（不造第二本台账）。
- * 刻意**不唤醒**目标会话：唤醒语义属于 send_to_domain(wake=…)，交接不该顺手叫醒别人。
+ * 只写注册册（体系/项目两层）；岗位层归 owners，注册册不碰（不造第二本台账）。
+ * 刻意**不唤醒**目标会话：唤醒语义属于 send(wake=…)，交接不该顺手叫醒别人。
  */
 async function handoffToExisting({ ctx, deps, agent, sessionId, identity, role, layer, key, target, retireNow, title }) {
   const resolved = resolveSessionTarget(ctx, deps, target)
@@ -444,8 +549,8 @@ async function handoffToExisting({ ctx, deps, agent, sessionId, identity, role, 
   }
   if (layer === 'domain') {
     return reply(false, [
-      `域层（\`${key}\`）的负责人写在**在任声明**（owners）里，注册册只管体系/项目两层 ⇒ 这里不能直接转给别的会话。`,
-      `· 让对方窗口自己执行 \`/register domain ${key} takeover\`（它会写 owners 并留痕）。`,
+      `岗位层（\`${key}\`）的负责人写在**在任声明**（owners）里，注册册只管体系/项目两层 ⇒ 这里不能直接转给别的会话。`,
+      `· 岗位层的换人请用 \`handoff\` 工具（账本原语），不要再用 \`/register domain\`。`,
       '· 体系主 / 项目主的交接用 `target=<会话id>` 可以。',
     ])
   }
@@ -453,56 +558,22 @@ async function handoffToExisting({ ctx, deps, agent, sessionId, identity, role, 
     return reply(false, ['target 就是你自己 ⇒ 不用交接。要刷新在岗时间请裸跑 `/register`。'])
   }
 
-  const project = role && role.project ? role.project : String(key).split(':')[0]
-  const written = upsertRegistration(
-    deps.config.domainsFile,
-    {
-      layer,
-      project,
-      sessionId: targetId,
-      by: sessionId,
-      title,
-      note: `由 ${sessionId} 用 /handoff target= 交接`,
-    },
-    { force: true, by: sessionId },
-  )
-  if (!written.ok || !written.written) {
-    return reply(false, [
-      `交接失败：${written.error || written.reason || '未知原因'}`,
-      ...(written.hint ? [written.hint] : []),
-      '· 一个字都没写：在任身份还在你身上，可以重试或改用 `target=new`。',
-    ])
-  }
-  const owned = ownedDomains(deps.config.domainsFile, sessionId)
-  const live = hasLiveAgent(ctx, targetId)
-  const lines = [
-    `**交接完成**：\`${key}\` 的在任身份已转给 ${targetId}`,
-    `· 注册册已写：${(written.record && written.record.note) || '(已写入)'}`,
-    live
-      ? '· 那个窗口现在开着：切过去让它裸跑 `/register` 确认身份。'
-      : '· 那个窗口现在**没开**（离线会话没有活 Agent）⇒ 先人工点开它，再让它 `/register`。',
-    '· 没有走 create_domain_session：插件**不会**主动唤醒一个已存在的会话。',
-  ]
-  if (owned.length) {
-    lines.push(`· ⚠️ 你名下还有 ${owned.length} 个域的在任声明（${owned.map((row) => row.key).join('、')}），这次没有动它们。`)
-  }
-  if (retireNow) {
-    if (typeof deps.retireSelf === 'function') {
-      const retired = await deps.retireSelf({ agent, rawInput: '交接后立即退役（/handoff target=… retire=now）' })
-      lines.push('', '**前任退役（当场执行）**：', retired && retired.text ? retired.text : '（退役没有回执）')
-    } else {
-      lines.push('', '⚠️ retire=now 没有执行：退役实现不可用（插件未完整加载）⇒ 请手动 `/retire`。')
-    }
-  } else {
-    lines.push('', '⚠️ 你**还在任**：注册册是强制覆盖，但退役不会自己发生——确认对方接住了，就在本窗口 `/retire`。')
-  }
-  return reply(true, lines)
+  // ── 1.0（T16a-1）：**这条路径也是假绿**（体系主 2026-11-02 第三轮）。
+  // 旧实现 upsertRegistration(..., {force:true}) 只写 domains.json，不碰 posts.json，
+  // 却打印「交接完成：在任身份已转给 X」。账本一个字没变 ⇒ 拒绝。
+  // 正式接法：走 handoffPost（账本原语）；在那之前**不许**假装交接成功。
+  return reply(false, [
+    `❌ 1.0 交接接线未完成：\`/handoff target=${targetId}\` 现在**不会改身份**，所以本命令拒绝执行。`,
+    `· 请用 \`handoff\` 工具（账本原语，会真的换人）；主会话层暂无替代入口。`,
+    '· 本命令**没有**写任何账本、没有改任何身份、没有执行退役。',
+  ])
+  // 1.0：旧路径已整段删除（见上面的 return 拒绝）。不再保留不可达代码。
 }
 
 function handoffCommand(ctx, deps) {
   return {
     name: 'handoff',
-    description: '开一个接班会话并转移职责（默认按参数表：体系 cordis / 项目 standard / 域 standard）',
+    description: '开一个接班会话并转移职责（默认按参数表：体系 cordis / 项目 standard / 岗位 standard）',
     input: { hint: '[wizard] | [key=<你持有的身份键>] [model=provider/id] [preset=<id>] [perm=<档>] [target=new|<会话id>] [title=文字] [task=文字] [retire=now]' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
@@ -515,6 +586,10 @@ function handoffCommand(ctx, deps) {
       const given = (invocation && invocation.params) || {}
       const param = (name) =>
         given[name] !== undefined && given[name] !== null ? given[name] : parsed.values.get(name)
+      /* G-07：危险档的"人已确认"必须一路传到 create_domain_session。
+       * 两个字段名都认（向导页送 permConfirm、应用内面板送 permissionPresetConfirm），
+       * 只有真收到 true 才往下传；缺省一律不带，绝不替人预填。 */
+      const permConfirmed = given.permConfirm === true || given.permissionPresetConfirm === true
 
       // 分步表单入口：只回一个本地页面地址，不建任何东西（宿主弹窗壳不支持链式多级，所以"多级"落在这里）。
       if (parsed.rest[0] === 'wizard' || parsed.flags.has('wizard')) {
@@ -536,11 +611,10 @@ function handoffCommand(ctx, deps) {
         ])
       }
 
-      const read = readRegistrations(deps.config.domainsFile)
-      const doc = read.doc || { registrations: {}, owners: [] }
-      const identity = identityOf(doc, sessionId)
+      // 旧账剥离：可选身份一律来自账本（dutiesOf）。
+      const identity = { roles: dutiesOf(deps.config).get(String(sessionId)) || [] }
       // 层与键：默认按当前身份的第一条；`key=` 只允许在**你真持有**的身份里选（不许替别人的键做主）。
-      // 优先取**非域层**（体系/项目）——一个会话可能同时持有域声明，而域交接不走注册册（见下方拒绝分支）。
+      // 优先取**非岗位层**（体系/项目）——一个会话可能同时持有在任声明，而岗位交接不走注册册（见下方拒绝分支）。
       const mainRoles = identity.roles.filter((row) => row.layer !== 'domain')
       const wantedKey = textOf(param('key'))
       let role = mainRoles.length ? mainRoles[0] : identity.roles.length ? identity.roles[0] : null
@@ -576,10 +650,65 @@ function handoffCommand(ctx, deps) {
       if (!/^new$/i.test(target)) {
         return handoffToExisting({ ctx, deps, agent, sessionId, identity, role, layer, key, target, retireNow, title })
       }
+      // ── 1.0（T16a-1 ②）：**判据是"账本里有没有这个岗位"，不是层**（体系主 2026-11-02 纠正）。
+      // 我原先写 `layer === 'domain'` 切错了维度：`posts.json` 里 system / project 层的岗位同样存在
+      // （`tixiwei:p1` 就是 layer=system），`runDomainPostHandoff` 本身也从来不限层（它按 key 查账本、按 post.layer 取层）。
+      // 结果最常用的"主会话换届"原样留着假绿。现在：查到岗位 ⇒ 一律走编排；查不到 ⇒ 下面明确拒绝（绝不落回会打印"已转给"的旧路）。
+      if (deps.config) {
+        const outcome = await runDomainPostHandoff({
+          ctx,
+          config: deps.config,
+          defs: deps.defs,
+          actorAgent: agent,
+          key,
+          actorSessionId: sessionId,
+          cwd,
+          // 调用方要求的真实语义必须透传（少一个就是静默丢一条配置）。
+          createExtras: {
+            agentPreset: preset,
+            ...(perm ? { permissionPreset: perm } : {}),
+            ...(permConfirmed ? { permissionPresetConfirm: true } : {}),
+            ...(model ? { model } : {}),
+            title,
+          },
+        })
+        if (outcome.handled) {
+          const stepsLine = (outcome.steps || []).map((step) => `${step.step}=${step.ok === true ? 'ok' : 'FAIL'}`).join(' → ')
+          if (outcome.ok) {
+            return reply(true, [
+              `✅ 交接完成：\`${key}\` 已转给新会话。`,
+              `· 步骤：${stepsLine}`,
+              `· 新负责人：${outcome.toSessionId || '（见回执）'}`,
+              '· 卡已投给新会话；它会被唤醒读卡并回报三行（确认之前它仍不是负责人）。',
+            ])
+          }
+          return reply(false, [
+            `❌ 交接没有完成（${outcome.code || 'unknown'}${outcome.message ? `：${outcome.message}` : ''}）`,
+            `· 步骤：${stepsLine || '（没有走到任何一步）'}`,
+            '· 岗位**没有换人**；按失败步骤排查后重试。',
+          ])
+        }
+        // handled=false（账本里没有这个岗位 / 账本读不懂）⇒ 落到下面这段"拒绝"，不再走内联建会话。
+      }
+
+      // ── 1.0（T16a-1）：**宁可拒绝，不可假绿**（体系主 2026-11-02 阻断）。
+      // 走到这里 = `target=new` 且没被岗位层编排接住（主会话层，或账本里没有这个岗位）。
+      // 断账之后 `claim.outcome` 恒为 `'deprecated'`，旧判据 `outcome !== 'conflict'` **恒真**，
+      // 于是回执会打印「在任身份已转给新会话」——而 `posts.json` 的 ownerSessionId 一个字节都没变。
+      // 假绿比报错危险得多：报错会有人去查，假绿不会。所以正式接线完成前**直接拒绝**。
+      // `retire=now` 尤其要拦：旧路径会在"没换人"的情况下执行 retireSelf，把岗位变成空岗。
+      return reply(false, [
+        '❌ 1.0 换届接线未完成：`/handoff target=new` 现在**不会改身份**，所以本命令拒绝执行（不是失败，是不做）。',
+        '· 岗位层请改用 `handoff` 工具：它已接六步编排（prepare → card → swap），真的会换人。',
+        '· 主会话层（system / project）暂无替代入口——等接线完成，**别用旧路径绕过**。',
+        retireNow ? '· ⚠️ 你传的 `retire=now` 也被拦下：它会在没换人的情况下把岗位变空（最坏的一种）。' : '',
+        '· 本命令**没有**建会话、没有改身份、没有执行退役。',
+      ].filter(Boolean))
+      /* eslint-disable no-unreachable */
       if (!deps.defs || !deps.defs.create) return reply(false, ['create 工具不可用（插件未完整加载），无法新建接班会话。'])
 
       // ── v0.9.x「换届交接瘦身」：先把**一张 ≤2KB 的交接卡**生成好，再把它的路径填进固定短模板。
-      // 只写 `<stateDir>/handoff/`（不碰 `_registry`、不碰域名册、不碰 projectlog）；生成失败不抛错——
+      // 只写 `<stateDir>/handoff/`（不碰 `_registry`、不碰在任声明册、不碰 projectlog）；生成失败不抛错——
       // 退回老文案，并在文案开头与回执里如实写"卡为什么没生成"。
       const previousSessionId = sessionId
       let handoffCard
@@ -608,18 +737,21 @@ function handoffCommand(ctx, deps) {
         })
       const created = await deps.defs.create.execute(
         {
-          // v0.8.5：**按层建会话**。以前这里把体系/项目键当域塞进 domain 参数、又不传 claim，
+          // v0.8.5：**按层建会话**。以前这里把体系/项目键当岗位塞进 domain 参数、又不传 claim，
           // 于是新会话收到的身份摘要是「你被指派到 X，要接任就 /register domain X」——
-          // 主会话换届被当成了域会话换届。layer 让工厂按层选账本、按层出文案。
+          // 主会话换届被当成了负责人换届。layer 让工厂按层选账本、按层出文案。
           layer,
           domain: key,
           task,
           agentPreset: preset,
           ...(perm ? { permissionPreset: perm } : {}),
+        /* 与上面 permConfirmed 配套：没有这一行，宿主侧 G-07 门会用"没确认"再拒一次。 */
+        ...(permConfirmed ? { permissionPresetConfirm: true } : {}),
           ...(model ? { model } : {}),
           title,
           claim: true,
-          allowExistingOwner: true,
+          // 1.0（T16a-1 断账）：不再传 `allowExistingOwner`——那个参数已从工具 schema 里删除
+          // （建会话不再顺手接手/覆盖，换人走 handoff）。
         },
         { agent },
       )
@@ -636,25 +768,20 @@ function handoffCommand(ctx, deps) {
             (sessionBuilt ? '' : '（⚠️ 本次交接没建成会话，这张卡暂时没人读。）')
           : `· ⚠️ 交接卡没生成（${(handoffCard && handoffCard.reason) || 'unknown'}）⇒ 接任者退回读 PROJECT.md §当前状态/§下一步 各前 3 条。`,
       )
-      const ownerChanged = created && created.claim && created.claim.outcome && created.claim.outcome !== 'conflict'
+      // ── 1.0（T16a-1）：`ownerChanged` 判据**已删除**（体系主 2026-11-02 第 2 条要求）。
+      // 任何"已转给"话术都不许再由 claim 段推断——"现在归谁"只能来自**账本重读**，
+      // 而且这条路径已经不可达（上面无条件拒绝）。要恢复这条路径，必须让"归谁"从 posts.json 读。
       lines.push(
         '',
-        ownerChanged
-          ? `· 在任身份已转给新会话（${created.claim.outcome}）。`
-          : '· ⚠️ 在任身份**没有**转成（见回执 claim），先看回执再决定。',
         '· 新窗口要你自己在左侧栏点开：宿主没有 Host→前台 的导航通道。',
       )
-      // v0.8.5：**「前任不会自己退役」是真的**——没有任何机制会因为"新会话收到了回执"就把旧会话停掉。
-      // 所以把这件事变成一次显式选择：默认不动（S4-A：先确认接任者没建错），或当场退役（retire=now）。
+      // ── 1.0（T16a-1）：**这里以下的代码已经不可达**（上面已经无条件 return 拒绝）。
+      // 保留它们只是为了让 T16b 的删除 diff 可读；**t16b 必须整段删掉**（含下面的退役块）。
+      // 特别注意：`retireNow` 的退役块已随拒绝一起**移除**——它原本会在"没换人"的情况下
+      // 执行 `deps.retireSelf`，把岗位变成空岗（体系主 2026-11-02 点名的最坏一档）。
+      let handoffNotice = null
       if (created && created.created === true) {
-        if (retireNow) {
-          if (typeof deps.retireSelf === 'function') {
-            const retired = await deps.retireSelf({ agent, rawInput: '交接后立即退役（/handoff retire=now）' })
-            lines.push('', '**前任退役（当场执行）**：', retired && retired.text ? retired.text : '（退役没有回执）')
-          } else {
-            lines.push('', '⚠️ retire=now 没有执行：退役实现不可用（插件未完整加载）⇒ 请手动 `/retire`。')
-          }
-        } else {
+        {
           lines.push(
             '',
             '⚠️ **本会话还在任**：退役不会自己发生。确认新窗口真的建对了，就在**本窗口**执行 `/retire`；',
@@ -662,14 +789,34 @@ function handoffCommand(ctx, deps) {
           )
         }
         // v0.8.13（用户第 61 条）：交接前后流程固化成清单。回执是**旧 lead 当场看的那一屏**，
-        // 所以把最容易漏的一步放在这里点名——实测漏了它就是"域会话回报投给旧 lead、悬空"。
+        // 所以把最容易漏的一步放在这里点名——实测漏了它就是"负责人回报投给旧 lead、悬空"。
         lines.push(
           '',
           '· **交接清单**（交接前 4 步 / 接班第一轮 3 步）：见交接卡底部，以及体系根 `templates\\dispatch-template.md` 的「交接前后流程」节。',
-          '· 最容易漏的一步：**交接前给在跑的域会话发一条 `inject`**（告知换 lead、先别回报），否则它们会把回报投给旧 lead（离线⇒入队/不可达）。',
+          '· 交接后插件会**自动**给同项目在跑负责人广播「lead 换成谁了」（落盘+followup，不用再手发 inject），它们会把回报投给新 lead。',
         )
+        // ── 69「交接后通知在跑的人」：交接（建新会话）成功后向同项目在跑负责人广播。
+        //    挂在这里＝「create 返回成功」这一刻；对 /handoff target=new 而言就是 create/claim 收尾。
+        //    永不抛、零收件人零写盘、拒绝分支绝不会走到这里。口径＝A：岗位层也广播。
+        try {
+          handoffNotice = broadcastLeadChange({
+            ctx,
+            config: deps.config,
+            key,
+            newOwnerSessionId: (created.session && created.session.id) || created.sessionId || null,
+            predecessorSessionId: sessionId,
+            duties: dutiesOf(deps.config),
+            layer,
+          })
+        } catch (error) {
+          handoffNotice = { error: messageOf(error) }
+        }
+        const noticeLine = summarizeBroadcast(handoffNotice)
+        if (noticeLine) lines.push('', noticeLine)
       }
-      return reply(true, lines)
+      const receipt = reply(true, lines)
+      if (handoffNotice && handoffNotice.counts && handoffNotice.counts.total > 0) receipt.handoffNotice = handoffNotice
+      return receipt
     },
   }
 }
@@ -679,47 +826,87 @@ function handoffCommand(ctx, deps) {
 function retireCommand(ctx, deps) {
   return {
     name: 'retire',
-    description: '结束当前会话的任职：释放自己持有的域 + 撤掉注册 + 按 session 级暂停（不删任何历史）',
+    description: '结束当前会话的任职：交出账本里它持有的**全部**岗位 + 写退役判据 + 降权限档 + 标题加「（已退役）」（不删任何历史）',
     input: { hint: '[原因]' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
       const sessionId = callerId(agent)
       if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法退役。'])
       const reason = textOf(invocation.rawInput) || '人工退役（/retire）'
+      // ── 1.0（2026-11-02 旧账剥离）：**不再撤旧账注册**。
+      // 以前这里读 `domains.json` 的 registrations 并逐条 `removeRegistration()`——
+      // 那是第三本账的写点：真值已经是 `posts.json`，再改旧账只会让两本书继续各说各话。
+      // 旧册里那条记录留着也没关系：身份判定（`dutiesOf`）早已改读账本，不看它。
       const lines = []
 
-      const read = readRegistrations(deps.config.domainsFile)
-      if (read.error) return reply(false, [`域名册读不懂（${read.error}）⇒ 中止退役，避免误删。`])
-      const doc = read.doc
-      const mine = listRegistrations(doc).filter((row) => row.sessionId === sessionId)
-      for (const row of mine) {
-        const removed = removeRegistration(deps.config.domainsFile, row.key, sessionId)
-        lines.push(removed.ok && removed.removed ? `· 已撤注册：${row.key}（${layerWord(row.layer)}）` : `· 撤注册失败：${row.key}（${removed.reason || removed.error || '?'}）`)
-      }
-
-      const domains = ownedDomains(deps.config.domainsFile, sessionId)
-      if (domains.length && deps.defs && deps.defs.release) {
+      // 1.0（体系主 2026-11-02）：**别再问旧账** ownedDomains(domains.json)——1.0 的岗在 posts.json 里，
+      // 旧账看不见 ⇒ 恒回"你没有持有任何岗位"，于是 /retire 从不释放任何东西。
+      const domains = ownedPostsInBook(deps, sessionId)
+      // 1.0（体系主 2026-11-02）：**「退役完成」这五个字只能由账本变化的布尔量把关。**
+      // 之前这段的 `released` 只被 push 进 lines，从没影响后续分支 ⇒ 岗没交出去也照打"退役完成"。
+      // 更早还因为 `prims is not defined` 被 try/catch 吞掉 ⇒ **这段代码从未真正执行过**，而所有测试全绿。
+      let releasedOk = domains.length === 0 // 本来就没岗，也算正常结束
+      let releasedErr = null
+      if (domains.length && deps.prims && deps.prims.release) {
         for (const row of domains) {
-          const released = await deps.defs.release.execute({ domain: row.key, note: reason }, { agent })
-          lines.push(`· 域 ${row.key}：${released && released.outcome ? released.outcome : JSON.stringify(released).slice(0, 200)}`)
+          // /retire 是"交出自己名下的岗" ⇒ v2 release 一个业务参数都不传。
+          const released = await deps.prims.release.execute({}, { agent })
+          if (released && released.ok === true) releasedOk = true
+          else releasedErr = released
+          lines.push(
+            `· 岗位 ${row.key}：${released && released.ok === true ? '已交出' : (released && (released.code || released.message)) || '未知'}`,
+          )
         }
       } else if (!domains.length) {
-        lines.push('· 你没有持有任何域（不需要释放）')
+        lines.push('· 你没有持有任何岗位（不需要释放）')
+      }
+      if (!releasedOk) {
+        return reply(false, [
+          `❌ 退役**没完成**：岗位没交出去（${(releasedErr && (releasedErr.code || releasedErr.message)) || '?'}）。`,
+          '· 账本没有变化，会话仍在岗。',
+        ])
       }
 
+      let st = null
       try {
-        const { writeDomainStateAtomic } = await import('./pause.js')
-        const st = writeDomainStateAtomic(deps.config.stateDir, sessionId, {
-          paused: true,
-          pausedAt: new Date().toISOString(),
-          pausedBy: sessionId,
+        // v0.8.19（V04=B / 任务 4）：退役写盘统一走 retireSessionAtomic()——与
+        // set_domain_state(scope='session') 同一份实现/同一份状态文件，另外补 terminatedAt/terminatedBy
+        // 两个**审计字段**（只当证据，判据仍看「在不在册」）。
+        // v0.9.0（D3）：同一条记录里再写 retiredAt/retiredBy/retireNote —— 退役自此**有自己的判据**；
+        // 已经退役（且未解除）时它是幂等的，**一个字节都不写**（不刷新时间戳）。
+        const at = new Date().toISOString()
+        st = retireSessionAtomic(deps.config.stateDir, sessionId, {
+          by: sessionId,
           // 落盘字段名是 `note`（normalizeDomainState 只认它）；写成 pauseNote 会**读不回来**——
           // 那是输出名。v0.8.5 修：以前 /retire 写的退役原因在 list_* 里一直是空的。
           note: `退役：${reason}`,
-        }, 'session')
-        lines.push(st && st.ok ? '· 已按 session 级暂停（退役标记）' : `· session 级暂停失败：${(st && st.error) || '?'}`)
+        })
+        lines.push(
+          st && st.ok
+            ? st.alreadyRetired
+              ? `· 它本来就已退役（retiredAt=${st.retiredAt}，by ${st.retiredBy || '?'}）⇒ 本次没有改写退役记录`
+              : `· 已退役：retiredAt=${st.retiredAt || at}、pausedAt=${st.pausedAt || at}、` +
+                `审计字段 terminatedAt=${st.terminatedAt || at}、terminatedBy=${st.terminatedBy || sessionId}`
+            : `· 退役判据写入失败：${(st && st.error) || '?'}`,
+        )
       } catch (error) {
-        lines.push(`· session 级暂停失败：${error?.message || String(error)}`)
+        lines.push(`· 退役判据写入失败：${error?.message || String(error)}`)
+      }
+
+      // ── v0.9.0（D1）：判据**先落地**，降档是加成。能拿到 Session 对象就降成 read-only 并把
+      //    approval 压成 never；拿不到（窗口关着）就如实说「只收回了协作命令，写盘没收回」。
+      //    降档失败**不许**让退役整体失败，所以整段包 try/catch。
+      if (st && st.ok) {
+        try {
+          const downgrade = downgradeRetiredSession(ctx, sessionId)
+          lines.push(
+            downgrade.permissionDowngraded
+              ? '· 权限档已降到 read-only 并把 approval 压成 never（只影响后续回合；正在跑的那一轮不中断）'
+              : `· 权限档**没降**（${downgrade.reason}）⇒ 只收回了协作命令，**写盘能力没被收回**：${downgrade.hint || ''}`,
+          )
+        } catch (error) {
+          lines.push(`· 权限档没降（降档异常：${error?.message || String(error)}）⇒ 只收回了协作命令，写盘能力没被收回`)
+        }
       }
 
       // 宿主现已支持会话自己改标题：退役时把自己标成（已退役），下一个窗口一眼能认出来。
@@ -730,422 +917,503 @@ function retireCommand(ctx, deps) {
         lines.push(`· 标题未改：${error?.message || String(error)}`)
       }
 
-      lines.unshift(`**退役完成**：${sessionId}`)
-      lines.push('', '⚠️ 退役≠删除：域墓碑、注册历史、会话存档都还在；要找回这个窗口需要人工点开。')
+      lines.unshift(
+        st && st.alreadyRetired
+          ? `**你已经退役**（幂等：本次没有改动任何账）：${sessionId}`
+          : `**退役完成**：${sessionId}`,
+      )
+      lines.push('', '⚠️ 退役≠删除：岗位墓碑、注册历史、会话存档都还在；要找回这个窗口需要人工点开。')
       return reply(true, lines)
     },
   }
 }
 
-/* ------------------------------------------------------------- /pause family */
+/* ----------------------------------------------------------------- /release */
 
 /**
- * 只读一屏：现在**真的被按下的**每一级（来自 state 目录，不猜、不缓存）。
- * `/pause` 与 `/resume` 裸跑都走这里——恢复功能有了，就得能一眼看出"按过什么、谁按的、什么时候"。
+ * `/release <项目:岗位>` —— **只交出自己持有的那一个岗位**（会话继续在岗）。
+ *
+ * 为什么需要它（线上事故的根因）：`release_domain` 一直只有工具入口，面板上"只交出一个岗位"无路可走，
+ * 只能用 `/retire`——而 `/retire` 是**会话级**的（交出全部岗位 + 撤注册 + session 级暂停 + 标题加
+ * 「（已退役）」）。只想让出一个岗位的人，被它顺手把整个窗口也退了。
+ *
+ * 契约（与其余命令一致）：解析一行、挡住明显错误、调**一个**已有工具定义（release_domain）、
+ * 把结果翻成中文回执；不重写治理逻辑、不 force、不猜人。
+ * 与 `/retire` 的边界：本命令**不撤注册、不按 session 暂停、不改标题**。
  */
-function pausedLines(deps, sessionId, name) {
-  const scopeWord = { domain: '域', session: '单会话', project: '项目', global: '全局' }
-  const lines = []
-  let entries = []
-  try {
-    const states = loadDomainStates(deps?.config?.stateDir)
-    entries = (states && Array.isArray(states.entries) ? states.entries : []).filter((row) => row && row.paused === true)
-  } catch {
-    entries = []
-  }
-  lines.push(`**当前的暂停记录**：${entries.length ? `${entries.length} 条` : '没有'}`)
-  for (const row of entries) {
-    const who = row.pausedBy ? `由 ${row.pausedBy}` : '（未记录谁按的）'
-    const when = row.pausedAt ? new Date(row.pausedAt).toLocaleString('zh-CN') : '（未记录时间）'
-    const mine = row.scope === 'session' && String(row.key) === sessionId ? '　← 就是你' : ''
-    lines.push(`· [${scopeWord[row.scope] || row.scope}] \`${row.key}\`　${who}，${when}${mine}`)
-    const reason = row.note || row.pauseNote
-    if (reason) lines.push(`  · 备注：${reason}`)
-  }
-  const sessionPaused = entries.some((row) => row.scope === 'session' && String(row.key) === sessionId)
-  lines.push(
-    '',
-    sessionPaused
-      ? '⚠️ **你自己这一级被按着** ⇒ `/resume self` 才能恢复（别的层级解开也还压着你）。'
-      : `用法：\`/${name} self|domain <项目:域>|session <会话id>|project|global\`（弹窗菜单里直接点，不用打）。`,
-  )
-  return lines
-}
-
-function resolveGate(deps, sessionId, cwd) {  const read = readRegistrations(deps.config.domainsFile)
-  const doc = read.doc || { registrations: {}, owners: [] }
-  const identity = identityOf(doc, sessionId)
-  const project = projectNameOf(cwd)
-  return { read, identity, project }
-}
-
-/**
- * `/pause` 与 `/resume` 是同一个开关的两头（v0.8.5 补上恢复：以前只有"按下去"、没有"抬起来"，
- * 恢复只能记 `set_domain_state(state=active)` 那条工具调用）。**一份实现两个命令**，避免口径漂移。
- */
-function stateCommand(ctx, deps, mode) {
-  const isPause = mode === 'pause'
-  const name = isPause ? 'pause' : 'resume'
-  const targetState = isPause ? 'paused' : 'active'
+function releaseCommand(ctx, deps) {
   return {
-    name,
-    description: isPause
-      ? '按授权范围暂停协作活动（self/domain/session 任何人；project 需项目主或体系主；global 需体系主）'
-      : '按授权范围恢复协作活动（与 pause 同一套授权；按了几级就要抬几级）',
-    input: { hint: 'self|domain <项目:域>|session <会话id>|project|global [原因]' },
+    name: 'release',
+    description: '只交出自己持有的一个岗位（写墓碑；不撤注册、不按会话暂停、不改标题——会话继续在岗）',
+    input: { hint: '<项目:岗位> | <岗位>' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
       const sessionId = callerId(agent)
-      if (!sessionId) return reply(false, ['拿不到调用者会话 id。'])
+      if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法交出岗位。请在会话窗口里直接执行这条命令。'])
+
       const tokens = words(invocation.rawInput)
-      const level = (tokens[0] || '').toLowerCase()
-      // 裸跑 `/pause` 或 `/resume`＝只读：列出**现在真的被按下的**每一级（v0.8.5 加的恢复面，
-      // 没有这一屏的话"我到底按过什么"只能去翻 state 目录）。
-      if (tokens.length === 0) return reply(true, pausedLines(deps, sessionId, name))
-      // v0.8.5：加上 `domain <键>`——菜单里「按域」那一组要有个能真跑的命令接住它。
-      // v0.8.7：加上 `session <会话id>`——"别人的单会话暂停"以前只能靠 set_domain_state 工具，没有命令入口。
-      const takesKey = level === 'domain' || level === 'session'
-      const rawKey = takesKey ? tokens[1] || '' : ''
-      const reason = tokens.slice(takesKey ? 2 : 1).join(' ')
-      if (!['self', 'domain', 'session', 'project', 'global'].includes(level)) {
-        return reply(false, [
-          `用法：\`/${name} self|domain <项目:域>|session <会话id>|project|global [原因]\``,
-          '· self＝只动自己（任何会话都能按）',
-          '· domain＝动一个域（该域负责人、项目主或体系主可按下）',
-          '· session＝动某一条会话（自己 / 体系主 / 该会话所属项目的主会话）',
-          '· project＝动整个项目（需项目主会话或体系主会话）',
-          '· global＝动全局（需体系主会话）',
-        ])
-      }
-      if (level === 'domain' && !rawKey) {
-        return reply(false, [`用法：\`/${name} domain <项目:域> [原因]\`（例如 \`/${name} domain tixiweihu:docs\`）`, '菜单里有按域的现成选项，不用手打。'])
-      }
-      let sessionKey = ''
-      if (level === 'session') {
-        if (!rawKey) {
-          return reply(false, [
-            `用法：\`/${name} session <会话id> [原因]\``,
-            '· 自己用 `self` 更短；动别人要给完整 id（`session-<uuid>`）或唯一短号（`sess-xxxxxxxx`）。',
-          ])
-        }
-        const resolved = resolveSessionTarget(ctx, deps, rawKey)
-        if (!resolved.ok) {
-          const lines = [resolved.text]
-          if (resolved.candidates && resolved.candidates.length) {
-            lines.push(`· 候选：${resolved.candidates.slice(0, 8).map((id) => `\`${id}\``).join('、')}`)
-          }
-          return reply(false, lines)
-        }
-        sessionKey = resolved.id
-      }
       const cwd = callerCwd(ctx, agent)
-      const gate = resolveGate(deps, sessionId, cwd)
-      const check = checkAuthority(gate, level, sessionId, {
-        deps,
-        domainKey: rawKey,
-        sessionKey,
-        sessionProject: sessionKey ? projectOfSession(ctx, deps, sessionKey) : null,
-      })
-      if (!check.ok) return reply(false, check.lines)
-      const target = level === 'self'
-        ? { scope: 'session', key: sessionId }
-        : level === 'session'
-          ? { scope: 'session', key: check.key || sessionKey }
-          : level === 'domain'
-            ? { scope: 'domain', key: check.key }
-            : { scope: level, key: level === 'global' ? '*' : check.project }
-      if (!deps.defs || !deps.defs.pause) return reply(false, ['set_domain_state 不可用（插件未完整加载）。'])
-      const result = await deps.defs.pause.execute(
-        {
-          domain: target.key,
-          scope: target.scope,
-          state: targetState,
-          note: reason || (isPause ? '人工暂停（/pause）' : '人工恢复（/resume）'),
-          confirm: target.scope === 'global' ? true : undefined,
-        },
-        { agent },
-      )
-      if (!isPause) {
+      const project = projectNameOf(cwd)
+      const mine = ownedPostsInBook(deps, sessionId)
+
+      // 裸跑 `/release` ＝ 只读一屏（菜单里"没有可交出的岗位"那一行也走这里）。
+      if (tokens.length === 0) {
         return reply(true, [
-          `**恢复已执行**：${level}${level === 'global' ? '' : `（${target.key}）`}`,
-          '· 政策轴＝活动。恢复时**重新评估 OR**：只重投「现在不再被任何一级压着」的排队消息，',
-          '  仍被别的级压着的保持 pending（回执里 drain.stillPausedBy 会列出来）。',
-          '· ⚠️ 恢复不会自己唤醒离线会话——被按下的目标不会被别人自动叫醒。',
-          '',
-          '```json', JSON.stringify(result, null, 2), '```',
+          `**你持有的岗位**：${mine.length ? mine.map((row) => `\`${row.key}\``).join('、') : '无'}`,
+          `**用法**：\`/release <项目:岗位>\`（也接受纯岗位名，项目取 cwd 目录名小写：${project || '(推不出)'}）`,
+          '· 只交出**这一个**岗位：写墓碑（terminatedAt / terminatedBy），**不撤注册、不按会话暂停、不改标题**——会话继续在岗。',
+          '· 要结束整个会话（交出全部岗位 + 撤注册 + session 级暂停 + 标题加「（已退役）」）用 `/retire`。',
         ])
       }
-      return reply(true, [
-        `**暂停已设置**：${level}${level === 'global' ? '' : `（${target.key}）`}`,
-        '· 政策轴＝已暂停：新的插件介导投递/新建会话会被拦下并落盘入队。',
-        '· ⚠️ **正在跑的回合不会被打断**——暂停是政策闸，不是中断器。',
-        '',
-        '```json', JSON.stringify(result, null, 2), '```',
-        '恢复：`/resume <同一层级>`（菜单里有），不用再记工具调用。',
-      ])
+      // 一次只处理一个键：多余参数**不忽略**（这是删在任声明的动作，宁可拒绝也不猜）。
+      if (tokens.length > 1) {
+        return reply(false, [
+          '用法：`/release <项目:岗位>`　一次只交出一个岗位。',
+          `收到的：\`${tokens.join(' ')}\``,
+          '· 要一次交出全部岗位用 `/retire`。',
+        ])
+      }
+      // 纯岗位名：按调用者 cwd 推项目（与 `/register domain` / claim 同一口径）。
+      const raw = tokens[0]
+      const derivedKey = !raw.includes(':') && project ? `${project}:${raw}` : null
+      const key = derivedKey || raw
+      // 短名可能还落在**别的项目**的同名岗位上（"我明明有 asr" 的错觉多半来自这里）：
+      // 只读出来给人看，**一个都不碰**——别人的声明不归本命令管。
+      const sameShort = derivedKey
+        ? postsByShortName(deps, raw).filter((row) => String(row.key).toLowerCase() !== derivedKey.toLowerCase())
+        : []
+      if (!deps.defs || !deps.prims.release) {
+        return reply(false, ['release_domain 不可用（插件未完整加载），岗位交不出去。'])
+      }
+      warn(
+        `[${TRACE_ID_RELEASE}] 入口：/release 交出岗位 key=${key}（原始输入 ${raw}${derivedKey ? '，纯岗位名按 cwd 推项目' : ''}）` +
+          `操作人=${sessionId}；只允许释放自己持有的岗位，不 force。`,
+      )
+      let result
+      try {
+        // 1.0（体系主 2026-11-02）：v2 release 只认 **postId**（不认 name/project/domain）。
+        // 传 undefined ⇒ releasePost 走"交出自己当前持有的岗"分支，
+        // 于是 /release <别人的岗> 会把**自己的岗**退掉、别人的纹丝不动，回执还报成功。
+        // 所以必须先把 key 解析成 postId。
+        const targetPostId = resolvePostIdByKey(deps, key)
+        if (!targetPostId) {
+          return reply(false, [`❌ 账本里找不到岗位 ${key}，无法释放（不会动你自己的岗）。`])
+        }
+        result = await deps.prims.release.execute({ postId: targetPostId }, { agent })
+      } catch (error) {
+        warn(`[${TRACE_ID_RELEASE}] 异常：release_domain 执行失败 key=${key} 操作人=${sessionId} ⇒ ${messageOf(error)}；按失败回报。`)
+        return reply(false, [
+          `❌ 交不出去：release_domain 执行失败（${messageOf(error)}）。`,
+          '· 无法确认在任声明册有没有被改动 ⇒ 用 `/register` 核对一次当前身份，再决定要不要重跑。',
+        ])
+      }
+      return releaseReceipt({ result, key, raw, derivedKey, sessionId, mine, sameShort })
     },
   }
 }
 
-function pauseCommand(ctx, deps) {
-  return stateCommand(ctx, deps, 'pause')
-}
+/**
+ * 把 `release_domain` 的回执翻成中文一屏：**只报事实**，失败一律说清是哪一种失败。
+ * 三条硬规矩：① 别人的岗位只报"谁持有 + 本命令不 force"；② 一句话都不许把失败说成成功；
+ * ③ 成功时明确列出"没做"的三件事（撤注册 / session 暂停 / 改标题）。
+ */
+function releaseReceipt({ result, key, raw, derivedKey, sessionId, mine, sameShort }) {
+  // ── 1.0（体系主 2026-11-02）：v2 `release` 的回执契约是
+  //    `{ok, code, message, postId, revision, detail:{name,project,layer,state,previousOwner,newOwner}}`。
+  //    旧实现读 outcome / lifecycle / postStillExists / queue / holders / keys —— v2 **一个都没有**，
+  //    于是 5 个分支全不命中、只剩 unknown ⇒ **真退成功了也报"未交出"**（假红，会让人重跑）。
+  //    这里按 v2 契约整段重写，旧字段一个不引用。
+  const detail = (result && result.detail) || {}
+  if (result && result.ok === true) {
+    const releasedKey =
+      detail.name && detail.project ? `${detail.project}:${detail.name}` : detail.name || key
+    const lines = [
+      `✅ 已交出岗位：**${releasedKey}**`,
+      `· 会话：${sessionId}——**会话继续在岗**：没有按 session 级暂停、注册没有撤、标题没有改。`,
+      '· 岗位**仍在**：已留成「空岗」（无人负责），开岗记录保留——下一个负责人 `claim` 就是「填入」，不用重新开岗。',
+      '',
+      '· 这个岗位现在无主：换人可让新负责人 `claim` 认领。',
+      '· 要连会话一起收掉用 `/retire`。',
+    ]
+    warn(`[${TRACE_ID_RELEASE}] 结果：已交出 ${releasedKey}（操作人=${sessionId}）。`)
+    return reply(true, lines)
+  }
 
-function resumeCommand(ctx, deps) {
-  return stateCommand(ctx, deps, 'resume')
+  const code = (result && result.code) || 'unknown'
+  const reason = detail.reason || ''
+  const why =
+    {
+      'no-actor': '拿不到调用者身份（宿主没注入会话 id）。',
+      'no-post-held': '你当前没有持有任何岗位。',
+      authority: `你没有权限交出 ${key}（既不是负责人，也没有覆盖该岗位的权限）。`,
+      'post-vacant': `${key} 现在是空岗，没有可交出的负责人。`,
+      'not-found': `账本里没有 ${key} 这个岗位。`,
+      terminated: `${key} 已经终结了。`,
+    }[reason] ||
+    (result && result.message) ||
+    `未知失败（code=${code}）`
+  warn(
+    `[${TRACE_ID_RELEASE}] 分支：未交出 ${key}（code=${code}${reason ? '/' + reason : ''}，操作人=${sessionId}）；本命令不 force、不猜人。`,
+  )
+  return reply(false, [`❌ 交不出去：${why}`, `· code=${code}${reason ? ` / reason=${reason}` : ''}`])
 }
-
-/* --------------------------------------------------- pause-all 的二次确认（v0.8.7 真做） */
 
 /**
- * 二次确认的时效：60 秒。
- * v0.8.0~0.8.6 这里只有文案——第一次调用只是回一句"请在 60 秒内再发一次"，服务端**不记任何状态**，
- * 于是 `--confirm` 一次就能过、60 秒也从来没被检查过。现在把待确认落盘（一会话一文件）：
- * 首次写、带 --confirm 时校验（同一层级 + 未超时）后再删。
+ * 68 写入层：命令收口记账（9 条命令的唯一出口）。
+ *
+ * 与工具侧（tools.js 的 noteLedgerTool）同一套口径：一次调用追加一行，
+ * **记账失败只 warn，绝不改命令回执**。`outcomeOverride` 只给"被闸拒"那条用。
  */
-const PAUSE_ALL_TTL_MS = 60 * 1000
-
-function pauseAllPendingFile(config, sessionId) {
-  return path.join(stateRoot(config.stateDir), 'pause-all-pending', `${sessionId}.json`)
-}
-
-function writePauseAllPending(config, sessionId, payload) {
+function noteLedgerCommand(name, invocation, result, stateDir, outcomeOverride) {
   try {
-    const file = pauseAllPendingFile(config, sessionId)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    const tmp = `${file}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8')
-    fs.renameSync(tmp, file)
-    return { ok: true, file }
+    const event = eventFromCommandCall({ name, invocation, result })
+    noteEvent(stateDir, outcomeOverride ? { ...event, outcome: outcomeOverride, wrote: false } : event)
   } catch (error) {
-    return { ok: false, error: error?.message || String(error) }
-  }
-}
-
-function readPauseAllPending(config, sessionId) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(pauseAllPendingFile(config, sessionId), 'utf8'))
-    return parsed && typeof parsed === 'object' ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function clearPauseAllPending(config, sessionId) {
-  try {
-    fs.rmSync(pauseAllPendingFile(config, sessionId), { force: true })
-    return true
-  } catch {
-    return false
+    warn(`事件流（命令）记账异常 ⇒ 忽略：${error?.message || String(error)}`)
   }
 }
 
 /**
- * Did `set_domain_state` refuse / fail? Only a receipt that really leaves this scope paused may be
- * reported as success; `already-paused` is an idempotent success (the wanted state already holds).
- * Added with F-05 (robustness audit 2026-10-23): `/pause-all` used to return `kind:'success'` even
- * when the pause tool refused, so the menu showed "done" for a pause that never happened.
+ * `/pause-all` 的审计行。**保持原契约**（`<stateDir>/audit.jsonl`，`commands.test.mjs` 有"审计必须落盘"的断言），
+ * 并在 v0.9.x（68）里**另外**往事件流追加一条同义事件。
+ *
+ * 为什么不直接改道到 ledger：那会改掉一条既有契约（测试当场就抓到了）。批 1 的口径是
+ * **只加不改**——两条并存、audit.jsonl 仍是 /pause-all 的正式审计；等 68 的读侧做完、
+ * 由用户拍板"审计统一到事件流"再撤旧的那条（届时改测试是有意识的改严，不是偷偷放宽）。
  */
-function pauseAllRefusalOf(result) {
-  if (!result || typeof result !== 'object') return '工具没有返回结果'
-  const outcome = String(result.outcome ?? '')
-  if (outcome === 'paused' || outcome === 'already-paused' || outcome === 'resumed') return null
-  // Results without an `outcome` (older/fake tool shapes) are judged by `ok`, so a legacy
-  // `{ok:true, state:'paused'}` receipt is still a success.
-  if (!outcome) return result.ok === true ? null : String(result.error || result.reason || result.hint || 'missing-outcome')
-  return String(result.reason || result.hint || outcome)
-}
-
-function pauseAllCommand(ctx, deps) {
-  return {
-    name: 'pause-all',
-    description: '紧急暂停入口：self 随时；project/global 需一次确认 + 必填原因 + 审计留痕',
-    input: { hint: '<self|project|global> <原因> [--confirm]' },
-    async handler(invocation) {
-      const agent = invocation && invocation.agent
-      const sessionId = callerId(agent)
-      if (!sessionId) return reply(false, ['拿不到调用者会话 id。'])
-      const parsed = parseFlags(words(invocation.rawInput))
-      const level = (parsed.rest[0] || '').toLowerCase()
-      const reason = parsed.rest.slice(1).join(' ')
-      if (!['self', 'project', 'global'].includes(level)) {
-        return reply(false, ['用法：`/pause-all <self|project|global> <原因> [--confirm]`', '· 必须写原因；project/global 第一次只会返回确认命令，带 `--confirm` 才真的执行。'])
-      }
-      if (!reason) return reply(false, ['`/pause-all` 必须写原因（会进审计）。例如：`/pause-all global 注入风险，先停住 原因`。'])
-      if (level !== 'self' && !parsed.flags.has('confirm')) {
-        const wrote = writePauseAllPending(deps.config, sessionId, { scope: level, reason, at: new Date().toISOString() })
-        return reply(true, [
-          `这是**强制暂停 ${level}**，还没有执行。`,
-          `确认请在 60 秒内再发一次：\`/pause-all ${level} ${reason} --confirm\``,
-          wrote.ok
-            ? '· 已记下这次待确认（60 秒后自动失效，且只认发起的这条会话）。'
-            : `· ⚠️ 待确认没落盘（${wrote.error}）⇒ 下一步的 --confirm 一定会被拒。`,
-          '（任意已注册会话都可以发起；确认与原因会写审计。）',
-        ])
-      }
-      if (level !== 'self') {
-        // v0.8.7：--confirm 必须**对得上刚才那次待确认**——不再"一次 --confirm 就能过"。
-        const pending = readPauseAllPending(deps.config, sessionId)
-        if (!pending) {
-          return reply(false, [
-            '没有待确认的强制暂停：`--confirm` 不能一步到位。',
-            `先发一次不带 --confirm 的：\`/pause-all ${level} ${reason}\``,
-          ])
-        }
-        if (String(pending.scope) !== level) {
-          return reply(false, [
-            `待确认的是 **${pending.scope}**，不是 ${level} ⇒ 拒执行（防"确认了 A 却执行 B"）。`,
-            `先发一次 \`/pause-all ${level} ${reason}\` 重新确认。`,
-          ])
-        }
-        const ageMs = Date.now() - Date.parse(pending.at)
-        if (!Number.isFinite(ageMs) || ageMs > PAUSE_ALL_TTL_MS) {
-          clearPauseAllPending(deps.config, sessionId)
-          return reply(false, [
-            '确认已过期（超过 60 秒）⇒ 没有执行。',
-            `重新来一次：先 \`/pause-all ${level} ${reason}\`，再在 60 秒内带 --confirm 发。`,
-          ])
-        }
-        clearPauseAllPending(deps.config, sessionId)
-      }
-      const cwd = callerCwd(ctx, agent)
-      const gate = resolveGate(deps, sessionId, cwd)
-      const target = level === 'self' ? { scope: 'session', key: sessionId } : { scope: level, key: level === 'global' ? '*' : gate.project }
-      if (target.scope !== 'session' && !target.key) return reply(false, ['推不出项目名（cwd 拿不到）⇒ 无法强制暂停项目。'])
-      if (!deps.defs || !deps.defs.pause) return reply(false, ['set_domain_state 不可用（插件未完整加载）。'])
-      const result = await deps.defs.pause.execute(
-        { domain: target.key, scope: target.scope, state: 'paused', note: `强制暂停：${reason}`, confirm: target.scope === 'global' ? true : undefined },
-        { agent },
-      )
-      const audit = appendAudit(deps.config, { action: 'pause-all', scope: target.scope, key: target.key, by: sessionId, reason })
-      // F-05：工具拒绝 / 写盘失败时**不许回 success**（旧行为一律 reply(true)，菜单看起来"做完了"）。
-      const refusal = pauseAllRefusalOf(result)
-      if (refusal) {
-        return reply(false, [
-          `**强制暂停没有生效**：${level}（${target.key}）`,
-          `· 原因：${refusal}`,
-          '· 政策轴没有改变：一切照旧，修好上面的原因后再试。',
-          audit.ok ? `· 审计已落盘（记录的是"已发起"）：${audit.file}` : `· ⚠️ 审计写入失败：${audit.error}`,
-          '```json', JSON.stringify(result, null, 2), '```',
-        ])
-      }
-      return reply(true, [
-        result && result.outcome === 'already-paused'
-          ? `**本来就已经暂停**（幂等，没有改动）：${level}（${target.key}）`
-          : `**强制暂停已执行**：${level}（${target.key}）`,
-        audit.ok ? `· 审计已落盘：${audit.file}` : `· ⚠️ 审计写入失败：${audit.error}`,
-        '· ⚠️ 正在跑的回合不会被打断；恢复要人显式按 active。',
-        '```json', JSON.stringify(result, null, 2), '```',
-      ])
-    },
-  }
-}
-
-function checkAuthority(gate, level, sessionId, extra = {}) {
-  if (level === 'self') return { ok: true }
-  if (gate.read.error) {
-    return { ok: false, lines: [`注册册读不懂（${gate.read.error}）⇒ 判不出身份，按规则拒绝。`, '先修好 _registry\\domains.json 再暂停。'] }
-  }
-  const { identity, project } = gate
-  if (level === 'session') {
-    // v0.8.7：单会话这一级支持**指定 id**（以前只能 `self`，别人的单会话暂停没有命令入口）。
-    // 授权：自己 ∪ 体系主 ∪ 该会话所属项目的主会话。
-    const key = String(extra.sessionKey || '').trim()
-    if (!key) return { ok: false, lines: ['要动哪一条会话？写法：`/pause session <会话id>`。'] }
-    if (key === sessionId) return { ok: true, key }
-    if (identity.systemMain) return { ok: true, key }
-    const projectOfTarget = String(extra.sessionProject || '').trim().toLowerCase()
-    if (projectOfTarget && identity.projectMains.includes(projectOfTarget)) return { ok: true, key }
-    return {
-      ok: false,
-      lines: [
-        `你（${sessionId}）既不是这条会话本身，也不是它的项目主或体系主 ⇒ 拒绝动它。`,
-        `· 目标：${key}${projectOfTarget ? `（项目 ${projectOfTarget}）` : '（推不出属于哪个项目）'}`,
-        '· 出路：让它自己 `/pause self`；或由体系主 / 该项目的项目主来按。',
-      ],
-    }
-  }
-  if (level === 'domain') {
-    // 域级暂停：**要求这个域真的存在**（域级暂停挂在声明册的一个 key 上，它不是"整台机器"或
-    // "某个项目"级别的开关）；按下的人要么是该域负责人，要么是项目主 / 体系主。
-    const key = String(extra.domainKey || '').trim()
-    if (!key) return { ok: false, lines: ['要暂停哪个域？写法：`/pause domain <项目:域>`。'] }
-    const loaded = loadDeclarations(extra.deps?.config?.domainsFile)
-    const entry = loaded?.byKey?.get(key.toLowerCase()) || null
-    if (!entry) {
-      return {
-        ok: false,
-        lines: [
-          `域名册里没有「${key}」这条在任声明 ⇒ 没有可暂停的域。`,
-          '· 先看现有域：`/register`（或问一句"列出在任声明"）',
-          '· 要暂停整个项目用 `/pause project`；只停自己用 `/pause self`',
-        ],
-      }
-    }
-    const isProjectMain = identity.projectMains.includes(entry.project) || identity.roles.some((role) => role.layer === 'project' && role.project === entry.project)
-    if (entry.sessionId === sessionId || identity.systemMain || isProjectMain) return { ok: true, key: entry.key, project: entry.project }
-    return {
-      ok: false,
-      lines: [
-        `你（${sessionId}）既不是「${entry.key}」的负责人，也不是它所在项目的主会话 ⇒ 拒绝暂停这个域。`,
-        `· 该域负责人：${entry.sessionId}`,
-        '· 出路：让负责人自己按；或由项目主/体系主按；只停自己用 `/pause self`。',
-      ],
-    }
-  }
-  if (level === 'project') {
-    const isProjectMain = identity.projectMains.includes(project) || identity.roles.some((role) => role.layer === 'project' && role.project === project)
-    if (identity.systemMain || isProjectMain) return { ok: true, project }
-    return {
-      ok: false,
-      lines: [
-        `你（${sessionId}）不是项目 \`${project || '(推不出)'}\` 的主会话，也不是体系主会话 ⇒ 拒绝暂停整个项目。`,
-        `· 本项目主会话：${identity.roles.filter((role) => role.layer === 'project').map((role) => role.key).join('、') || '（没有注册记录）'}`,
-        '· 出路：让项目主会话执行；或先 `/register project`（若确实没有主会话）；或只暂停你自己：`/pause self`。',
-      ],
-    }
-  }
-  if (level === 'global') {
-    if (identity.systemMain) return { ok: true, project }
-    return {
-      ok: false,
-      lines: [
-        `你（${sessionId}）不是体系主会话 ⇒ 拒绝暂停全局。`,
-        '· 出路：由体系主会话执行；或只暂停你自己：`/pause self`；紧急情况用 `/pause-all global <原因> --confirm`（会留审计）。',
-      ],
-    }
-  }
-  return { ok: false, lines: ['未知层级。'] }
-}
-
 function appendAudit(config, record) {
   try {
     const dir = stateRoot(config.stateDir)
     fs.mkdirSync(dir, { recursive: true })
     const file = path.join(dir, 'audit.jsonl')
     fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...record }) + '\n', 'utf8')
+    // 68：同一条动作也进事件流（失败只 warn，不影响上面的正式审计）。
+    noteEvent(config && config.stateDir, {
+      kind: 'command',
+      action: (record && record.action) || 'audit',
+      sessionId: record && record.by ? String(record.by) : null,
+      duty: record && record.key ? String(record.key) : null,
+      target: record && record.scope ? String(record.scope) : null,
+      outcome: 'ok',
+      wrote: true,
+      detail: record && record.reason ? { reason: String(record.reason) } : undefined,
+    })
     return { ok: true, file }
   } catch (error) {
     return { ok: false, error: error?.message || String(error) }
   }
 }
 
+/* ---------------------------------------- /post /newpost /unpost（67 空岗，2026-10-29） */
+
+const TRACE_ID_POSTCMD = 'bridge-v100-1029'
+
+/** 把一条命令尾解析成「项目:岗位」：完整写法直接用；短名用项目名（cwd basename）兜。 */
+function resolvePostKey(rawInput, cwd) {
+  const tokens = words(rawInput)
+  if (tokens.length !== 1) return { error: '要且只要一个岗位名（例如 `/post tixiweihu:docs` 或 `/post docs`）。' }
+  const split = splitDomainTarget(tokens[0], projectNameOf(cwd) || undefined)
+  if (split.error) return { error: split.error }
+  if (!split.project) return { error: '岗位名是短名但推不出项目（本会话 cwd 拿不到）⇒ 请写「项目:岗位」。' }
+  return { key: split.project + ':' + split.domain, project: split.project, domain: split.domain }
+}
+
+/** 开岗 / 终结空岗只允许**主会话**（体系主 / 项目主）。返回 {denial} 或 {self}。 */
+function mainOnlyDenial(agent, config, actionWord) {
+  const self = describeSelf(agent, emptyIndex(), config)
+  const layers = Array.isArray(self && self.dutyLayers) ? self.dutyLayers : []
+  if (layers.includes('system') || layers.includes('project')) return { self, denial: null }
+  return {
+    self,
+    denial: reply(false, [
+      `❌ 「${actionWord}」是**主会话**的动作（体系主 :system 或项目主 :main），岗位负责人不能做。`,
+      layers.length ? `· 你现在是 layer=(${layers.join('/')})。` : '· 你现在没有在任身份。',
+      '· 需要的话让体系主/项目主来做。',
+    ]),
+  }
+}
+
+function postCommand(ctx, deps) {
+  return {
+    name: 'post',
+    description: '开一个**空岗**（只建岗位、不指定负责人）；之后由会话认领（/register）或新建会话认领（/newpost）',
+    input: { hint: '<项目:岗位> | <岗位>' },
+    async handler(invocation) {
+      const agent = invocation && invocation.agent
+      const sessionId = callerId(agent)
+      if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法开岗。'])
+      const { denial } = mainOnlyDenial(agent, deps.config, '开岗')
+      if (denial) return denial
+      const r = resolvePostKey(invocation && invocation.rawInput, callerCwd(ctx, agent))
+      if (r.error) return reply(false, ['用法：`/post <项目:岗位>`（或纯岗位名，项目取你 cwd 目录名）。', `· ${r.error}`])
+      if (!deps.defs || !deps.prims.post) return reply(false, ['post_domain 工具不可用（插件未完整加载）。'])
+      warn(`[${TRACE_ID_POSTCMD}] 入口：/post 开空岗 key=${r.key} 操作人=${sessionId}`)
+      let res
+      try {
+        // 1.0（体系主 2026-11-02）：v2 `post` 的签名是 `{name, project, …}`，**没有 `key`**。
+        // 传 `{key}` ⇒ `name` 是 undefined ⇒ layerOfName(undefined)='domain' ⇒ 要么被拒、要么建出无名岗。
+        // 这和 `/register domain` 丢项目是同一类 bug：命令层按旧工具的参数形状调新原语。
+        const colon = String(r.key).indexOf(':')
+        const postArgs =
+          colon > 0
+            ? { name: String(r.key).slice(colon + 1), project: String(r.key).slice(0, colon) }
+            : { name: String(r.key) }
+        res = await deps.prims.post.execute(postArgs, { agent })
+      } catch (error) {
+        warn(`[${TRACE_ID_POSTCMD}] 异常：/post 开空岗 key=${r.key} ⇒ ${messageOf(error)}`)
+        return reply(false, [`❌ 开岗失败：post_domain 抛错（${messageOf(error)}）。`])
+      }
+      // 1.0（体系主 2026-11-02）：v2 `post` 的回执是 `{ok, code, message, postId}`，**没有 `outcome`**。
+      // 旧代码只认 `outcome === 'posted'` ⇒ 账本明明开成功了，命令却回「开岗没成功（outcome=?）」。
+      // 这是第三个"按旧工具形状读新原语回执"的 bug（前两个：/register 丢 project、/post 传 key）。
+      // 1.0：v2 openPost 只回 {ok, code, message, postId, revision, detail}——没有 outcome、没有 annotated-*。
+      const outcome = res && res.ok === true ? 'posted' : null
+      if (outcome === 'posted') {
+        warn(`[${TRACE_ID_POSTCMD}] 结果：已开空岗 ${r.key}`)
+        return reply(true, [
+          `✅ 已开空岗：**${r.key}**（还没有负责人）`,
+          '· 在空槽上点「找会话认领」挑一个已有会话，或点「新建会话认领」开一个新会话担任它。',
+        ])
+      }
+      return reply(false, [`❌ 开岗没成功（outcome=${outcome || '?'}）${res && res.hint ? '：' + res.hint : ''}`])
+    },
+  }
+}
+
+function newpostCommand(ctx, deps) {
+  return {
+    name: 'newpost',
+    description: '为一个空岗**新建会话并让它认领**（开一个新负责人接这个空岗）',
+    input: { hint: '<项目:岗位> | <岗位>' },
+    async handler(invocation) {
+      const agent = invocation && invocation.agent
+      const sessionId = callerId(agent)
+      if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法新建会话。'])
+      const { denial } = mainOnlyDenial(agent, deps.config, '新建会话认领')
+      if (denial) return denial
+      const r = resolvePostKey(invocation && invocation.rawInput, callerCwd(ctx, agent))
+      if (r.error) return reply(false, ['用法：`/newpost <项目:岗位>`。', `· ${r.error}`])
+      if (!deps.defs || !deps.defs.create) return reply(false, ['create_domain_session 不可用（插件未完整加载）。'])
+      // ── 1.0（2026-11-02）：判据搬回**唯一真值** `posts.json`。
+      // 旧写法读 `domains.json`（在任声明册）：那是第二本账，本机上它跟 `posts.json` 早已不同步，
+      // 结果就是「账本里明明摆着一个空岗，`/newpost` 却回『没有这个岗位』」（N1 红在这条）。
+      // 附带效果：全新安装（没有任何旧台账）也能用 `/newpost`——这正是"包要干净"的一部分。
+      const target = findActivePostByKey(deps, r.key)
+      if (!target) return reply(false, [`❌ 账本里没有岗位：${r.key}（先 \`/post ${r.key}\` 开岗）。`])
+      if (target.ownerSessionId) {
+        return reply(false, [
+          `❌ \`${r.key}\` 已经有负责人（${target.ownerSessionId}），不用新建会话。要换人请走 \`handoff\`。`,
+        ])
+      }
+      warn(`[${TRACE_ID_POSTCMD}] 入口：/newpost 建会话认领 key=${r.key} 操作人=${sessionId}`)
+      let created
+      try {
+        created = await deps.defs.create.execute({
+          layer: 'domain',
+          domain: r.key,
+          // 不再传 `claim:true`（1.0 已废弃：建会话不记账）。传了只会让回执多一段
+          // "这个参数已废弃、什么都没记"，对本命令没有任何作用。
+          title: defaultHandoffTitle('domain', r.key),
+          // 1.0（T16a-1 断账）：**这句话必须是真话**——建会话不再记账，新会话此刻没有岗位。
+          task:
+            `你要接 \`${r.key}\`，但**现在还没有到手**：建会话不记账（\`claim\` 已废弃）。` +
+            `先看这个岗位在账本里是不是空着（\`board\`）：空岗就自己走 \`claim\`，有人在岗就走 \`handoff\`。` +
+            `拿到岗之后，再从 PROJECT.md §当前状态 / §下一步 接手。`,
+        }, { agent })
+      } catch (error) {
+        warn(`[${TRACE_ID_POSTCMD}] 异常：/newpost key=${r.key} ⇒ ${messageOf(error)}`)
+        return reply(false, [`❌ 新建会话失败：${messageOf(error)}`])
+      }
+      if (!created || created.created !== true) {
+        return reply(false, [
+          `❌ 没能新建会话（${(created && (created.reason || created.error)) || '?'}）`,
+          created && created.hint ? '· ' + created.hint : '',
+        ].filter(Boolean))
+      }
+      const sid = (created.session && created.session.id) || created.sessionId || '（未知）'
+      // 1.0（T16a-1 断账）：回执不许再说"已认领"——建会话不记账，岗位没到手。
+      warn(`[${TRACE_ID_POSTCMD}] 结果：已建会话 ${sid}；岗位 ${r.key} **未认领**（1.0 建会话不记账）`)
+      return reply(true, [
+        `✅ 已新建会话：**${sid}**（岗位 ${r.key} **还没有认领**）`,
+        `· 1.0 起建会话不记账：认领已废弃，得在新会话里走 \`claim\`（空岗）或 \`handoff\`（有人在岗）。`,
+        '· 它不会自动被翻到前台；到左侧栏点开它，让它先 `board` 看一眼再 claim。',
+      ])
+    },
+  }
+}
+
+function unpostCommand(ctx, deps) {
+  return {
+    name: 'unpost',
+    description: '终结一个**空岗**（永久移除并写墓碑）；有负责人的岗位请先让负责人退役，本命令不动有主岗位',
+    input: { hint: '<项目:岗位> | <岗位>' },
+    async handler(invocation) {
+      const agent = invocation && invocation.agent
+      const sessionId = callerId(agent)
+      if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法终结岗位。'])
+      const { denial } = mainOnlyDenial(agent, deps.config, '终结空岗')
+      if (denial) return denial
+      const r = resolvePostKey(invocation && invocation.rawInput, callerCwd(ctx, agent))
+      if (r.error) return reply(false, ['用法：`/unpost <项目:岗位>`。', `· ${r.error}`])
+
+      // ── 1.0（体系主 2026-11-02）：/unpost 改走 `terminate` 原语，**旧账三件全部删除**。
+      // 删除的是：loadDeclarations / updateDeclarations / writeDomainStateAtomic。
+      // 为什么必须删而不是留着：旧尾巴会写第二份"事实"（domains.json 的墓碑），
+      // 与 posts.json 的终止状态并存 ⇒ 两个真相源。这比"完全没有"更糟。
+      const prims = (deps && (deps.prims || deps.primitives)) || {}
+      if (!prims.terminate) {
+        return reply(false, ['terminate 原语不可用（插件未完整加载），无法终结岗位。'])
+      }
+      const targetPostId = resolvePostIdByKey(deps, r.key)
+      if (!targetPostId) {
+        return reply(false, [`❌ 账本里没有岗位：${r.key}（不会去动旧账）。`])
+      }
+      warn(`[${TRACE_ID_POSTCMD}] 入口：/unpost 终结空岗 key=${r.key} postId=${targetPostId} 操作人=${sessionId}`)
+
+      let res
+      try {
+        res = await prims.terminate.execute({ postId: targetPostId }, { agent })
+      } catch (error) {
+        return reply(false, [`❌ 终结失败：terminate 抛错（${messageOf(error)}）。`])
+      }
+
+      if (res && res.ok === true) {
+        const d = (res && res.detail) || {}
+        const key2 = d.name && d.project ? `${d.project}:${d.name}` : r.key
+        warn(`[${TRACE_ID_POSTCMD}] 结果：已终结空岗 ${key2}（操作人=${sessionId}）`)
+        return reply(true, [
+          `✅ 已终结空岗：**${key2}**`,
+          '· 账本已写 terminatedAt —— 它不再出现在 board 上，也不能再被 claim。',
+          '· 要复用同名岗位，开岗时传 confirmReuseName。',
+        ])
+      }
+
+      const code = (res && res.code) || 'unknown'
+      const reason = (res && res.detail && res.detail.reason) || ''
+      const why =
+        {
+          authority: '终结需要覆盖该项目的权限（体系主 / 项目主）。',
+          'post-staffed': '这个岗位**还有负责人**，不能直接终结——先让负责人交出岗位。',
+          'post-terminated': '这个岗位已经终结过了。',
+          'not-found': '账本里没有这个岗位。',
+        }[reason] ||
+        (res && res.message) ||
+        `未知失败（code=${code}）`
+      return reply(false, [`❌ 终结失败：${why}`, `· code=${code}${reason ? ` / reason=${reason}` : ''}`])
+    },
+  }
+}
+
+/* --------------------------------------- /deretire（D2 主会话专用·代退役，2026-10-30） */
+
+/**
+ * `/deretire <会话id> [原因]` —— **主会话专用**：代某个会话退役。
+ * 释放它持有的全部岗位（直接改册 + 写墓碑，不走 release_domain——那只认调用者本人）、撤它的注册、
+ * 按 session 级暂停并写退役判据；不改目标标题（无窗口句柄可改时如实说）。
+ * 这是「正规代操作」，不是 force 开关：只有体系主/项目主能做。
+ */
+function deretireCommand(ctx, deps) {
+  return {
+    name: 'deretire',
+    description: '【主会话专用】代指定会话退役：代它交出账本里的全部岗位 + 写退役判据 + 降权限档（不改目标标题、不删任何历史）',
+    input: { hint: '<会话id> [原因]' },
+    async handler(invocation) {
+      const agent = invocation && invocation.agent
+      const caller = callerId(agent)
+      if (!caller) return reply(false, ['拿不到调用者会话 id，无法代退役。'])
+      const self = describeSelf(agent, emptyIndex(), deps.config)
+      const layers = Array.isArray(self && self.dutyLayers) ? self.dutyLayers : []
+      if (!(layers.includes('system') || layers.includes('project'))) {
+        return reply(false, ['「代退役」只允许**主会话**（体系主 :system / 项目主 :main）执行。', '· 岗位负责人不能代别人退役；退役你自己用 `/retire`。'])
+      }
+      const tokens = words(invocation.rawInput)
+      const target = tokens[0] || ''
+      if (!target) return reply(false, ['用法：`/deretire <会话id> [原因]`（主会话专用）。'])
+      if (target === caller) return reply(false, ['要退役你自己请用 `/retire`（`/deretire` 是代别人）。'])
+      const reason = tokens.slice(1).join(' ') || `主会话 ${caller} 代退役`
+      const lines = [`**代退役：${target}**（执行人 ${caller}）`]
+
+      // ── 1.0（2026-11-02 旧账剥离 + 修假绿）：代退役必须**真的动账本**。
+      // 以前这两步是"撤旧册 registrations + 直接删旧册 owners + 写旧墓碑"，
+      // `posts.json` 一个字节都不动、回执照样打成功 —— 与 `/unpost` 那条
+      // 「回执与账本相反」是同一类病（旧工具的形状 + 旧账的真值）。
+      // 现在唯一入口是 `release` 原语：代别人交岗由原语的 authority 判（system / 同项目 main）。
+      const prims = (deps && (deps.prims || deps.primitives)) || {}
+      if (!prims.release) return reply(false, ['release 原语不可用（插件未完整加载），无法代退役。'])
+      const held = ownedPostsInBook(deps, target)
+      let releasedCount = 0
+      let releasedErr = null
+      if (held.length) {
+        for (const row of held) {
+          const released = await prims.release.execute({ postId: row.key }, { agent })
+          if (released && released.ok === true) {
+            releasedCount += 1
+            lines.push(`· 已代交出岗位 ${row.key}（留空岗，不写墓碑）`)
+          } else {
+            releasedErr = released
+            lines.push(`· 岗位 ${row.key} 代交失败：${(released && (released.code || released.message)) || '未知'}`)
+          }
+        }
+        // 一个都没交出去 ⇒ 这就是"没完成"，不许往下打成功。
+        if (releasedCount === 0) {
+          return reply(false, [
+            `❌ 代退役**没完成**：${target} 的岗位一个都没交出来（${(releasedErr && (releasedErr.code || releasedErr.message)) || '?'}）。`,
+            '· 账本没有变化。判据只认账本，改旧册不算数。',
+          ])
+        }
+      } else {
+        lines.push('· 它在账本里没有持有任何岗位（只做退役判据与降档）')
+      }
+
+      // 3) session 级暂停 + 退役判据
+      try {
+        const st = retireSessionAtomic(deps.config.stateDir, target, { by: caller, note: `代退役：${reason}` })
+        lines.push(st && st.ok ? `· 已按 session 级暂停并写退役判据（retiredAt=${st.retiredAt || '（幂等，已有）'}）` : `· 退役判据写入失败：${(st && st.error) || '?'}`)
+      } catch (error) {
+        lines.push(`· 退役判据写入失败：${messageOf(error)}`)
+      }
+
+      // 4) 尽力降档（拿得到句柄才降）
+      try {
+        const dg = downgradeRetiredSession(ctx, target)
+        lines.push(dg && dg.permissionDowngraded ? '· 权限已降到 read-only' : `· 权限档没降（${(dg && dg.reason) || '?'}；只收回了协作命令）`)
+      } catch (error) {
+        lines.push(`· 权限档没降（${messageOf(error)}）`)
+      }
+
+      lines.push('', '· 目标会话**标题未改**（代退役不改别人标题；它若还开着，重开后才只读）。', '· 只是移出体系，不是删除：存档与墓碑都还在。')
+      return reply(true, lines)
+    },
+  }
+}
+
 /* ---------------------------------------------------------------- registration */
 
-/** Build the seven command definitions (pure; no host calls). */
+/** Build the nine command definitions (pure; no host calls). */
 export function buildCommandDefs(ctx, deps) {
   // retire 先建：handoff 的「交接后立刻退役我」要**复用同一份退役实现**，不能再写一份。
-  const retire = retireCommand(ctx, deps)
-  const shared = { ...deps, retireSelf: retire.handler }
-  return [
+  // 1.0（体系主 2026-11-02）：**先算 prims，再建 retire**。
+  // 之前是 `retireCommand(ctx, deps)` —— 拿到的是原始 deps（键名是 primitives），
+  // 而 retireCommand 内部读的是 `deps.prims` ⇒ 恒 {} ⇒ 释放分支整段被跳过 ⇒ /retire 从不释放。
+  // 这是"函数体是对的、接线是错的"的典型：排查时先确认依赖键名存在，再看函数体。
+  const prims = (deps && deps.primitives) || {}
+  const retire = retireCommand(ctx, { ...deps, prims })
+  const shared = { ...deps, prims, retireSelf: retire.handler }
+  return applyCommandAliases([
     registerCommand(ctx, shared),
     initializeCommand(ctx, shared),
     handoffCommand(ctx, shared),
     retire,
-    pauseCommand(ctx, shared),
-    resumeCommand(ctx, shared),
-    pauseAllCommand(ctx, shared),
-  ]
+    // v0.8.20：岗位级释放（只交出一个岗位，会话继续）。与 /retire 的会话级释放**分开**——
+    // 以前"只想让出一个岗位"的人只能用 /retire，结果整个窗口被一起退掉。
+    releaseCommand(ctx, shared),
+    // v1.0（2026-10-29 用户拍板）：空岗三动作——开空岗 / 新建会话认领 / 终结空岗（只终结空岗）。
+    postCommand(ctx, shared),
+    newpostCommand(ctx, shared),
+    unpostCommand(ctx, shared),
+    // D2（2026-10-30）：主会话专用「代退役」（正规代操作，不是 force）。
+    deretireCommand(ctx, shared),
+  ])
 }
 
 /**
@@ -1153,11 +1421,18 @@ export function buildCommandDefs(ctx, deps) {
  * A missing `commands` service degrades to "not registered" (never fails the plugin load),
  * and a name collision is reported and skipped instead of overwriting somebody else's command.
  */
-export function registerCommandDefinitions(ctx, definitions) {
+export function registerCommandDefinitions(ctx, definitions, options) {
   const service = (ctx && ctx.commands) || (ctx && typeof ctx.get === 'function' ? ctx.get('commands') : null)
   if (!service || typeof service.register !== 'function') {
     warn('commands service unavailable: slash commands not registered (tools only)')
     return () => {}
+  }
+  const stateDir = options && options.stateDir !== undefined ? options.stateDir : null
+  if (stateDir === null || stateDir === undefined) {
+    warn(
+      '退役闸：registerCommandDefinitions 没拿到 stateDir ⇒ 命令侧退役判据不生效（工具侧仍生效）；' +
+        '调用方应传 options.stateDir。',
+    )
   }
   const disposers = []
   for (const definition of definitions) {
@@ -1168,7 +1443,31 @@ export function registerCommandDefinitions(ctx, definitions) {
         ...(definition.input ? { input: definition.input } : {}),
         async handler(invocation) {
           try {
-            return await definition.handler(invocation)
+            // ── v0.9.0（D3）：**退役闸**就加在这一个包装里，一处管住 8 条命令。
+            // 判据与工具闸共用 core/retire.js 的同一个 isRetired()；拿不到身份/判据就放行并 warn。
+            // 判据本身不许成为新的失败点：invocation.agent 可能是会抛的 getter ⇒ 整段包 try/catch。
+            let gate = null
+            try {
+              gate = commandRetireGate({
+                name: definition.name,
+                rawInput: invocation && invocation.rawInput,
+                sessionId: invocation && invocation.agent && invocation.agent.id ? String(invocation.agent.id) : null,
+                stateDir,
+              })
+            } catch (error) {
+              warn(`退役闸判据异常（/${definition.name}）⇒ 放行：${error?.message || String(error)}`)
+            }
+            if (gate && gate.warn) warn(gate.warn)
+            if (gate && gate.allow === false) {
+              warn(`退役闸：拒绝 /${definition.name}（${gate.reason}）—— 调用者已退役。`)
+              // 68 写入层：被闸拦下的尝试本身就是要留的证据。
+              noteLedgerCommand(definition.name, invocation, { kind: 'error' }, stateDir, 'refused-retired')
+              return { kind: 'error', text: gate.text }
+            }
+            const result = await definition.handler(invocation)
+            // 68 写入层：9 条命令都产生后果（连 /initialize 都写骨架）⇒ 一律记一条。
+            noteLedgerCommand(definition.name, invocation, result, stateDir)
+            return result
           } catch (error) {
             warn(`/${definition.name} failed: ${error?.message || String(error)}`)
             return { kind: 'error', text: `/${definition.name} 执行失败：${error?.message || String(error)}` }
@@ -1194,5 +1493,47 @@ export function registerCommandDefinitions(ctx, definitions) {
 
 /** Backwards-compatible entry: build the six definitions and register them. */
 export function registerCommands(ctx, deps) {
-  return registerCommandDefinitions(ctx, buildCommandDefs(ctx, deps))
+  const stateDir = deps && deps.config ? deps.config.stateDir : null
+  return registerCommandDefinitions(ctx, buildCommandDefs(ctx, deps), { stateDir })
 }
+
+// ③（T16a-1）：命令别名表 —— 旧命令留着能用，但回执自报废弃并指向新入口。
+// 不直接删：GUI 菜单与肌肉记忆还在按旧名字点；不静默转调：那样人不知道该改用哪个新入口。
+// 横幅是这次迁徙的唯一指路牌，因此同样受 T10 约束（不许写任何不存在的参数）。
+const COMMAND_ALIASES = [
+  { name: 'register', newEntry: 'claim', window: '注册/认领岗位', note: '三层（system/project/domain）统一走 claim 原语；账本里没有岗位就先 post 开岗。' },
+  { name: 'newpost', newEntry: 'claim', window: '新建会话认领空岗', note: '先建会话再认领：create_domain_session → claim（建会话不再顺手记账）。' },
+  { name: 'unpost', newEntry: 'terminate', window: '终结一个空岗', note: '终结走 terminate（只终结空岗；有人时先 release）。' },
+  { name: 'retire', newEntry: 'release', window: '交出会话名下的岗位', note: '会话退役与岗位释放统一走 release；要终结空岗用 terminate。' },
+  { name: 'deretire', newEntry: 'release', window: '代别人交出岗位', note: '代操作靠权限判定（system / 同项目 main），没有 force；入口同 release。' },
+]
+
+/** 给一条命令套上"已废弃"横幅：只改回执头部，不改行为。 */
+export function withDeprecationNotice(definition, alias) {
+  const original = definition && definition.handler
+  if (typeof original !== 'function') return definition
+  return {
+    ...definition,
+    description: '【已废弃 → ' + alias.newEntry + '】' + (definition.description || ''),
+    async handler(invocation) {
+      const result = await original(invocation)
+      const banner =
+        '⚠️ **/' + alias.name + ' 已废弃**（原用途：' + alias.window + '）——请改用 **' + alias.newEntry + '**。\n' +
+        '· ' + alias.note
+      if (result && typeof result === 'object' && typeof result.text === 'string') {
+        return { ...result, text: banner + '\n\n' + result.text }
+      }
+      return result
+    },
+  }
+}
+
+/** 把别名横幅套到 defs 上（bridge 与测试复用同一张表）。 */
+export function applyCommandAliases(defs) {
+  const byName = new Map(COMMAND_ALIASES.map((alias) => [alias.name, alias]))
+  return defs.map((definition) => {
+    const alias = definition && byName.get(definition.name)
+    return alias ? withDeprecationNotice(definition, alias) : definition
+  })
+}
+export { COMMAND_ALIASES }

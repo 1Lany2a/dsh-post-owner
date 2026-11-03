@@ -10,8 +10,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 
+/**
+ * 包名在 1.0 改成 `dsh-post-owner`，但 **`PLUGIN` 故意留在旧值**：
+ * 它是**数据目录名**（`<homedir>/.dsh/<PLUGIN>`）与路由前缀 `/api/<PLUGIN>/*`，
+ * 改它等于搬家——老用户已有的 `state/posts.json` 会被留在旧目录里，看起来像"账本空了"。
+ * 换名属于**安装期动作**（改 profile 依赖名 → 重装 → 重启），不在改代码时顺手做。
+ */
 export const PLUGIN = 'dsh-domain-bridge'
-export const VERSION = '0.8.16'
+export const VERSION = '1.0.0'
 /**
  * v0.3.6 审计 traceId（项目规则 vibe-audit-logger-lite）：本次三处行为日志共用它，
  * 完整故事线落在 projectlog/2026-10-12-域桥v0.3.6-F1F2F4交接防混乱.md。
@@ -32,6 +38,8 @@ export const TRACE_ID_V061 = 'bridge-v061-1017'
  *   indexFile   = deployment config → <home>/config.json → DSH_DOMAIN_BRIDGE_INDEX → <home>/registry.json
  *   domainsFile = deployment config → <home>/config.json → DSH_DOMAIN_BRIDGE_DOMAINS → <home>/domains.json
  *   ownerCli    = deployment config → <home>/config.json → DSH_DOMAIN_BRIDGE_OWNER_CLI → '' (generic wording)
+ *   systemRoot  = deployment config → DSH_SYSTEM_ROOT → <home>/config.json → '' (unset: reported as
+ *                 "体系根未配置"; the package never bakes a drive-letter path in as a default)
  * The two defaults live in the runtime home (which starts out empty ⇒ 0 domains, no throw), and the
  * package directory is never written to. `stateDir` defaults to <home>/state.
  */
@@ -39,6 +47,12 @@ export const HOME_ENV = 'DSH_DOMAIN_BRIDGE_HOME'
 export const INDEX_ENV = 'DSH_DOMAIN_BRIDGE_INDEX'
 export const DOMAINS_ENV = 'DSH_DOMAIN_BRIDGE_DOMAINS'
 export const OWNER_CLI_ENV = 'DSH_DOMAIN_BRIDGE_OWNER_CLI'
+/**
+ * 体系根的独立配置键（`/initialize` 的体系层用）。它的解析顺序与其它路径键**刻意不同**：
+ * 显式配置 > 环境变量 > `<home>/config.json` > ''（未配置）——环境变量排在文件之前，
+ * 方便临时覆盖一台机器的体系根；任何一层都没有值时一律回 ''，绝不猜一个盘符路径。
+ */
+export const SYSTEM_ROOT_ENV = 'DSH_SYSTEM_ROOT'
 /** Name of the optional per-machine file inside `home`. */
 export const HOME_CONFIG_NAME = 'config.json'
 /** Default filenames inside `home` (self-sufficient: an absent/empty file is a normal "no data"). */
@@ -46,67 +60,18 @@ export const HOME_INDEX_NAME = 'registry.json'
 export const HOME_DOMAINS_NAME = 'domains.json'
 
 
-// --------------------------------------------------------------- v0.4.0/v0.4.2: two axes + lifecycle + scopes
+// --------------------------------------------------------------- 会话记录的 scope 字面量
 
 /**
- * 政策轴的**四级作用域**（v0.4.2）：
- *   `domain`  ＝「项目:域」——域名册里的一个 key（**要求已有一条在任声明**，v0.4.0 的语义一字不改）
- *   `session` ＝ 完整会话 id（`session-<uuid>`）＝中文说的「主（单会话暂停）」
- *   `project` ＝ 项目名小写（某会话 cwd 的目录名小写，与 claim_domain 短名补全同一约定）
- *   `global`  ＝ 保留键 `*`（唯一）
- * 机器面字面量**只能**是这四个（中文只在文档/回执里出现）。
+ * 会话记录里**可能出现过**的 scope 字面量——只用于**读历史记录**（`state/domains/*.json`）。
+ *
+ * 1.0 起「暂停」作为用户可见能力已下线：`set_domain_state`、四级暂停判定、派生五态都不在了。
+ * 但磁盘上的历史记录里仍写着 `domain|session|project|global` 之一，`scopeOfRecord()` 必须认得，
+ * 认不出就一律当岗位级（老格式：v0.4.0/v0.4.1 只有岗位级，记录里没有 scope 字段）。
+ * 机器面字面量只能是这两个名字（其余两种只作为历史值出现在判断里，不导出常量）。
  */
 export const SCOPE_DOMAIN = 'domain'
 export const SCOPE_SESSION = 'session'
-export const SCOPE_PROJECT = 'project'
-export const SCOPE_GLOBAL = 'global'
-export const PAUSE_SCOPES = [SCOPE_DOMAIN, SCOPE_SESSION, SCOPE_PROJECT, SCOPE_GLOBAL]
-/** global 的保留键（唯一）。 */
-export const GLOBAL_KEY = '*'
-/** 工具参数 `scope` 接受的中文别名（机器面仍归一到上面四个字面量）。 */
-export const SCOPE_ALIASES = {
-  domain: SCOPE_DOMAIN,
-  域: SCOPE_DOMAIN,
-  session: SCOPE_SESSION,
-  主: SCOPE_SESSION,
-  会话: SCOPE_SESSION,
-  project: SCOPE_PROJECT,
-  项目: SCOPE_PROJECT,
-  global: SCOPE_GLOBAL,
-  全局: SCOPE_GLOBAL,
-}
-/** 政策轴上"这个 scope 没有「在线/离线」这回事"时用的两个词（project / global 的对外状态）。 */
-export const STATE_POLICY_PAUSED = '已暂停'
-export const STATE_POLICY_ACTIVE = '活动'
-
-/**
- * 派生状态（**算出来**的，永不落盘、永不当作事实来源）。见 CHANGELOG.md v0.4.0 段：
- *   两个轴（在线/离线 × 活动/已暂停）+ 生命周期（在用/已终结）。
- * 判据（`deriveDomainState`）：
- *   · 域名册里还有这条声明 ⇒ 「在线|离线 · 活动|已暂停」（按 isSessionOnline + paused）
- *   · 声明没了 且 有墓碑（terminatedAt） ⇒ 「已终结」
- *   · 声明没了 也没墓碑 ⇒ null＝"不在册"，**不猜**
- */
-export const STATE_ONLINE_ACTIVE = '在线·活动'
-export const STATE_ONLINE_PAUSED = '在线·已暂停'
-export const STATE_OFFLINE_ACTIVE = '离线·活动'
-export const STATE_OFFLINE_PAUSED = '离线·已暂停'
-export const STATE_TERMINATED = '已终结'
-export const DERIVED_STATE_NAMES = [
-  STATE_ONLINE_ACTIVE,
-  STATE_ONLINE_PAUSED,
-  STATE_OFFLINE_ACTIVE,
-  STATE_OFFLINE_PAUSED,
-  STATE_TERMINATED,
-]
-/** list_* 里展示的**五态字典**（让五个派生状态在任何一次 list 调用里都抬眼可见）。 */
-export const DERIVED_STATE_LEGEND = [
-  { name: STATE_ONLINE_ACTIVE, axes: { online: true, paused: false }, meaning: '有活 Agent，政策轴上活动：正常在岗。' },
-  { name: STATE_ONLINE_PAUSED, axes: { online: true, paused: true }, meaning: '有活 Agent，但该域已被按下暂停：插件介导的投递被拦、消息入队。' },
-  { name: STATE_OFFLINE_ACTIVE, axes: { online: false, paused: false }, meaning: '没有活 Agent，政策轴上活动：窗口已关/没加载，离线不排队（除非显式 wake）。' },
-  { name: STATE_OFFLINE_PAUSED, axes: { online: false, paused: true }, meaning: '没有活 Agent，且该域已被按下暂停：消息入队，等人手动唤起。' },
-  { name: STATE_TERMINATED, axes: { online: null, paused: null }, meaning: '在任声明已释放（生命周期终结）：域名册里不再有它；只有经本插件 release_domain 终结的域才有这条墓碑。' },
-]
 
 
 export function loadIndex(indexFile) {
@@ -144,6 +109,68 @@ export function shortId(id) {
   return `sess-${stripped.slice(0, 8)}`
 }
 
+/**
+ * v0.8.18（R13）：一条在任条目属于**哪本账**。`book` 标签由 `dutiesOf()`（identity.js）打上；
+ * 没打标签的老调用点（直接传 `dutyMap(declarations)`）按 layer 反推：
+ *   · `layer:'project'` / `'system'` ⇒ 注册册（registrations 节，主会话层）；
+ *   · 其余（含没有 layer 的 owners 条目）⇒ domains 册（owners 节，岗位层）。
+ */
+export function dutyBookOf(entry) {
+  const book = String(entry?.book ?? '').trim().toLowerCase()
+  if (book === 'owners' || book === 'registrations') return book
+  const layer = String(entry?.layer ?? '').trim().toLowerCase()
+  return layer === 'project' || layer === 'system' ? 'registrations' : 'owners'
+}
+
+/**
+ * v0.8.18（R13）：**在任判定只有一个出口**。
+ *
+ * 修的是什么：同一个会话在不同工具里曾给出两种身份答案（2026-10-25 `tixiweihu:test` 实测——
+ * CLI 交接只写 `owners`，`list_domain_sessions` 说 `onDuty:true`，而 `list_domain_queue` /
+ * `withdraw_domain_message` 说 `onDuty:false`）。根因不是"哪本账对"，而是**有调用点压根没传在任表**、
+ * 有调用点只并了其中一本账。现在：两只账（owners + registrations）由 `dutiesOf()` 并成**同一张表**，
+ * 表里每条都带 `book` / `layer`，判定只在这里做一次。
+ *
+ * 冲突口径（不静默挑一个）：命中来自**两本账**且**指向不同 key** ⇒ `dutyConflict:true`，
+ * `dutyMatches` 列出全部命中；`dutyDomainKey` / `dutyDomain` 只是"第一条"的顺位展示，不是裁决。
+ * 同一本账里持有多个岗位（`dutyDomainKeys` 多条）是正常状态，不算冲突。
+ */
+export function dutyVerdictOf(dutyList) {
+  const list = Array.isArray(dutyList) ? dutyList.filter((item) => item && item.key !== undefined && item.key !== null) : []
+  const matches = list.map((item) => {
+    const book = dutyBookOf(item)
+    const layer = item.layer ?? (book === 'owners' ? 'domain' : null)
+    return {
+      key: item.key,
+      layer,
+      book,
+      project: item.project ?? null,
+      domain: item.domain ?? null,
+      sessionId: item.sessionId ?? null,
+      since: item.since ?? null,
+    }
+  })
+  const keys = []
+  const layers = []
+  const books = []
+  for (const match of matches) {
+    if (!keys.includes(match.key)) keys.push(match.key)
+    if (match.layer !== null && match.layer !== undefined && !layers.includes(match.layer)) layers.push(match.layer)
+    if (!books.includes(match.book)) books.push(match.book)
+  }
+  const first = matches[0] ?? null
+  return {
+    onDuty: matches.length > 0,
+    dutyDomain: first ? first.domain : null,
+    dutyDomainKey: first ? first.key : null,
+    dutyDomainKeys: keys,
+    dutyLayer: first ? first.layer : null,
+    dutyLayers: layers,
+    dutyMatches: matches,
+    dutyConflict: keys.length > 1 && books.length > 1,
+  }
+}
+
 /** One row per live top-level session: index labels + whether it holds an on-duty declaration. */
 export function describe(agent, index, duties) {
   try {
@@ -151,16 +178,12 @@ export function describe(agent, index, duties) {
     const idx = index || emptyIndex()
     const entry = idx.bySession ? idx.bySession.get(agent?.id) : null
     const dutyList = duties && agent?.id ? duties.get(agent.id) : null
-    const duty = dutyList && dutyList.length ? dutyList[0] : null
     return {
       id: agent?.id ?? null,
       shortId: shortId(agent?.id),
       domains: entry ? [...entry.domains] : [],
       missions: entry ? entry.missions.map((m) => m.number).filter(Boolean) : [],
-      onDuty: Boolean(duty),
-      dutyDomain: duty ? (duty.domain ?? null) : null,
-      dutyDomainKey: duty ? (duty.key ?? null) : null,
-      dutyDomainKeys: dutyList ? dutyList.map((item) => item.key) : [],
+      ...dutyVerdictOf(dutyList),
       cwd: header.cwd ?? null,
       preset: header.agentPreset ?? null,
       topLevel: header.parentSession === undefined,
@@ -287,6 +310,33 @@ export function normalizeModelConfig(value) {
 }
 
 /**
+ * 体系根（`/initialize` 的体系层）的解析链，F-15：**代码里不再有盘符缺省值**。
+ *   1. 显式配置 `config.systemRoot`（部署配置 / 调用方传进来的 config）
+ *   2. 环境变量 `DSH_SYSTEM_ROOT`
+ *   3. `<home>/config.json` 的 `systemRoot`
+ *   4. `''` ＝ 未配置（调用方必须如实回报「体系根未配置」，绝不许猜一个路径）
+ * 返回 `{ value, source }`；任何一层坏了都只落到下一层，**永不抛**（配置不许把插件加载搞挂）。
+ */
+function systemRootSetting(deploymentValue, homeConfig) {
+  const explicit = textOf(deploymentValue)
+  if (explicit) return { value: explicit, source: 'config' }
+  const fromEnv = envText(SYSTEM_ROOT_ENV)
+  if (fromEnv) return { value: fromEnv, source: `env:${SYSTEM_ROOT_ENV}` }
+  const fromHome = textOf(homeConfig?.values?.systemRoot)
+  if (fromHome) return { value: fromHome, source: homeConfig?.file || 'home-config' }
+  return { value: '', source: 'unset' }
+}
+
+/**
+ * 给只拿到一个 config 对象的调用方用（bootstrap.resolveSystemRoot）：同一套解析链，
+ * `<home>` 在调用时现读（测试把 DSH_DOMAIN_BRIDGE_HOME 指到临时目录时不会碰到真实数据）。
+ */
+export function configuredSystemRoot(config) {
+  const home = bridgeHome()
+  return systemRootSetting(config?.systemRoot, readHomeConfig(home))
+}
+
+/**
  * Effective runtime settings. Resolution order per key:
  *   1. explicit deployment config (cordis.patch.yml / apply(rawConfig)) when non-empty
  *   2. `<home>/config.json`
@@ -298,6 +348,9 @@ export function normalizeModelConfig(value) {
  *
  * v0.6.0 adds `domainSessionModel` (an OBJECT, not a path): deployment config wins, then
  * `<home>/config.json`, then "not configured". Invalid shapes are silently absent, never an error.
+ *
+ * F-15 adds `systemRoot`: 部署配置 → `DSH_SYSTEM_ROOT` → `<home>/config.json` → `''`（未配置）。
+ * 这一键刻意把环境变量排在文件之前（见 SYSTEM_ROOT_ENV 注释），其余键的顺序保持不变。
  */
 export function resolveRuntime(rawConfig) {
   const home = bridgeHome()
@@ -322,6 +375,8 @@ export function resolveRuntime(rawConfig) {
     if (fromHome) return { value: fromHome, source: homeConfig.file }
     return { value: null, source: 'default' }
   })()
+  // F-15：体系根（一个路径值），空值＝未配置，由调用方如实回报，不猜。
+  const systemRoot = systemRootSetting(deployment.systemRoot, homeConfig)
   return {
     home,
     configFile: homeConfig.file,
@@ -336,6 +391,9 @@ export function resolveRuntime(rawConfig) {
     // v0.6.0：create_domain_session 建完给新会话铺的模型；null = 不铺（继承全局默认）。
     domainSessionModel: model.value,
     domainSessionModelSource: model.source,
+    // F-15：体系根；空字符串 = 三处配置都没有值（未配置），不是"默认某盘"。
+    systemRoot: systemRoot.value,
+    systemRootSource: systemRoot.source,
   }
 }
 
@@ -372,7 +430,7 @@ export function stateDirs(stateDir) {
 }
 
 /**
- * `项目:域` -> one safe FILE NAME. Windows forbids `:` in file names, and a raw key could carry
+ * `项目:岗位` -> one safe FILE NAME. Windows forbids `:` in file names, and a raw key could carry
  * separators or a `..` climb, so: keep [a-z0-9_.-], drop leading dots, cap at 60 chars, and append
  * a short sha1 of the raw key so two different keys can never collide on the same file.
  */
@@ -394,9 +452,9 @@ export function stateFileFor(stateDir, key, scope) {
 
 /**
  * 一个 key 属于哪个 scope？**只按键形状判**（用来给落盘文件分命名空间）：
- *   `session-<uuid>` ⇒ session；其余（含 `项目:域` 与保留键 `*`）⇒ domain。
+ *   `session-<uuid>` ⇒ session；其余（含 `项目:岗位` 与保留键 `*`）⇒ domain。
  * 可判的依据：键的唯一产地——session 键是从宿主拿到的完整会话 id（一律 `session-` 开头），
- * 域键一律 `项目:域`；队列只按这两类**被投递目标自身的键**分片（v0.4.2 冻结口径），
+ * 岗位键一律 `项目:岗位`；队列只按这两类**被投递目标自身的键**分片（v0.4.2 冻结口径），
  * 所以"键形状 ⇒ scope"在本插件里是单向可判的。显式给 scope 的地方一律以显式值为准。
  */
 export function queueScopeOf(key) {
@@ -468,7 +526,7 @@ export function webOrigin(ctx) {
  * session 键解析（只读、不猜）：
  *   · 完整会话 id（`session-<uuid>`）⇒ **原样接受**（**不要求它现在在线**：这正是"按下的会话
  *     重启之后还能解开"的前提）；
- *   · 短号 / 片段 ⇒ 只在**唯一命中**一条已知会话时接受（已知＝在线顶层会话 ∪ 域名册里的声明会话）。
+ *   · 短号 / 片段 ⇒ 只在**唯一命中**一条已知会话时接受（已知＝在线顶层会话 ∪ 在任声明册里的声明会话）。
  */
 export function messageOf(error) {
   try {
@@ -480,7 +538,7 @@ export function messageOf(error) {
 
 /**
  * The one and only envelope builder for everything this plugin delivers.
- * send_to_domain and create_domain_session BOTH go through here - never paste a second copy,
+ * send and create_domain_session BOTH go through here - never paste a second copy,
  * because the footer is the receiver's only built-in reply instruction.
  */
 export function dirLabelOf(value) {
@@ -495,7 +553,7 @@ export function dirLabelOf(value) {
 /**
  * Point one domain's on-duty declaration at a freshly created session.
  * Same file schema, same atomic replace and same "never overwrite somebody else" rule as
- * claim_domain / domain-owner.mjs - it only takes the owner session id as a parameter instead
+ * claim / domain-owner.mjs - it only takes the owner session id as a parameter instead
  * of assuming the caller. `force` is deliberately NOT exposed here: a brand new session must
  * never silently displace a sitting owner.
  */

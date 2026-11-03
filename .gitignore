@@ -29,6 +29,12 @@ credentials.*
 _pages/*.html
 docs/**/*.png
 
+## 工作台生成数据（含本机实体路径 ⇒ 绝不进版本库）
+## 静态壳仍然进库：hub.html / topology.html / network.html / v9-tokens.css / README.md
+plugins/dsh-domain-bridge/space/space.data.js
+plugins/dsh-domain-bridge/space/space.json
+plugins/dsh-domain-bridge/space/state.json
+
 ## 操作系统噪音
 .DS_Store
 Thumbs.db

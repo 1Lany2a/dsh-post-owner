@@ -1,0 +1,205 @@
+/* ============================================================================
+   v9 设计资产（唯一视觉源）
+   来源：D:\dsh\Generated\2026-10-22\gui-block-三案\D-合并版.html（会话管理入口 v9 合并稿）
+   - token        ：原稿 L15–L142（:root / html[data-theme="dark"] / html[data-theme="light"]）
+   - 卡片/槽位/按钮：原稿 L183–L337 的 .card / .slot / .lab / .st-chip / .act / .blk-all
+   用法：容器加 class="v9"，内部直接用 .card / .slot / .slot-top / .kind / .nm /
+        .slot-meta / .m-model / .m-time / .st-chip / .act / .blk-all。
+   注意：这里只沉淀「视觉资产」（token + 皮肤），不含 v9 的布局骨架与交互脚本；
+        页面自己的 token 仍然生效（本文件只多加变量，不改页面已定义的值）。
+   ========================================================================== */
+
+/* ============================================================================
+   ★ 颜色入口（只改这一段）★
+   和 hub.html 里同名的一段保持一致即可（两处是同一组名字）。
+   --c-canvas 画布底色 · --c-navbar 导航栏底色 · --c-card 卡片暗档
+   --c-chip 卡内按钮亮档 · --c-chip-main 按钮主档 · --c-card-head 面板标题卡
+   --c-glass 半透明浮层
+   ========================================================================== */
+:root{
+  --c-canvas:#161a1c;
+  --c-navbar:#161a1c;
+  --c-card:#262b29;
+  --c-chip:#3c4440;
+  --c-chip-main:#454e49;
+  --c-card-head:#454e49;
+  --c-glass:rgba(10,13,12,.64);
+}
+html[data-theme="light"]{
+  --c-canvas:#faf6ee;
+  --c-navbar:#faf6ee;
+  --c-card:#faf5eb;
+  --c-chip:#fffdf9;
+  --c-chip-main:#fffefb;
+  --c-card-head:#fffefb;
+  --c-glass:rgba(250,246,238,.62);
+}
+/* ---------- token：暗（冷黑） ---------- */
+html[data-theme="dark"]{
+  --bg:#161a1c;
+  --panel:#0a0b0b;
+  --card:rgba(38,43,41,.97);
+  --shadow-card:0 1px 1px rgba(0,0,0,.6), 0 3px 6px -2px rgba(0,0,0,.55), 0 22px 44px -24px rgba(0,0,0,1);
+  --shadow-btn:0 1px 1px rgba(0,0,0,.5), 0 6px 14px -11px rgba(0,0,0,.95);
+  --shadow-btn-hover:0 1px 1px rgba(0,0,0,.55), 0 10px 20px -12px rgba(0,0,0,1);
+  --shadow-panel:0 34px 80px -46px rgba(0,0,0,.98), 0 0 0 1px rgba(255,255,255,.015) inset;
+  --conn:rgba(214,228,222,.26);
+  --tick-key:rgba(216,224,219,.50);
+  --well:rgba(20,24,23,.62);
+  --well-hover:rgba(28,33,32,.72);
+  --well-main:rgba(26,32,29,.66);
+  --slot:rgba(60,68,64,.985);
+  --slot-main:rgba(69,78,73,.99);
+  --slot-line:rgba(216,226,222,.14);
+  --slot-lip:rgba(255,255,255,.10);
+  --ico:rgba(223,232,229,.64);
+  --dash:rgba(216,226,222,.26);
+  --shadow-slot:0 1px 1px rgba(0,0,0,.4), 0 3px 6px -2px rgba(0,0,0,.5), 0 12px 20px -14px rgba(0,0,0,.75);
+  --shadow-slot-main:0 1px 1px rgba(0,0,0,.45), 0 4px 9px -3px rgba(0,0,0,.55), 0 16px 26px -16px rgba(0,0,0,.8);
+  --lip:rgba(255,255,255,.075);
+  --sheen:rgba(255,255,255,.055);
+  --panel-bg:rgba(8,10,10,.88);
+  --noise-op:.05;
+}
+/* ---------- token：亮（暖纸） ---------- */
+html[data-theme="light"]{
+  --bg:#faf6ee;
+  --panel:#f4eedf;
+  --card:rgba(250,245,235,.99);
+  --shadow-card:0 1px 1px rgba(92,76,54,.10), 0 3px 6px -2px rgba(92,76,54,.12), 0 22px 40px -20px rgba(92,76,54,.5);
+  --shadow-btn:0 1px 1px rgba(92,76,54,.12), 0 6px 14px -11px rgba(92,76,54,.4);
+  --shadow-btn-hover:0 1px 1px rgba(92,76,54,.14), 0 10px 20px -12px rgba(92,76,54,.5);
+  --shadow-panel:0 34px 74px -46px rgba(92,76,54,.5), 0 0 0 1px rgba(255,255,255,.55) inset;
+  --conn:rgba(66,56,44,.26);
+  --tick-key:rgba(43,38,32,.45);
+  --well:rgba(246,239,226,.75);
+  --well-hover:rgba(240,231,215,.88);
+  --well-main:rgba(243,236,223,.8);
+  --slot:rgba(255,253,249,.99);
+  --slot-main:rgba(255,254,251,1);
+  --slot-line:rgba(72,60,45,.17);
+  --slot-lip:rgba(255,255,255,.95);
+  --ico:rgba(43,38,32,.58);
+  --dash:rgba(72,60,45,.24);
+  --shadow-slot:0 1px 2px rgba(92,76,54,.16), 0 6px 14px -5px rgba(92,76,54,.26), 0 18px 28px -18px rgba(92,76,54,.42);
+  --shadow-slot-main:0 1px 2px rgba(92,76,54,.18), 0 7px 16px -5px rgba(92,76,54,.28), 0 22px 32px -20px rgba(92,76,54,.46);
+  --lip:rgba(255,255,255,.9);
+  --sheen:rgba(255,255,255,.9);
+  --panel-bg:rgba(248,242,230,.9);
+  --noise-op:.085;
+}
+
+/* ---------- v9 卡片托底（原稿 .card） ---------- */
+.v9 .card{
+  background:var(--card);
+  border:1px solid var(--hair);border-top-color:var(--lip);
+  border-radius:var(--r-card);
+  box-shadow:var(--shadow-card);
+}
+/* ---------- v9 会话片：浮在托盘上的一层（原稿 .slot / .slot.is-main） ---------- */
+.v9 .slot{
+  padding:7px 8px 6px;
+  background:var(--slot);
+  border:1px solid var(--slot-line);border-top-color:var(--slot-lip);
+  border-radius:calc(var(--r-well) + 1px);
+  box-shadow:var(--shadow-slot);
+}
+.v9 .slot.is-main{background:var(--slot-main);box-shadow:var(--shadow-slot-main)}
+.v9 .slot-top{display:flex;align-items:center;gap:6px;min-width:0}
+.v9 .lab{display:flex;align-items:baseline;gap:2px;min-width:0}
+.v9 .kind{flex:none;font-size:13px;color:var(--dim);letter-spacing:.02em;transform:translateY(-1px)}
+.v9 .nm{
+  font-size:18.75px;font-weight:700;color:var(--fg-strong);letter-spacing:-.01em;line-height:1.25;
+  text-shadow:var(--emboss);white-space:normal;word-break:break-word;min-width:0;
+}
+.v9 .dot{width:5px;height:5px;border-radius:50%;flex:none;background:var(--dim2)}
+.v9 .dot.on{background:var(--on)}
+.v9 .dot.off{background:var(--off)}
+.v9 .dot.paused{background:var(--paused)}
+.v9 .dot.retired{background:var(--retired)}
+.v9 .acts{margin-left:auto;display:flex;align-items:center;gap:1px;flex:none}
+.v9 .act{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:20px;padding:0;border:0;border-radius:4px;
+  background:none;color:var(--ico);opacity:.9;cursor:pointer;
+  transition:opacity 140ms,color 140ms,background 140ms;
+}
+.v9 .act:hover,.v9 .act:focus-visible{opacity:1;color:var(--fg);background:var(--well-hover);outline:none}
+.v9 .slot-meta{
+  display:flex;align-items:center;gap:6px;margin-top:4px;min-height:16px;
+  font-size:10.5px;color:var(--dim);letter-spacing:.01em;
+}
+.v9 .m-model{font-family:var(--mono);font-size:9.5px;color:var(--engrave);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.v9 .dotsep{flex:none;width:2px;height:2px;border-radius:50%;background:var(--dim2)}
+.v9 .m-time{flex:none;white-space:nowrap;color:var(--dim);font-variant-numeric:tabular-nums}
+.v9 .meta-r{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+.v9 .st-chip{
+  font-size:9.5px;line-height:1;letter-spacing:.02em;color:var(--paused);
+  border:1px solid var(--paused-line);border-radius:3px;padding:1.5px 4px;white-space:nowrap;
+}
+.v9 .st-chip.on{color:var(--on);border-color:var(--accent-line)}
+.v9 .st-chip.ink{color:var(--off);border-color:var(--hair)}
+.v9 .st-chip.off{color:var(--dim);border-color:var(--hair)}
+.v9 .blk-all{
+  font:inherit;font-size:11px;line-height:1;color:var(--dim);
+  background:var(--card);border:1px solid var(--hair);border-radius:var(--r-well);
+  padding:5px 9px;cursor:pointer;box-shadow:var(--shadow-btn);
+  transition:color 140ms,border-color 140ms,box-shadow 140ms;
+}
+.v9 .blk-all:hover{color:var(--fg);border-color:var(--line2);box-shadow:var(--shadow-btn-hover)}
+
+/* ============================================================================
+   适配层（本文件新增，不是 v9 原生）：给「右侧详情卡片」用的骨架
+   只用上面的 token 与 .card/.slot 皮肤，不引入新的色值体系。
+   ========================================================================== */
+.v9 .v9card{
+  background:var(--slot);
+  border:1px solid var(--slot-line);border-top-color:var(--slot-lip);
+  border-radius:calc(var(--r-well) + 1px);
+  box-shadow:var(--shadow-slot);
+  overflow:hidden;
+}
+.v9 .v9hd{
+  display:flex;align-items:center;gap:6px;padding:7px 9px 5px;
+  border-bottom:1px solid var(--hair2);
+}
+.v9 .v9t{font-size:11px;letter-spacing:.06em;color:var(--dim)}
+.v9 .v9n{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--dim2)}
+.v9 .v9bd{display:flex;flex-direction:column}
+.v9 .drow{display:flex;align-items:baseline;gap:8px;padding:5px 9px;border-top:1px solid var(--hair2)}
+.v9 .drow:first-child{border-top:0}
+.v9 .drow .dk{flex:none;width:78px;font-family:var(--mono);font-size:9.5px;color:var(--dim2);letter-spacing:.02em}
+.v9 .drow .dv{flex:1 1 auto;min-width:0;font-size:11.5px;color:var(--fg);word-break:break-word}
+.v9 .drow.ev{align-items:center}
+.v9 .drow .mono{font-family:var(--mono);font-size:10px;color:var(--engrave);word-break:break-all}
+.v9 .st-chip.copy{flex:none;cursor:pointer;background:none;font:inherit;font-size:9.5px;color:var(--dim);border:1px solid var(--hair)}
+.v9 .st-chip.copy:hover{color:var(--fg);border-color:var(--line2)}
+.v9 .dnote{padding:6px 9px;font-size:10.5px;color:var(--dim);line-height:1.55}
+.v9 .gl{padding:6px 9px 2px;font-size:9.5px;letter-spacing:.06em;color:var(--dim2);border-top:1px solid var(--hair2)}
+.v9 .rel{
+  display:flex;align-items:center;gap:6px;width:100%;text-align:left;
+  padding:6px 9px;border:0;border-top:1px solid var(--hair2);background:none;
+  color:var(--fg);font:inherit;font-size:11.5px;cursor:pointer;
+}
+.v9 .rel:hover{background:var(--well-hover)}
+.v9 .rel .nm{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v9 .rel .arrow{flex:none;font-size:9.5px;color:var(--dim2);letter-spacing:.02em}
+.v9 .dcard{padding:8px 9px 7px}
+.v9 .dcard .nm{font-size:14px}
+/* 详情栏内的字号修正：v9 的 .nm 是卡片主标题（18.75px），关系/链接行要压回正文级 */
+.v9 .rel .nm{font-size:11.5px!important;font-weight:500!important;color:var(--fg);letter-spacing:0}
+.v9 .rel .arrow{font-size:10px}
+.v9 .dnote{color:var(--dim)}
+.v9 .drow .mono{color:var(--dim)}
+/* 详情栏是 flex 列：卡片不能被子容器压扁（否则内容被裁） */
+.panel.right.v9 .pbody > *{flex:0 0 auto}
+
+/* 映射：--c-* → 页面实际使用的变量（放在末尾才压得住上面的值） */
+html[data-theme="dark"],html[data-theme="light"]{
+  --bg:var(--c-canvas);
+  --card:var(--c-card);
+  --slot:var(--c-chip);
+  --slot-main:var(--c-chip-main);
+  --card-head:var(--c-card-head);
+  --glass:var(--c-glass);
+}
