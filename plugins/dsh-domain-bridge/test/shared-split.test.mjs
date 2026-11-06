@@ -196,8 +196,12 @@ await kase(3, 'lib/shared/*.js 零宿主：无 ctx、无 @deepseek-ai、无 proc
 // 4. host-glue.js 是唯一例外，且只许三个导出
 await kase(4, 'host-glue.js 的导出集合精确等于三个宿主胶水函数（多一个都不许）', () => {
   eq(Object.keys(glueMod).sort(), [...GLUE_EXPORTS].sort(), 'host-glue.js 只许导出 liveTopLevel / isSessionOnline / webOrigin')
-  ok(ctxCodeLines(src('lib/core/host-glue.js')).length > 0, 'host-glue.js 本来就该有 ctx（它是临时中转站）')
-  ok(src('lib/core/host-glue.js').includes('lib/adapters/dsh/host-glue.js'), 'host-glue.js 必须写明终态位置 lib/adapters/dsh/host-glue.js')
+  // wave5：ctx 在**实现文件**里（core 的转发层里是 0）
+  ok(ctxCodeLines(src('lib/adapters/dsh/host-glue.js')).length > 0, '实现文件本来就该有 ctx（它是临时中转站）')
+  // wave5（2026-11-06）：host-glue.js 已被搬去 lib/adapters/dsh/，core 里只剩 721 字节转发层。'
+  // 所以这里读的是**实现文件**；transitive：core 的转发层必须指向它。
+  ok(src('lib/adapters/dsh/host-glue.js').includes('L3 宿主适配层') || src('lib/adapters/dsh/host-glue.js').includes('宿主'), '实现文件必须写明它属于 L3 适配层')
+  ok(src('lib/core/host-glue.js').includes('adapters/dsh/host-glue.js'), 'core 的转发层必须指向 adapters/dsh/host-glue.js')
 })
 
 // 5. 行为等价（10 个代表性纯函数，手写期望值）
@@ -329,12 +333,12 @@ await kase(8, 'process.env 只出现在 lib/shared/config.js（text.js / host-gl
   const counts = {
     'lib/shared/config.js': (src('lib/shared/config.js').match(/process\.env/g) || []).length,
     'lib/shared/text.js': (src('lib/shared/text.js').match(/process\.env/g) || []).length,
-    'lib/core/host-glue.js': (src('lib/core/host-glue.js').match(/process\.env/g) || []).length,
+    'lib/adapters/dsh/host-glue.js': (src('lib/adapters/dsh/host-glue.js').match(/process\.env/g) || []).length,
     'lib/core/shared.js': (src('lib/core/shared.js').match(/process\.env/g) || []).length,
   }
   ok(counts['lib/shared/config.js'] > 0, 'config.js 必须读 process.env（那是配置解析的本职）')
   eq(counts['lib/shared/text.js'], 0, 'text.js 不许读环境变量')
-  eq(counts['lib/core/host-glue.js'], 0, 'host-glue.js 不许读环境变量')
+  eq(counts['lib/adapters/dsh/host-glue.js'], 0, 'host-glue.js 不许读环境变量')
   eq(counts['lib/core/shared.js'], 0, '转发层不许读环境变量')
 })
 

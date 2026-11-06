@@ -21,7 +21,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildSendTool } from '../lib/core/messaging.js'
+import { buildSendTool } from '../lib/adapters/dsh/messaging.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-send-ledger-'))
 process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(ROOT, 'home')

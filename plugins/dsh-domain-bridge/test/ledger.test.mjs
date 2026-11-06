@@ -11,8 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { retireSessionAtomic } from '../lib/bridge.js'
-import { registerTool } from '../lib/core/tools.js'
-import { registerCommandDefinitions } from '../lib/core/commands.js'
+import { registerTool } from '../lib/adapters/dsh/tools.js'
+import { registerCommandDefinitions } from '../lib/adapters/dsh/commands.js'
 import {
   LEDGER_KINDS,
   TOOL_ACTION,

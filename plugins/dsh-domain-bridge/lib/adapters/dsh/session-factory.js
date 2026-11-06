@@ -19,8 +19,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { TRACE_ID, TRACE_ID_V042, TRACE_ID_V061, loadIndex, emptyIndex, shortId, describe, liveTopLevel, dutyMap, textOf, normalizeModelConfig, isFullSessionId, stateRoot, messageOf, dirLabelOf } from '../../core/shared.js'
-import { warn, tool } from '../../core/tools.js'
-import { domainEnvelope, domainMessage } from '../../core/messaging.js'
+import { warn, tool } from './tools.js'
+import { domainEnvelope, domainMessage } from './messaging.js'
 // 1.0（T16a-1 断账）：不再 import `domainAlreadyOwnedHint` / `domainOwnedOverrideHint`
 // ——"建会话顺手接手/覆盖"那套话术随 `allowExistingOwner` 一起删掉了。
 // 2.0（T16 收尾）：`resolveModelSessionTarget()` 也换到账本了 —— 至此本文件**一次都不读旧声明册/

@@ -23,32 +23,32 @@
  */
 
 import { VERSION, resolveRuntime, stateRoot } from './core/shared.js'
-import { warn, registerTool } from './core/tools.js'
-import { buildSendTool } from './core/messaging.js'
+import { warn, registerTool } from './adapters/dsh/tools.js'
+import { buildSendTool } from './adapters/dsh/messaging.js'
 // v1.0（T4）：五条原语的宿主工具面（身份只认 exec.agent.id；没有 force）。
-import { buildPostOwnerTools } from './core/tools-v2.js'
-import { buildListModelsTool, buildSetModelTool, buildSetDefaultModelTool, buildCreateSessionTool } from './core/session-factory.js'
-import { runInitialize } from './core/bootstrap.js'
-import { buildCommandDefs, registerCommandDefinitions } from './core/commands.js'
-import { registerMenuRoutes } from './core/menu.js'
-import { registerHubRoutes } from './core/hub.js'
+import { buildPostOwnerTools } from './adapters/dsh/tools-v2.js'
+import { buildListModelsTool, buildSetModelTool, buildSetDefaultModelTool, buildCreateSessionTool } from './adapters/dsh/session-factory.js'
+import { runInitialize } from './adapters/dsh/bootstrap.js'
+import { buildCommandDefs, registerCommandDefinitions } from './adapters/dsh/commands.js'
+import { registerMenuRoutes } from './adapters/dsh/menu.js'
+import { registerHubRoutes } from './adapters/dsh/hub.js'
 
 export * from './core/shared.js'
 export * from './core/fsx.js'
 export * from './core/identity.js'
-export * from './core/tools.js'
+export * from './adapters/dsh/tools.js'
 export * from './core/ui-open.js'
 export * from './core/ledger.js'
-export * from './core/messaging.js'
+export * from './adapters/dsh/messaging.js'
 export * from './core/retire.js'
 // 2.0（T16 收尾）：`declaration.js` / `registrations.js` / `pause.js` 三个旧账模块已整文件删除；
 // 会话退役记录的存储层留在 `session-records.js`（从 pause.js 切片搬出，格式不变）。
 export * from './core/session-records.js'
-export * from './core/session-factory.js'
-export * from './core/bootstrap.js'
-export * from './core/commands.js'
-export * from './core/menu.js'
-export * from './core/hub.js'
+export * from './adapters/dsh/session-factory.js'
+export * from './adapters/dsh/bootstrap.js'
+export * from './adapters/dsh/commands.js'
+export * from './adapters/dsh/menu.js'
+export * from './adapters/dsh/hub.js'
 
 export default {
   name: 'domain-bridge',

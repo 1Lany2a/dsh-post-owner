@@ -52,11 +52,11 @@ process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(ROOT, 'home')
 
 /** 动态 import：必须在上面的 env 与临时根就位**之后**加载产品（模块求值期就可能读 HOME）。 */
 const mod = await import(new URL('../lib/bridge.js', import.meta.url).href)
-const hubMod = await import(new URL('../lib/core/hub.js', import.meta.url).href)
-const menuMod = await import(new URL('../lib/core/menu.js', import.meta.url).href)
-const messagingMod = await import(new URL('../lib/core/messaging.js', import.meta.url).href)
+const hubMod = await import(new URL('../lib/adapters/dsh/hub.js', import.meta.url).href)
+const menuMod = await import(new URL('../lib/adapters/dsh/menu.js', import.meta.url).href)
+const messagingMod = await import(new URL('../lib/adapters/dsh/messaging.js', import.meta.url).href)
 const sharedMod = await import(new URL('../lib/core/shared.js', import.meta.url).href)
-const bootstrapMod = await import(new URL('../lib/core/bootstrap.js', import.meta.url).href)
+const bootstrapMod = await import(new URL('../lib/adapters/dsh/bootstrap.js', import.meta.url).href)
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 /** 产品在跑的时候会 warn 一堆分支日志；本套件只关心结果，输出保持干净。 */

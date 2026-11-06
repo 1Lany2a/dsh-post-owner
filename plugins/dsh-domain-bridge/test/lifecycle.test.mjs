@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { registerMenuRoutes, runMenuChoice } from '../lib/core/menu.js'
+import { registerMenuRoutes, runMenuChoice } from '../lib/adapters/dsh/menu.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-life-'))
 const domainsFile = path.join(root, 'domains.json')

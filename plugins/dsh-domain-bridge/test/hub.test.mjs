@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { hubFileDef, hubDirOf, hubRouteDefs, registerHubRoutes, packageSpaceDir } from '../lib/core/hub.js'
+import { hubFileDef, hubDirOf, hubRouteDefs, registerHubRoutes, packageSpaceDir } from '../lib/adapters/dsh/hub.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-'))
 let passed = 0

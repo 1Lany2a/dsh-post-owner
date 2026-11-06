@@ -9,13 +9,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildStateSnapshot } from '../lib/core/state.js'
+import { buildStateSnapshot } from '../lib/adapters/dsh/state.js'
 import { writeDomainStateAtomic } from '../lib/core/session-records.js'
 // P1-1：唯一出口与 /state 必须给出**同一结论**，所以测试直接调那两份实现来对照。
 import { dutiesOf, selfDutyOf } from '../lib/core/identity.js'
 import { dutyVerdictOf } from '../lib/core/shared.js'
 // 退役标题前缀从**唯一源**取：这样 fixture 跟着写侧的约定走，state.js 的判据一旦漂移这条用例就会红。
-import { RETIRED_PREFIX } from '../lib/core/session-factory.js'
+import { RETIRED_PREFIX } from '../lib/adapters/dsh/session-factory.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-state-'))
 const registryDir = path.join(root, '_registry')

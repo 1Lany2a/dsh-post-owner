@@ -19,7 +19,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { dutiesOf } from '../lib/core/identity.js'
-import { buildStateSnapshot } from '../lib/core/state.js'
+import { buildStateSnapshot } from '../lib/adapters/dsh/state.js'
 import { writeDomainStateAtomic } from '../lib/core/session-records.js'
 import { dutyVerdictOf } from '../lib/core/shared.js'
 

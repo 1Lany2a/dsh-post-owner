@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { runHandoffWithDeps, runDomainPostHandoff } from '../lib/core/handoff-wiring.js'
+import { runHandoffWithDeps, runDomainPostHandoff } from '../lib/adapters/dsh/handoff-wiring.js'
 import { readBook } from '../lib/core/posts.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-handoff-wiring-'))

@@ -11,7 +11,7 @@
  * 本套件钉住三条来源各自的单独可用性，以及"全都拿不到才回 null"（不猜）。
  */
 import assert from 'node:assert/strict'
-import { callerCwd } from '../lib/core/commands.js'
+import { callerCwd } from '../lib/adapters/dsh/commands.js'
 
 let passed = 0
 const fails = []

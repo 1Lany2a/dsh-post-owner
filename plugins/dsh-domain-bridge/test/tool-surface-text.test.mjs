@@ -80,9 +80,9 @@ kase('T2', 'lib 全树：`send_to_domain` 一个字都不许再出现', () => {
 
 kase('T3', '页脚与交接卡这类"收信方照做"的文本，必须指向新工具名', () => {
   const targets = [
-    path.join(LIB, 'core', 'messaging.js'),
+    path.join(LIB, 'adapters', 'dsh', 'messaging.js'),
     path.join(LIB, 'core', 'handoff-card.js'),
-    path.join(LIB, 'core', 'handoff-notice.js'),
+    path.join(LIB, 'adapters', 'dsh', 'handoff-notice.js'),
     // 2026-11-06（内核解耦 wave4）：session-factory 已整文件搬进 L3 适配层。
     // 这份清单要跟着走——否则这里红的是「文件搬走了」而不是「文案错了」，假红比漏检更糟。
     path.join(LIB, 'adapters', 'dsh', 'session-factory.js'),
@@ -105,7 +105,7 @@ kase('T4', '审计词表跟得上工具面：WRITE_TOOLS 含 1.0 的写工具，
 })
 
 kase('T5', '「现在归谁」不许由 claim 段推断（断账后 outcome 恒为 deprecated；判据已整体删除）', () => {
-  const raw = fs.readFileSync(path.join(LIB, 'core', 'commands.js'), 'utf8')
+  const raw = fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'commands.js'), 'utf8')
   // 只扫**代码行**：注释里提到这句话是允许的（那是在记录这个 bug 的历史），
   // 但**任何活代码**里都不许再出现——否则就是又一次假绿。
   const src = raw
@@ -121,7 +121,7 @@ kase('T5', '「现在归谁」不许由 claim 段推断（断账后 outcome 恒�
 })
 
 kase('T6', '`/handoff target=new` 必须**明确拒绝**，且拒绝点在 retireSelf 之前（不许先退役再报绿）', () => {
-  const src = fs.readFileSync(path.join(LIB, 'core', 'commands.js'), 'utf8')
+  const src = fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'commands.js'), 'utf8')
   assert.ok(src.includes('换届接线未完成'), '回执必须明说"1.0 换届接线未完成"')
   assert.ok(src.includes('不会改身份'), '回执必须明说"本命令不会改身份"')
   const refuseAt = src.indexOf('换届接线未完成')
@@ -145,7 +145,7 @@ kase('T7', '接任文案只有一份实现：两处都调 successorBrief，且�
         return t !== '' && !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*')
       })
       .join('\n')
-  const wiring = codeOf(fs.readFileSync(path.join(LIB, 'core', 'handoff-wiring.js'), 'utf8'))
+  const wiring = codeOf(fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'handoff-wiring.js'), 'utf8'))
   // 同上：实现已搬去 adapters/dsh/。
   const factory = codeOf(fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'session-factory.js'), 'utf8'))
   for (const [name, src] of [
@@ -164,7 +164,7 @@ kase('T8', '命令层不许再写旧账：`commands.js` 活代码里出现任一
   // 三处都在写旧账，却一条都没被这条断言拦住（断言不可能为假，等于没有）。
   // 口径：**读**旧账可以（过渡期降级用），**写**旧账一律不许。
   const FORBIDDEN = ['upsertRegistration', 'removeRegistration', 'updateDeclarations', 'writeDomainStateAtomic']
-  const raw = fs.readFileSync(path.join(LIB, 'core', 'commands.js'), 'utf8')
+  const raw = fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'commands.js'), 'utf8')
   const live = raw
     .split('\n')
     .filter((line) => {
@@ -184,12 +184,14 @@ kase('T9', '旧概念只剩「否定/历史」表述（白名单逐条写理由�
   // 所以不是简单的"计数为 0"，而是"每一条残留都必须能说出为什么留"。
   const WHITELIST = [
     {
-      file: 'core/commands.js',
+      // wave5（2026-11-06）：commands.js 已搬去 L3 适配层，白名单的 key 跟着走。
+      file: 'adapters/dsh/commands.js',
       match: (line) => line.includes("t === 'takeover'") || line.includes("t === '--takeover'"),
       why: 'token 拦截：必须比对这个字符串才能拒绝这个已删参数',
     },
     {
-      file: 'core/commands.js',
+      // wave5（2026-11-06）：commands.js 已搬去 L3 适配层，白名单的 key 跟着走。
+      file: 'adapters/dsh/commands.js',
       match: (line) => line.includes('不再支持'),
       why: '否定性表述：明确告诉人"不再支持 takeover / --retire"',
     },
@@ -286,7 +288,7 @@ kase('T11', '命令别名：**真的调用 handler**，回执横幅含「/命令
   // 横幅是 withDeprecationNotice 在**运行时**拼的，必须真的跑一遍 handler 才能读到。
   // 所以这里造一个最小 invocation：handler 内部可能读 cwd / rawInput，给齐即可；
   // 无论 handler 成功还是抛错，横幅都在**返回值**上，取不到就当红。
-  const { buildCommandDefs, COMMAND_ALIASES } = await import('../lib/core/commands.js')
+  const { buildCommandDefs, COMMAND_ALIASES } = await import('../lib/adapters/dsh/commands.js')
   const deps = { config: { stateDir: path.join(LIB, '..', 'state') } }
   const defs = buildCommandDefs({}, deps)
   const names = defs.map((d) => d.name)
@@ -333,7 +335,7 @@ kase('T12', '命令层不许再**读**旧账：`commands.js` 只准走 `dutiesOf
   // 读旧册判身份与归属 —— 那本册子早跟账本不同步，读它给出的是**错答案**
   // （`/release` 曾因此退错人）。现在唯一出口是 `dutiesOf(config)`：账本优先、旧账只在账本缺席时兜底。
   const FORBIDDEN = ['loadDeclarations', 'identityOf', 'readRegistrations', 'readRegistrationsForWrite', 'listRegistrations']
-  const raw = fs.readFileSync(path.join(LIB, 'core', 'commands.js'), 'utf8')
+  const raw = fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'commands.js'), 'utf8')
   const live = raw
     .split('\n')
     .filter((line) => {

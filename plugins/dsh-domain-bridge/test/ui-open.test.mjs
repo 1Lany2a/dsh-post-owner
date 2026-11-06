@@ -8,9 +8,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { buildUiOpenPayload, readUiOpen, recordUiOpen, uiOpenFile, uiOpenRequestFromReceipt } from '../lib/core/ui-open.js'
-import { registerTool } from '../lib/core/tools.js'
-import { registerMenuRoutes } from '../lib/core/menu.js'
-import { buildStateSnapshot } from '../lib/core/state.js'
+import { registerTool } from '../lib/adapters/dsh/tools.js'
+import { registerMenuRoutes } from '../lib/adapters/dsh/menu.js'
+import { buildStateSnapshot } from '../lib/adapters/dsh/state.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ui-open-'))
 // 隔离 <home>：本套件所有路径都显式给，这条只是防止任何回退路径读到机器的真实状态目录。

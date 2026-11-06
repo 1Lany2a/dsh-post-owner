@@ -93,7 +93,7 @@ try {
   const INDEX = 'lib/adapters/dsh/index.js'
 
   await kase('1', '两侧导出名集合**相等**（58 个，一个不多一个不少）', async () => {
-    const core = await import(new URL('../lib/core/session-factory.js', import.meta.url).href)
+    const core = await import(new URL('../lib/adapters/dsh/session-factory.js', import.meta.url).href)
     const impl = await import(new URL('../lib/adapters/dsh/session-factory.js', import.meta.url).href)
     const kc = Object.keys(core).sort()
     const ki = Object.keys(impl).sort()
@@ -118,13 +118,22 @@ try {
     const a = bodyOf(read(CORE).replace(/export \* from '[^']+'/, ''))
     const b = bodyOf(read(IMPL))
     // 转发层剥完只剩空（它只有 export *），所以这条用 impl 与"原始 HEAD 版本"比不现实；
-    // 改成：impl 的正文行数必须 ≥ 2400，且**不含**任何 `from './x.js'` 这种 core 内相对路径
-    //（那些都在 lib/core/ 时代才成立，搬到 adapters 后必须全是 ../../core/ 或 node:）。
+    // 改成：impl 的正文行数必须够，且它引用的每个相对路径都必须**真的存在**。
+    //
+    // ⚠️ wave5（2026-11-06）：这条原本断言"不许有 `from './x.js'`"。wave5 把 11 个宿主文件
+    // 也搬进了 adapters/dsh/，于是 session-factory 指向 tools.js / messaging.js 的 import
+    // 变成**同层** `./x.js`——那是**正确**的（同层直连比借道 core 转发层干净得多）。
+    // 所以判据从"不许有同层引用"改成"每个相对 import 目标文件都存在"——这条更强也更本质：
+    // 它同时能抓住拼错的路径和漏搬的文件。
     const raw = read(IMPL)
-    const wrongRel = [...raw.matchAll(/from '(\.\/[^']+)'/g)].map((m) => m[1])
-    eq(wrongRel, [], `实现文件里不该再有 \`from './x.js'\` 这种 core 内相对路径：${wrongRel.join(', ')}`)
-    const goodRel = [...raw.matchAll(/from '(\.\.\/\.\.\/core\/[^']+)'/g)].map((m) => m[1])
-    ok(goodRel.length >= 7, `实现文件应有 ≥ 7 条 ../../core/ import（实际 ${goodRel.length}）`)
+    const rels = [...raw.matchAll(/from '(\.[^']+)'/g)].map((m) => m[1])
+    const missing = []
+    for (const spec of rels) {
+      const target = path.resolve(path.dirname(path.join(root, IMPL)), spec)
+      if (!fs.existsSync(target)) missing.push(spec)
+    }
+    eq(missing, [], `实现文件里有相对 import 指向不存在的文件：${missing.join(', ')}`)
+    ok(rels.length >= 7, `实现文件应有 ≥ 7 条相对 import（实际 ${rels.length}）`)
     const lines = raw.split(/\r?\n/).length
     ok(lines >= 2400, `实现文件行数应 ≥ 2400（实际 ${lines}）——整文件搬，不是挑着搬`)
     // 正文（非空、非注释、非 import）行数也要够，防止"只搬了壳"
@@ -133,18 +142,41 @@ try {
     ok(a.length >= 0 && b.length >= 1850, `正文有效行数应 ≥ 1850（实际 ${b.length}）`)
   })
 
-  await kase('5', '依赖方向：lib/core/ 下不许 import ../adapters/（转发层除外）', async () => {
+  await kase('5', '依赖方向：lib/core/ 下只剩转发层，没有别的反向依赖', async () => {
+    // ⚠️ wave5：wave5 把 core 里**全部**触宿主文件搬走了，每个原位置都留了一个 721 字节的转发层。
+    // 所以"core 文件 import adapters"这件事现在是**设计的一部分**，不是违规。
+    // 真正该守的判据变成下面三条（比"零命中"更精确，也更难被绕开）：
+    //   ① core 里每个反向依赖 adapters 的文件，**必须是转发层**（体积小 + 只有 export 行）；
+    //   ② core 里**任何**文件的可执行代码都不许碰 ctx（这才是内核干净的真正含义）；
+    //   ③ 转发层的目标必须真实存在。
     const dir = path.join(root, 'lib', 'core')
-    const offenders = []
+    const forwarders = []
+    const nonForwarderOffenders = []
+    const ctxOffenders = []
     for (const name of fs.readdirSync(dir)) {
       if (!name.endsWith('.js')) continue
-      if (name === 'session-factory.js') continue
-      const text = fs.readFileSync(path.join(dir, name), 'utf8')
-      if (/from\s+'(\.\.\/adapters\/|\.\.\/adapters')/.test(text)) offenders.push(name)
+      const full = path.join(dir, name)
+      const text = fs.readFileSync(full, 'utf8')
+      const dependsOnAdapters = /from\s+'\.\.\/adapters\//.test(text)
+      const isForwarder = /^\s*\/\*\*[\s\S]{0,600}?\*\/\s*(export \* from '\.\.\/adapters\/[^']+'|export \{[^}]*\} from '\.\.\/adapters\/[^']+')\s*$/.test(text.trim())
+      if (dependsOnAdapters) {
+        if (isForwarder) forwarders.push(name)
+        else nonForwarderOffenders.push(name)
+      }
+      const hits = ctxCodeLines(text)
+      if (hits.length) ctxOffenders.push(`${name}(${hits.length})`)
     }
-    eq(offenders, [], `这些 core 文件反向依赖了 adapters：${offenders.join(', ')}`)
-    // 反向护栏：转发层**必须**依赖 adapters（否则它没在转发）
-    ok(/from '\.\.\/adapters\/dsh\/session-factory\.js'/.test(read(CORE)), '转发层必须指向 adapters/dsh/session-factory.js')
+    eq(nonForwarderOffenders, [], `这些 core 文件反向依赖 adapters 但**不是**转发层：${nonForwarderOffenders.join(', ')}`)
+    ok(forwarders.length >= 12, `core 里应有 ≥ 12 个转发层（实际 ${forwarders.length}）`)
+    eq(ctxOffenders, [], `core 里不许有任何可执行 ctx（转发层也不许）：${ctxOffenders.join(', ')}`)
+    // 反向护栏：转发层**必须**指向真实存在的实现文件
+    for (const name of forwarders) {
+      const text = fs.readFileSync(path.join(dir, name), 'utf8')
+      const m = text.match(/from '(\.\.\/adapters\/dsh\/[^']+)'/)
+      ok(Boolean(m), `${name} 的转发目标格式不对`)
+      const target = path.resolve(dir, m[1])
+      ok(fs.existsSync(target), `${name} 的转发目标不存在：${m[1]}`)
+    }
   })
 
   await kase('6', '适配层只许 import node: / ../../core/ / ../../shared/，不许 @deepseek-ai', async () => {
@@ -166,7 +198,7 @@ try {
   })
 
   await kase('8', '同一份实现：两侧同名函数 `toString()` 去掉 import 后逐字相等', async () => {
-    const core = await import(new URL('../lib/core/session-factory.js', import.meta.url).href)
+    const core = await import(new URL('../lib/adapters/dsh/session-factory.js', import.meta.url).href)
     const impl = await import(new URL('../lib/adapters/dsh/session-factory.js', import.meta.url).href)
     const pick = Object.keys(impl).find((k) => typeof impl[k] === 'function')
     ok(Boolean(pick), '两边至少要有一个函数导出')

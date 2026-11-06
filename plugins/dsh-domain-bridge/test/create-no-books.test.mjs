@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildCreateSessionTool } from '../lib/core/session-factory.js'
+import { buildCreateSessionTool } from '../lib/adapters/dsh/session-factory.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-create-nobooks-'))
 process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(ROOT, 'home')

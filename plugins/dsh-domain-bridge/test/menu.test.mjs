@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildMenuOptions, runMenuChoice, registerMenuRoutes } from '../lib/core/menu.js'
-import { wizardData } from '../lib/core/wizard.js'
+import { buildMenuOptions, runMenuChoice, registerMenuRoutes } from '../lib/adapters/dsh/menu.js'
+import { wizardData } from '../lib/adapters/dsh/wizard.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-menu-'))
 const domainsFile = path.join(root, 'domains.json')
@@ -109,10 +109,10 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 // 3. 1.0：菜单/健康检查的命令名单必须与 `buildCommandDefs` 的九条逐字对齐
 //   （原来那份名单还挂着 pause / resume / pause-all ⇒ /health 里那三项永远 false，反而掩盖真问题）。
 {
-  const { buildCommandDefs } = await import('../lib/core/commands.js')
+  const { buildCommandDefs } = await import('../lib/adapters/dsh/commands.js')
   const real = buildCommandDefs({}, { config, primitives: {}, commandDefs: [] }).map((def) => def.name).sort()
   ok(real.length === 9, `真实命令表应是九条（实际 ${real.length}：${real.join('/')}）`)
-  const source = fs.readFileSync(new URL('../lib/core/menu.js', import.meta.url), 'utf8')
+  const source = fs.readFileSync(new URL('../lib/adapters/dsh/menu.js', import.meta.url), 'utf8')
   const match = /const names = \[([^\]]+)\]/.exec(source)
   ok(!!match, '/health 的命令名单应能在 menu.js 里找到（格式变了就同步改这条）')
   const healthNames = match
@@ -170,7 +170,8 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
       })
       .join('\n')
   for (const file of ['menu.js', 'wizard.js']) {
-    const live = strip(fs.readFileSync(new URL(`../lib/core/${file}`, import.meta.url), 'utf8'))
+    // wave5（2026-11-06）：menu.js / wizard.js 已整文件搬去 L3 适配层，源码扫描要跟着走。
+    const live = strip(fs.readFileSync(new URL(`../lib/adapters/dsh/${file}`, import.meta.url), 'utf8'))
     const hits = FORBIDDEN.filter((name) => new RegExp(`\\b${name}\\s*\\(`).test(live))
     ok(hits.length === 0, `${file} 不许再直接读旧账（发现：${hits.join(' / ')}）——身份只走 dutiesOf(config)`)
     ok(live.includes('dutiesOf('), `${file} 必须仍从 dutiesOf(config) 取身份`)

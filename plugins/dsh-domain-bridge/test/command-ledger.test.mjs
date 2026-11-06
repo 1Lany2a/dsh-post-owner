@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildCommandDefs } from '../lib/core/commands.js'
-import { buildPostOwnerTools } from '../lib/core/tools-v2.js'
+import { buildCommandDefs } from '../lib/adapters/dsh/commands.js'
+import { buildPostOwnerTools } from '../lib/adapters/dsh/tools-v2.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-cmd-ledger-'))
 process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(ROOT, 'home')
