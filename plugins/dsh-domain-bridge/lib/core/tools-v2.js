@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-post-owner — 五条原语的**宿主工具面**（T4）。
  *
  * 这一层只做四件事，业务判定全在 `primitives.js`：
@@ -18,7 +18,7 @@
 import { tool } from './tools.js'
 import { hostIdentity, projectFromCwd, forgedIdentityHints } from './identity.js'
 import { claimPost, handoffPost, openPost, releasePost, terminatePost } from './primitives.js'
-import { readBoard, readBoardOutbox, refreshBoard } from './board.js'
+import { readBoard, refreshBoard } from './board.js'
 import { stateRoot } from './shared.js'
 
 function textOf(value) {
@@ -251,13 +251,18 @@ export function buildPostOwnerTools(ctx, config) {
         const dir = stateDir()
         const existing = readBoard(dir)
         const result = src.refresh === true || !existing.board ? refreshBoard(dir) : { ok: true, board: existing.board, error: null }
-        const pending = readBoardOutbox(dir).entries.filter((row) => row && row.delivered !== true).length
+        // F6（2026-11-06）：**删掉了 `pendingNotices` 字段。**
+        // 它原来读的是 `state/board-outbox.jsonl`，而那个文件**从来没有被任何生产者创建过**
+        // （`publishBoard`/`enqueueBoardNotice` 生产零调用）⇒ 这个字段**永远是 0**。
+        // 一个永远为 0 的"待投通知数"不是无害的装饰：它会让读回执的人以为"通知在排队，会有人投"，
+        // 而真相反过来——`handoff-notice.js` 投不出去时留的 pending **没有任何重投者**，通知已经永久丢了。
+        // 与其留一个说假话的数字，不如让这个字段不存在（回执里没有它 ⇒ 没人会误读它）。
         return {
           ok: result.ok === true,
           code: result.ok === true ? null : 'LEDGER_CORRUPTED',
           message: result.ok === true ? '告示板已就绪' : `告示板生成失败：${result.error}`,
           operationId: null,
-          detail: { board: result.board || null, pendingNotices: pending },
+          detail: { board: result.board || null },
           wrote: result.ok === true && src.refresh === true,
           zeroWrite: !(src.refresh === true),
         }

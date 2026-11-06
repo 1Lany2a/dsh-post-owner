@@ -15,9 +15,11 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { CODES, postsFile, readBook, readRecentOps, withBookLock, writeBookAtomic } from './posts.js'
+import { CODES, postsFile, readBook, readRecentOps, transact, withBookLock, writeBookAtomic } from './posts.js'
 import { boardFile, refreshBoard } from './board.js'
+import { systemGovernanceOf } from './recovery.js'
 
 function textOf(value) {
   return value === undefined || value === null ? '' : String(value).trim()
@@ -29,7 +31,7 @@ function nowIso() {
   return new Date().toISOString()
 }
 
-export const SELF_CHECK_ITEMS = ['schemaVersion', 'ledgerIntegrity', 'zombieLock', 'expiredHandoff', 'boardRebuild', 'inbox', 'recentOps']
+export const SELF_CHECK_ITEMS = ['schemaVersion', 'ledgerIntegrity', 'zombieLock', 'expiredHandoff', 'boardRebuild', 'inbox', 'recentOps', 'systemGovernance']
 
 /** 锁文件里那个 pid 还活着吗（读不出/非法 pid ⇒ 当作"判不成"，不硬抢）。 */
 function lockState(lockFile) {
@@ -50,6 +52,61 @@ function lockState(lockFile) {
     alive = !(error && error.code === 'ESRCH')
   }
   return { present: true, pid, alive, stale: alive === false }
+}
+
+/**
+ * 清一把**已判定为死锁**的锁，带原文二次比对（F3，2026-11-06）。
+ *
+ * 三道闸，缺一不可：
+ *   ① 再读一次原文，必须与判定时**逐字节相同**（否则锁在窗口里被别人接管/重写了）；
+ *   ② 锁里写了 host 且不是本机 ⇒ 一律不碰（另一台机器的锁）；
+ *   ③ 删之前再确认一次 pid 仍是死的。
+ * 返回 {action:'clear-stale-lock', ok, detail}，**永不抛**。
+ */
+function clearStaleLockOnce(lockFile, judged) {
+  const FAIL = (why) => ({ action: 'clear-stale-lock', ok: false, detail: why })
+  const target = textOf(lockFile)
+  if (!target) return FAIL('锁文件路径为空')
+  let first = null
+  try {
+    first = fs.readFileSync(target, 'utf8')
+  } catch (error) {
+    return FAIL(`读不到锁文件（可能已被释放）：${messageOf(error)}`)
+  }
+  let parsed = null
+  try {
+    parsed = JSON.parse(first)
+  } catch {
+    parsed = null
+  }
+  // 闸② 外来主机的锁一律不碰（单机设计，不支持跨主机共享 stateDir）
+  const host = textOf(parsed && parsed.host)
+  if (host && host !== os.hostname()) return FAIL(`锁由另一台主机（${host}）持有，本机不删`)
+  // 闸③ 删前复查 pid 仍然死着
+  const pid2 = Number(parsed && parsed.pid)
+  if (Number.isFinite(pid2) && pid2 > 0) {
+    try {
+      process.kill(pid2, 0)
+      return FAIL(`锁内 pid ${pid2} 删前复查仍然活着，放弃删除`)
+    } catch (error) {
+      if (!(error && error.code === 'ESRCH')) return FAIL(`删前复查 pid 存活时出错（${messageOf(error)}），放弃删除`)
+    }
+  }
+  // 闸① 原文二次比对：两读不一致说明锁在窗口里被别人接管/重写过
+  let second = null
+  try {
+    second = fs.readFileSync(target, 'utf8')
+  } catch (error) {
+    return FAIL(`二次读锁失败（可能已被释放）：${messageOf(error)}`)
+  }
+  if (second !== first) return FAIL('锁在判定后被别人接管/重写了（原文已变），放弃删除')
+  try {
+    fs.unlinkSync(target)
+    const shown = Number.isFinite(Number(judged && judged.pid)) ? judged.pid : '（读不出）'
+    return { action: 'clear-stale-lock', ok: true, detail: `清掉死 pid ${shown} 的锁（原文二次比对一致）` }
+  } catch (error) {
+    return FAIL(`删锁失败：${messageOf(error)}`)
+  }
 }
 
 /** 七项自检。返回 `{ok, canWrite, items[], summary}`；永不抛。 */
@@ -102,7 +159,9 @@ export function selfCheck(stateDir) {
       const pending = post.pendingHandoff
       if (!pending) continue
       const at = Date.parse(textOf(pending.expiresAt))
-      if (Number.isFinite(at) && at <= now) expired.push(post.postId)
+      // F5（2026-11-06）：fail-closed —— 到期时间读不懂也算过期。
+      // 旧写法 Number.isFinite(at) && at <= now 让 NaN 窗口在自检和修复两层都隐形，永远清不掉。
+      if (!Number.isFinite(at) || at <= now) expired.push(post.postId)
     }
   }
   push('expiredHandoff', expired.length === 0, expired.length ? `过期窗口：${expired.join('、')}` : '没有过期窗口')
@@ -145,6 +204,13 @@ export function selfCheck(stateDir) {
   // 7：幂等表
   const recent = readRecentOps(dir)
   push('recentOps', recent.ok, recent.ok ? `幂等表可读（${recent.entries.length} 条）` : `幂等表读不动：${recent.error}`)
+
+  // 8：体系治理（F8，2026-11-06 新增）
+  // 为什么单开一项：**旧的七项对"体系已死"全绿**，这正是 F8 一直没人发现的原因。
+  // 它检查的是一件很硬的事——"还有没有可用的顶层治理"：在岗体系主 / 空着的体系主岗 / 自举闸没关，
+  // 三者都不成立 ⇒ 体系永久失去顶层治理，必须受控恢复（doctor --reset-bootstrap）。
+  const gov = systemGovernanceOf(dir)
+  push('systemGovernance', gov.healthy === true, gov.summary)
 
   const canWrite = read.ok === true
   const okFail = items.filter((item) => !item.ok)
@@ -241,45 +307,95 @@ export function repairState(stateDir, options = {}) {
   if (!before.canWrite) return { ok: false, code: 'LEDGER_CORRUPTED', error: '账本损坏/版本过新 ⇒ 拒绝任何写操作（先人工修账本）', actions: [], check: before }
 
   const actions = []
-  // ① 清僵尸锁
+  // ① 清僵尸锁（F3，2026-11-06：加**原文二次比对** + 外来主机不删）
+  //
+  // 旧实现是"判一次 → 直接 unlink"，中间有窗口：我们在判定之后、删除之前，另一个进程完全可能
+  // 接管那把锁并重新持有它 ⇒ 我们删掉的是**别人的活锁**。修法照 fsx.js 的口径：
+  // 删之前把锁文件原文**再读一遍**，与刚才判定时读到的**逐字节相同**才删；并且 host 不是本机的一律不碰。
   const file = postsFile(dir)
   const lockFile = file ? `${file}.lock` : ''
   const lock = lockState(lockFile)
   if (lock.stale) {
-    try {
-      fs.unlinkSync(lockFile)
-      actions.push({ action: 'clear-stale-lock', ok: true, detail: `清掉死 pid ${lock.pid} 的锁` })
-    } catch (error) {
-      actions.push({ action: 'clear-stale-lock', ok: false, detail: messageOf(error) })
-    }
+    const verdict = clearStaleLockOnce(lockFile, lock)
+    actions.push(verdict)
   }
-  // ② 清过期窗口（走同一个事务入口，不绕过锁）
+  // ② 清过期窗口（F3：归口到 `transact()`，不再自己 withBookLock + writeBookAtomic）
+  //
+  // 旧实现虽然进了锁，却是**直接改真值**：不写事件流、不写 recent-ops、没有 operationId
+  // ⇒ P2「入口唯一」不成立。现在走同一个事务入口，事件与幂等记录自动齐全。
   const read = readBook(dir)
   const expired = []
   if (read.ok && read.book) {
     const now = Date.now()
     for (const post of Object.values(read.book.posts)) {
       const at = Date.parse(textOf(post.pendingHandoff && post.pendingHandoff.expiresAt))
-      if (post.pendingHandoff && Number.isFinite(at) && at <= now) expired.push(post.postId)
+      if (post.pendingHandoff && (!Number.isFinite(at) || at <= now)) expired.push(post.postId)
     }
   }
   if (expired.length) {
-    const cleared = withBookLock(dir, () => {
-      const cur = readBook(dir)
-      if (!cur.ok || !cur.book) return { ok: false }
-      let count = 0
-      for (const id of expired) {
-        const post = cur.book.posts[id]
-        if (post && post.pendingHandoff) {
+    const operationId = `op-repair-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const actor = textOf(options.actorSessionId) || 'system:doctor'
+    const cleared = transact(dir, {
+      type: 'doctor-repair',
+      operationId,
+      kind: 'command',
+      args: { expired, reason: 'clear-expired-handoff' },
+      actorSessionId: actor,
+      securityEnabled: options.securityEnabled !== false,
+      // `plan` 会被调两次（锁外预演 + 锁内重判），所以必须**幂等且无副作用**：
+      // 不记时间戳用于去重、不依赖外部状态。第二次跑时窗口已经没了 ⇒ 走"没有可清理的"分支。
+      plan(book) {
+        const now2 = Date.now()
+        let count = 0
+        const clearedIds = []
+        for (const id of expired) {
+          const post = book.posts[id]
+          if (!post || !post.pendingHandoff) continue
+          const at = Date.parse(textOf(post.pendingHandoff.expiresAt))
+          if (Number.isFinite(at) && at > now2) continue // 期间被续期了：不动它
           post.pendingHandoff = null
           post.revision += 1
           count += 1
+          clearedIds.push(id)
         }
-      }
-      if (count) writeBookAtomic(postsFile(dir), cur.book)
-      return { ok: true, count }
+        if (!count) {
+          return {
+            ok: false,
+            code: CODES.HANDOFF_PENDING,
+            message: '没有可清理的过期窗口（可能已被别人清掉或续期）',
+            detail: { reason: 'nothing-to-clear' },
+          }
+        }
+        return {
+          ok: true,
+          receipt: {
+            ok: true,
+            code: null,
+            message: `清掉 ${count} 个过期交接窗口：${clearedIds.join('、')}`,
+            operationId,
+            detail: { cleared: clearedIds, count },
+          },
+          event: {
+            postId: clearedIds[0],
+            postName: null,
+            actorSessionId: actor,
+            asAuthority: 'recovery',
+            previousOwner: null,
+            newOwner: null,
+            ts: new Date().toISOString(),
+            prevRevision: null,
+            newRevision: null,
+            result: 'ok',
+            reason: `clear-expired-handoff: ${clearedIds.join(',')}`,
+          },
+        }
+      },
     })
-    actions.push({ action: 'clear-expired-handoff', ok: cleared.ok === true, detail: cleared.ok ? `清掉 ${cleared.value?.count ?? 0} 个过期窗口` : cleared.error })
+    actions.push({
+      action: 'clear-expired-handoff',
+      ok: cleared.ok === true,
+      detail: cleared.ok === true ? `清掉 ${cleared.detail?.count ?? 0} 个过期窗口（经事务入口，留痕）` : cleared.message || '没有可清理的窗口',
+    })
   }
   // ③ 重建 board（派生视图）
   const rebuilt = refreshBoard(dir)

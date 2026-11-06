@@ -1,4 +1,4 @@
-﻿/**
+/**
  * T7–T11 专项测试：交接编排六步 / 交接撤回 / 通讯放行 / 事件流接线 / 告示板。
  *
  * 验收口径（SPEC §5 T7–T11）：
@@ -254,22 +254,26 @@ try {
     eq(board.counts.staffed, 3, 'F4 三态计数正确')
     eq(board.posts.length, 3, 'F5 岗位表长度正确')
 
-    // 投递失败 ⇒ 留 pending；补投成功 ⇒ delivered
-    let attempts = 0
-    const failing = async () => {
-      attempts += 1
-      return { ok: false, error: 'target-offline' }
-    }
-    const published = await B.publishBoard(dir, { except: 'session-w1', action: 'claim', postId: 'p:p3', deliver: failing })
-    eq(published.recipients.sort().join(','), [SYS, MAIN].sort().join(','), 'F6 收件人＝全部活跃负责人（排除发起人）')
-    eq(published.drain.failed, 1, 'F7 投递失败计数')
-    eq(B.readBoardOutbox(dir).entries.filter((e) => !e.delivered).length, 1, 'F8 失败留 pending（重启可补投）')
+    // ── F6–F11（2026-11-06 重写，F6 缺陷止血）──────────────────────────────
+    // 这几条原本验证的是"告示板通知队列"：publishBoard 落 outbox → drainBoard 投递 →
+    // 失败留 pending → 下次补投。**那条链路从来没有生产者**：`state/board-outbox.jsonl`
+    // 一次都没被创建过，`publishBoard`/`drainBoard`/`enqueueBoardNotice` 生产零调用。
+    // 也就是说这些断言验的是一条**只在测试里存在**的能力——它们绿着，而线上通知照样丢。
+    //
+    // 现在改成**反向断言**：这些名字必须不存在。这样"谎话被删掉了"这件事本身有回归护栏，
+    // 谁要是哪天把队列加回来（真加，不是假装），这几条会红，逼他同时改这里并说明重投者是谁。
+    eq(typeof B.publishBoard, 'undefined', 'F6 publishBoard 已移除（生产零调用，队列链路从未接线）')
+    eq(typeof B.drainBoard, 'undefined', 'F7 drainBoard 已移除（没有重投者，补投是空话）')
+    eq(typeof B.enqueueBoardNotice, 'undefined', 'F8 enqueueBoardNotice 已移除（生产者从未存在）')
+    eq(typeof B.boardRecipients, 'undefined', 'F9 boardRecipients 已移除（跟着队列一起走）')
+    eq(typeof B.readBoardOutbox, 'undefined', 'F10 readBoardOutbox 已移除（outbox 文件从未被创建）')
+    eq(typeof B.boardOutboxFile, 'undefined', 'F11 boardOutboxFile 已移除')
 
-    const delivered = await B.drainBoard(dir, async (row) => ({ ok: true, delivered: row.recipients }))
-    eq(delivered.delivered, 1, 'F9 补投成功')
-    eq(B.readBoardOutbox(dir).entries.every((e) => e.delivered), true, 'F10 已标记 delivered')
-    const second = await B.drainBoard(dir, async () => ({ ok: true }))
-    eq(second.delivered, 0, 'F11 再补投不会重复')
+    // 反面对照：**活着的五个必须还在**（别把止血做成把告示板一起删了）
+    eq(typeof B.boardFile, 'function', 'F11b boardFile 还在')
+    eq(typeof B.buildBoard, 'function', 'F11c buildBoard 还在')
+    eq(typeof B.refreshBoard, 'function', 'F11d refreshBoard 还在')
+    eq(typeof B.readBoard, 'function', 'F11e readBoard 还在')
 
     // 无岗会话也能看告示板（T9）
     const tools = T.buildPostOwnerTools({}, { stateDir: dir })

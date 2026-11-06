@@ -1,28 +1,49 @@
 /**
  * dsh-post-owner — 告示板（T11，SPEC §5 T11）。
  *
- * 三件事，顺序不能反：
- *   1. **先落盘**：`state/board.json` 是**派生视图**（可随时重建），由账本 + 事件流派生；
- *   2. **再落盘待投**：身份变化时，把「该通知谁」写成 `state/board-outbox.jsonl` 里的一行
- *      （`delivered:false`）——**这是事实，dsh 重启也不丢**；
- *   3. **最后 inject**：`drainBoard()` 读 pending → 投递 → 标记 `delivered`。
- *      投递失败不回滚告示板（告示板已经是事实），留 pending 等启动补投。
+ * 一句话：本文件只做一件事 —— 把**账本 + 事件流**现算成 `state/board.json` 这份**派生视图**，
+ * 再让调用方读回来。它不排队、不投递、不拥有任何状态。
  *
- * 为什么必须是这个顺序：inject 在 dsh 重启时会被整体取消（SPEC §8 已知坑）。先 inject 后落盘
- * 就意味着「重启一次，通知永远丢了」；反过来则最坏是「重复投一次」，可接受。
+ * 如实说明（2026-11-06，F6 止血；拍板 D10「先 B 后 A」里的 B）：
  *
- * 纪律：本模块**永不抛**；没有 stateDir / 目录不存在 ⇒ 回 `{ok:false, reason}`，不建目录。
+ *   1. **告示板是派生视图，永远不是第二真值。**
+ *      `state/board.json` 由 `posts.json` + `ledger/YYYY-MM-DD.jsonl` 现算，可随时删、随时重建
+ *      （`doctor.repairState` 重建的就是它）。任何"改岗位状态"的动作只走 `primitives.js` 的账本事务，
+ *      绝不经过本文件；GUI 与 `board` 工具读到的是投影，不是可写账本。
+ *
+ *   2. **今天没有「待投队列」。**
+ *      历史设计是三步：① 落盘 board.json → ② 把「该通知谁」写进 `state/board-outbox.jsonl`
+ *      → ③ `drainBoard()` 投递。实测（已审计）：第 ②③ 步**从来没有任何生产者** ——
+ *      `state/board-outbox.jsonl` 一次都没被创建过，`publishBoard` / `drainBoard` 在生产代码里的调用点数 = 0，
+ *      回执里的待投数字永远是 0（它描述的那个队列根本不存在）。
+ *      所以这条链路**已整体移除**：`publishBoard` / `drainBoard` / `enqueueBoardNotice` /
+ *      `boardRecipients` / `readBoardOutbox` / `boardOutboxFile` / `BOARD_OUTBOX_FILE_NAME`
+ *      都不再导出、也不再留在本文件里。留着它比删掉更危险：它会让下一个读代码的人以为通知在排队。
+ *
+ *   3. **真正在用的通知路径是 `lib/core/handoff-notice.js`，而且是「当场投递」。**
+ *      `appendInboxRecord` 先落盘 → `deliverToAgent(followup)` 真唤醒 → 成功标 `delivered`，
+ *      失败（对方离线 / 刚好关窗）**留 pending**。**当前版本里没有重投者**：没有启动扫、没有定时扫、
+ *      没有租约认领，那条 pending 会一直躺着。所以目标离线时通知**等于丢失**；
+ *      回执里的 `outcome:'queued'` 只是如实描述「它躺在 inbox 里」，不是「稍后会送」。
+ *
+ *   4. **要恢复排队能力，得先有真正的重投者**（启动扫 + 定时扫 + `claimInboxDelivery` 租约认领 + 终态回写），
+ *      那是独立的一步（D10 的 A），不是在这里补两行。
+ *
+ * 纪律：本模块**永不抛**（派生视图坏了就降级，绝不让 GUI / doctor 因为一条坏事件整块崩掉）；
+ *       没有 stateDir / 目录不存在 ⇒ 回 `{ok:false, error}`，不建目录。
  */
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
-import { postsCountsOf, postsView, readBook, readEvents, writeBookAtomic, writeTextAtomic } from './posts.js'
+import { parseEventLine, summarizeEvent } from './events.js'
+import { postsCountsOf, postsView, readBook, readEvents, writeBookAtomic } from './posts.js'
 
 export const BOARD_FILE_NAME = 'board.json'
-export const BOARD_OUTBOX_FILE_NAME = 'board-outbox.jsonl'
 export const BOARD_SCHEMA_VERSION = 1
 export const BOARD_RECENT_EVENTS = 20
+
+/** 一条事件读不懂时的降级文案（中文占位，永远不含 `null` 字样）。 */
+const BAD_EVENT_SUMMARY = '一条读不懂的事件'
 
 function textOf(value) {
   return value === undefined || value === null ? '' : String(value).trim()
@@ -33,56 +54,149 @@ function messageOf(error) {
 function nowIso() {
   return new Date().toISOString()
 }
-function newNoticeId() {
-  return `bd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+function emptyCounts() {
+  return { total: 0, staffed: 0, vacant: 0, terminated: 0 }
 }
 
 export function boardFile(stateDir) {
   const root = textOf(stateDir)
   return root ? path.join(root, BOARD_FILE_NAME) : null
 }
-export function boardOutboxFile(stateDir) {
-  const root = textOf(stateDir)
-  return root ? path.join(root, BOARD_OUTBOX_FILE_NAME) : null
+
+/* ---------------------------------------------------------------- 最近事件摘要 */
+
+/**
+ * 旧字段（`operationId` / `operationType` / `postName` / `newOwner` / `result`）**原样保留**，
+ * 因为 GUI 可能还在读它们（`gui-contract` 会核对回执/界面形状）。新行从 payload 里取，旧行从行上取。
+ */
+function legacyFieldsOf(row, event) {
+  const safe = isPlainObject(row) ? row : {}
+  const payload = isPlainObject(event && event.payload) ? event.payload : {}
+  return {
+    operationId: textOf(safe.operationId) || textOf(event && event.operationId) || null,
+    operationType: textOf(safe.operationType) || textOf(payload.operationType) || null,
+    postName: textOf(safe.postName) || textOf(payload.postName) || null,
+    newOwner: textOf(safe.newOwner) || textOf(payload.newOwner) || null,
+    result: textOf(safe.result) || textOf(payload.result) || null,
+  }
 }
 
 /**
- * 派生告示板（**纯函数**，不写盘）：岗位表 + 三态计数 + 最近 N 条事件摘要。
+ * 一条事件的摘要。**永不抛**；读不懂 ⇒ 回 `null`，由调用方降级。
+ *
+ * 为什么要有 `/null/i` 兜底：`summarizeEvent`（events.js）已经保证任何缺失字段都用中文占位词，
+ * 但 board 是派生视图、读数被 GUI 直接渲染 —— 只要摘要里出现 `null` 字样，人看到的就是今天的病。
+ * 所以这里再做一次机械过滤：宁可降级成「一条读不懂的事件」，也不把 `null` 端到用户面前。
+ */
+function summaryFieldsOf(event) {
+  const out = summarizeEvent(event)
+  const summary = textOf(out && out.summary)
+  if (!summary || /null/i.test(summary)) return null
+  return {
+    eventType: textOf(out.eventType) || 'unknown',
+    ts: textOf(out.ts) || null,
+    actorSessionId: textOf(out.actorSessionId) || null,
+    postId: textOf(out.postId) || null,
+    summary,
+  }
+}
+
+/** 读不懂的那一条：形状与正常条目**一致**（不多不少），只是内容降级。 */
+function badRecentEntry(row) {
+  const safe = isPlainObject(row) ? row : {}
+  return {
+    eventType: 'unknown',
+    ts: textOf(safe.ts) || textOf(safe.occurredAt) || null,
+    actorSessionId: null,
+    postId: null,
+    summary: BAD_EVENT_SUMMARY,
+    operationId: textOf(safe.operationId) || null,
+    operationType: textOf(safe.operationType) || null,
+    postName: textOf(safe.postName) || null,
+    newOwner: textOf(safe.newOwner) || null,
+    result: textOf(safe.result) || null,
+  }
+}
+
+/**
+ * 最近事件的一行。**任何输入都不许炸**：`null` / `'not json'` / `{}` / 数字 / 数组
+ * 一律经 `parseEventLine` 判死，再降级成 `badRecentEntry`。
+ */
+function recentEntryOf(row) {
+  try {
+    const parsed = parseEventLine(row)
+    if (!parsed || parsed.ok !== true || !parsed.event) return badRecentEntry(row)
+    const merged = summaryFieldsOf(parsed.event)
+    if (!merged) return badRecentEntry(row)
+    return { ...legacyFieldsOf(row, parsed.event), ...merged }
+  } catch {
+    return badRecentEntry(row)
+  }
+}
+
+/** 岗位表的只读投影；坏 book 回空数组（派生视图不因为账本形状怪就炸）。 */
+function safePostsOf(book) {
+  try {
+    return postsView(book)
+      .filter((row) => isPlainObject(row))
+      .map((row) => ({
+        postId: row.postId,
+        name: row.name,
+        layer: row.layer,
+        project: row.project,
+        state: row.state,
+        ownerSessionId: row.ownerSessionId,
+        since: row.since,
+        revision: row.revision,
+        terminatedAt: row.terminatedAt,
+      }))
+  } catch {
+    return []
+  }
+}
+
+function safeCountsOf(book) {
+  try {
+    const counts = postsCountsOf(book)
+    return {
+      total: Number(counts.total) || 0,
+      staffed: Number(counts.staffed) || 0,
+      vacant: Number(counts.vacant) || 0,
+      terminated: Number(counts.terminated) || 0,
+    }
+  } catch {
+    return emptyCounts()
+  }
+}
+
+/**
+ * 派生告示板（**纯函数**，不写盘、**不修改传入的 book**）：岗位表 + 三态计数 + 最近 N 条事件摘要。
  * 事件摘要**不记正文**（SPEC §3.2：投递只记 chars），只留"谁做了什么"。
+ *
+ * 摘要走 `events.js` 的 `summarizeEvent()`（按 `eventType` 取意，两套旧 schema 都能读懂），
+ * 并保留旧的 5 个字段做兼容。**永不抛**：任何一条坏事件只影响它自己那一行。
  */
 export function buildBoard(book, events = []) {
-  const posts = postsView(book)
-  const recent = (Array.isArray(events) ? events : [])
-    .slice(-BOARD_RECENT_EVENTS)
-    .map((row) => ({
-      operationId: textOf(row.operationId) || null,
-      operationType: textOf(row.operationType) || null,
-      postId: textOf(row.postId) || null,
-      postName: textOf(row.postName) || null,
-      newOwner: textOf(row.newOwner) || null,
-      ts: textOf(row.ts) || null,
-      result: textOf(row.result) || null,
-    }))
+  const rows = Array.isArray(events) ? events : []
+  let recent = []
+  try {
+    recent = rows.slice(-BOARD_RECENT_EVENTS).map((row) => recentEntryOf(row))
+  } catch {
+    recent = []
+  }
   return {
     schemaVersion: BOARD_SCHEMA_VERSION,
     generatedAt: nowIso(),
-    posts: posts.map((row) => ({
-      postId: row.postId,
-      name: row.name,
-      layer: row.layer,
-      project: row.project,
-      state: row.state,
-      ownerSessionId: row.ownerSessionId,
-      since: row.since,
-      revision: row.revision,
-      terminatedAt: row.terminatedAt,
-    })),
-    counts: postsCountsOf(book),
+    posts: safePostsOf(book),
+    counts: safeCountsOf(book),
     recent,
   }
 }
 
-/** 先落盘：把派生视图写成 `board.json`（原子）。失败不抛。 */
+/** 先落盘：把派生视图写成 `board.json`（原子）。失败不抛；账本坏了就**不写**。 */
 export function refreshBoard(stateDir, options = {}) {
   const file = boardFile(stateDir)
   if (!file) return { ok: false, board: null, error: 'stateDir 未配置' }
@@ -110,143 +224,5 @@ export function readBoard(stateDir) {
   } catch (error) {
     if (error && error.code === 'ENOENT') return { ok: true, board: null, error: null, file }
     return { ok: false, board: null, error: messageOf(error), file }
-  }
-}
-
-/** 该通知谁：所有**活跃岗位的负责人**（可以排除发起人自己）。 */
-export function boardRecipients(book, options = {}) {
-  const except = new Set(
-    (Array.isArray(options.except) ? options.except : options.except ? [options.except] : []).map((value) => textOf(value)),
-  )
-  const out = []
-  for (const post of Object.values((book && book.posts) || {})) {
-    const owner = textOf(post.ownerSessionId)
-    if (!owner || textOf(post.terminatedAt) || except.has(owner)) continue
-    if (!out.includes(owner)) out.push(owner)
-  }
-  return out
-}
-
-/**
- * 「先落盘再 inject」的落盘那一半：把一条待投通知追加进 outbox。
- * **目录不存在就不写**（与拒绝零写盘同一口径：这里不是拒绝，是"还没有账本"）。
- */
-export function enqueueBoardNotice(stateDir, notice = {}) {
-  const file = boardOutboxFile(stateDir)
-  if (!file) return { ok: false, id: null, error: 'stateDir 未配置' }
-  const record = {
-    id: textOf(notice.id) || newNoticeId(),
-    at: textOf(notice.at) || nowIso(),
-    kind: textOf(notice.kind) || 'identity-change',
-    action: textOf(notice.action) || null,
-    postId: textOf(notice.postId) || null,
-    summary: textOf(notice.summary) || null,
-    recipients: Array.isArray(notice.recipients) ? notice.recipients.map((value) => textOf(value)).filter(Boolean) : [],
-    delivered: false,
-    deliveredAt: null,
-  }
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf8')
-    return { ok: true, id: record.id, record, error: null }
-  } catch (error) {
-    return { ok: false, id: record.id, error: messageOf(error) }
-  }
-}
-
-/** 读 outbox（坏行跳过）。 */
-export function readBoardOutbox(stateDir) {
-  const file = boardOutboxFile(stateDir)
-  if (!file) return { ok: false, entries: [], error: 'stateDir 未配置' }
-  let text = ''
-  try {
-    text = fs.readFileSync(file, 'utf8')
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return { ok: true, entries: [], error: null }
-    return { ok: false, entries: [], error: messageOf(error) }
-  }
-  const entries = []
-  for (const line of text.split(/\r?\n/)) {
-    const clean = line.trim()
-    if (!clean) continue
-    try {
-      const row = JSON.parse(clean)
-      if (row && typeof row === 'object') entries.push(row)
-    } catch {
-      /* 坏行跳过 */
-    }
-  }
-  return { ok: true, entries, error: null }
-}
-
-/**
- * 投递 pending 通知（启动时也调它做「补投」）。
- * `deliver(record)` 由调用方注入（真机是 agents/inject，测试是假件）。
- * 投递成功才标 `delivered:true`；失败留 pending，下次再试。
- */
-export async function drainBoard(stateDir, deliver, options = {}) {
-  const read = readBoardOutbox(stateDir)
-  if (!read.ok) return { ok: false, delivered: 0, failed: 0, pending: 0, error: read.error }
-  const entries = read.entries
-  const pending = entries.filter((row) => row && row.delivered !== true)
-  if (!pending.length) return { ok: true, delivered: 0, failed: 0, pending: 0, error: null }
-
-  let delivered = 0
-  let failed = 0
-  const results = []
-  for (const row of pending) {
-    let ok = false
-    let error = null
-    try {
-      const out = typeof deliver === 'function' ? await deliver(row) : { ok: false, error: 'no-deliver' }
-      ok = Boolean(out && out.ok === true)
-      error = out && out.error ? String(out.error) : null
-    } catch (err) {
-      ok = false
-      error = messageOf(err)
-    }
-    if (ok) {
-      row.delivered = true
-      row.deliveredAt = nowIso()
-      delivered += 1
-    } else {
-      failed += 1
-    }
-    results.push({ id: row.id, ok, error })
-  }
-  // 标记投递状态（**按行重写**：outbox 是 JSONL，不能整包 JSON.stringify，否则读侧按行解析会全挂）
-  const file = boardOutboxFile(stateDir)
-  try {
-    const body = entries.map((row) => JSON.stringify(row)).join('\n') + (entries.length ? '\n' : '')
-    writeTextAtomic(file, body)
-  } catch (error) {
-    return { ok: false, delivered, failed, pending: pending.length - delivered, error: messageOf(error), results }
-  }
-  const stillPending = !(options && options.stop) && entries.filter((row) => row && row.delivered !== true).length
-  return { ok: true, delivered, failed, pending: stillPending, error: null, results }
-}
-
-/** 身份证变化时的一步到位：落盘告示板 + 落盘待投 + 立刻尝试投递。 */
-export async function publishBoard(stateDir, deps = {}) {
-  const refreshed = refreshBoard(stateDir)
-  const read = readBook(stateDir)
-  const recipients = read.ok ? boardRecipients(read.book, { except: deps.except }) : []
-  const enqueued = recipients.length
-    ? enqueueBoardNotice(stateDir, {
-        kind: textOf(deps.kind) || 'identity-change',
-        action: textOf(deps.action) || null,
-        postId: textOf(deps.postId) || null,
-        summary: textOf(deps.summary) || null,
-        recipients,
-      })
-    : { ok: true, id: null, record: null }
-  const drained = typeof deps.deliver === 'function' ? await drainBoard(stateDir, deps.deliver) : { ok: true, delivered: 0, failed: 0, pending: recipients.length }
-  return {
-    ok: refreshed.ok && enqueued.ok,
-    board: refreshed.board || null,
-    noticeId: enqueued.id || null,
-    recipients,
-    drain: drained,
-    error: refreshed.error || enqueued.error || null,
   }
 }

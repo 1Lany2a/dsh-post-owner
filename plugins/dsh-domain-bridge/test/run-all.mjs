@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-domain-bridge — run EVERY test suite with one command.
  *
  * 为什么要有它：`package.json` 的 `scripts.test` 以前只串 `smoke.mjs`，其余套件
@@ -139,6 +139,19 @@ const ALL_SUITES = [
   'gui-contract.test.mjs',
   // v1.0（2026-10-29）：空岗三命令 /post /newpost /unpost（权限/空岗/零写盘/墓碑）。
   // 69（交接后通知在跑的人）：广播 helper + 三处写入口（/handoff ×2、claim 强制交接）集成。
+  // ── 内核解耦（feat/kernel-decouple，2026-11-06）新增 ──
+  // F1：事件流统一信封 + 类型注册表 + 双读兼容解析器。
+  'f1-events.test.mjs',
+  // F4：一套锁（二次比对 / foreign host / 旧锁兼容 / 跨进程互斥 / 原子写不留 tmp）。
+  'f4-lock.test.mjs',
+  // F8 + F5：体系主岗不许终结 / claim 不再免检 / 受控恢复 / 体检差异护栏 / 交接窗绑 revision。
+  'f8-selfdefense.test.mjs',
+  // F7：迁移 fail-closed（坏账本/版本过新一律拒绝，绝不拿空账本覆盖；自动备份 + 进锁）。
+  'f7-migrate.test.mjs',
+  // F2：幂等表读进锁内（旧快照不覆写）+ 锁内第二次判定 + 提交顺序护栏。
+  'f2-idempotency.test.mjs',
+  // F6：告示板死链路删除（承认今天不排队）+ 最近事件摘要改按 eventType（不再全 null）。
+  'f6-board.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 

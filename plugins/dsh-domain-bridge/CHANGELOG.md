@@ -1,4 +1,4 @@
-# 变更日志
+﻿# 变更日志
 
 只记录**已经落在代码里的改动**。旧版（0.8.x 及更早）的整份历史归档在 `docs/legacy/CHANGELOG-v0.8.md`，本文件不重写那段历史。
 
@@ -11,7 +11,7 @@
 - **五条原语**：`post`（开岗）/ `claim`（认领）/ `handoff`（交接）/ `release`（退役）/ `terminate`（终结）。全部权限语义只有一份实现（`lib/core/primitives.js`）。三条检验：`release` 一个业务参数都不需要；每条原语只改一个状态、只在真值文件上替换一次；没有任何原语带 `force`。
 - **账本 v2**：`state/posts.json`（`schemaVersion: 2`）成为唯一真值，含 `seq` 分配器、`revision` 乐观锁、`lastOperationId` 幂等键、`history` 历任链与墓碑三件套。一个会话最多占一个未终结岗位；`postId` 永不复用；`name` 在未终结集合内唯一（终结后可复用）。
 - **版本闸**：`schemaVersion` 比本插件认识的新时回 `SCHEMA_TOO_NEW` 并拒绝解析，不猜着解析。
-- **告示板（`board` 工具）**：按账本 + 事件流派生 `state/board.json`（岗位表三态 + 计数 + 最近 20 条事件摘要），待投通知落 `state/board-outbox.jsonl`。顺序刻意是「先落盘、再落盘待投、最后投递」，重启最多重复投一次，不会丢。
+- **告示板（`board` 工具）**：按账本 + 事件流派生 `state/board.json`（岗位表三态 + 计数 + 最近 20 条事件摘要），~~待投通知落 `state/board-outbox.jsonl`~~（**该能力已于 2026-11-06 移除**：那条链路从来没有生产者，`state/board-outbox.jsonl` 一次都没被创建过，见 F6。告示板现在**只**是派生视图。）
 - **安全日志**：`state/security.jsonl` 只记三类事件（`deny` / `privilege` / `integrity`）；只在 state 目录已存在时写，`securityLog:false` 可整族关掉。写日志失败不改变原语结果。
 - **CLI**：`bin/post-owner.mjs`，命令 `status` / `post` / `claim` / `handoff` / `release` / `terminate` / `doctor` / `backup` / `repair` / `migrate`。CLI 不再自己实现「读整本 → 改 → 固定名 tmp → rename」，只调同一份原语与跨进程锁；`migrate` 默认 dry-run，写盘要 `--apply --confirm YES-MIGRATE`。
 - **命令别名表**：旧命令名保留可用，但回执头部带「已废弃 → 请改用 X」横幅，不静默转调。

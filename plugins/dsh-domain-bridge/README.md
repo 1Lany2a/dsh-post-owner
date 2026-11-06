@@ -1,4 +1,4 @@
-# dsh-post-owner
+﻿# dsh-post-owner
 
 **岗位治理插件（1.0.0）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里注册 11 个工具、9 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
 
@@ -64,7 +64,7 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完�
 
 **版本闸**：读到 `schemaVersion > 2` 时**拒绝解析**，回 `SCHEMA_TOO_NEW`，绝不猜着解析。
 
-**派生视图**：`state/board.json`（`schemaVersion: 1`，含 `generatedAt` / `posts[]` / `counts{total,staffed,vacant,terminated}` / `recent[]` 最近 20 条事件摘要），由 `board` 工具按账本 + 事件流重建，随时可丢可重建；`state/board-outbox.jsonl` 存待投通知（一行一条，`delivered:false` ＝ 还没投出去）。
+**派生视图**：`state/board.json`（`schemaVersion: 1`，含 `generatedAt` / `posts[]` / `counts{total,staffed,vacant,terminated}` / `recent[]` 最近 20 条事件摘要），由 `board` 工具按账本 + 事件流重建，随时可丢可重建。**今天没有「待投通知队列」**：`state/board-outbox.jsonl` 那条链路已在 2026-11-06（F6）整体移除，因为它从来没有生产者（`publishBoard` / `drainBoard` 生产零调用、那个文件一次都没被创建过）。真正在用的通知路径是 `handoff-notice.js` 的**当场投递**，它失败时留 pending，但**当前版本没有重投者**——也就是说目标离线时那条通知就是丢了，别把它当可靠队列。要恢复排队能力，得先有真正的重投者（启动扫 + 定时扫 + 租约），那是独立的一步。
 
 ## 五条原语
 
@@ -214,7 +214,7 @@ node bin/post-owner.mjs <status|post|claim|handoff|release|terminate|doctor|back
 ```
 lib/core/primitives.js   五条原语的唯一实现（全部权限语义在这里）
 lib/core/posts.js        账本读写 / 跨进程锁 / 原子写 / 版本闸 / 幂等 / 回执
-lib/core/board.js        告示板派生视图 + 待投通知
+lib/core/board.js        告示板派生视图（**只有派生视图**，不含任何队列）
 lib/core/tools-v2.js     五条原语 + board 的宿主工具面
 lib/core/commands.js     斜杠命令（只编排）+ 别名表
 lib/bridge.js            插件注册入口（工具 / 命令 / 菜单路由）

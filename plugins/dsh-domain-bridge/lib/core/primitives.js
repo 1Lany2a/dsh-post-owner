@@ -121,8 +121,22 @@ export function openPost(stateDir, args = {}) {
       //   ① 一次性 + 空账本：从未 bootstrappedAt，且当前零个活跃岗；且只对 system 层生效；
       //   ② 必须带 note；③ 成功时写 bootstrappedAt/By（只此一次，清了岗也不许再来）；
       //   ④ 不给会话任何额外权限——开完仍要 claim 才拿到岗。
+      //
+      // ── 恢复通道（2026-11-06 补，F8 的一部分）：**受控重置之后允许再自举一次**。
+      // 只加"闸清了"还不够：真实体系里丢了体系主岗时，其它项目的岗还好端端在岗，
+      // `activePosts(book).length === 0` 这条永远不成立 ⇒ 重置了也开不出新岗，等于没救活。
+      // 所以多一条入口，判据同样是机械的、且比原规则**更窄**：
+      //   · 已经受控重置过（`bootstrapResetAt` 有值）、且
+      //   · 闸确实开着（没有 `bootstrappedAt`）、且
+      //   · 账本里**一个活跃的 system 岗都没有**（不跟任何现存顶层治理抢位置）。
+      // 三者同时成立才放行；开出这个岗之后 `bootstrappedAt` 又被写上，窗口立刻关闭。
+      // 它不会成为后门：`bootstrapResetAt` 只能由 `recovery.resetBootstrap()` 写，
+      // 而那个函数只在"体系确实已无顶层治理"时放行，且必须带确认词、原因、操作者，并留全套审计。
+      const hasActiveSystemPost = activePosts(book).some((row) => row.layer === 'system')
+      const recoveryBootstrapAllowed =
+        layer === 'system' && !textOf(book.bootstrappedAt) && Boolean(textOf(book.bootstrapResetAt)) && !hasActiveSystemPost
       const bootstrapAllowed =
-        layer === 'system' && !textOf(book.bootstrappedAt) && activePosts(book).length === 0
+        (layer === 'system' && !textOf(book.bootstrappedAt) && activePosts(book).length === 0) || recoveryBootstrapAllowed
       if (bootstrapAllowed && !textOf(note)) {
         return reject(
           CODES.BOOTSTRAP_NOTE_REQUIRED,
@@ -277,6 +291,27 @@ export function claimPost(stateDir, args = {}) {
           detail: { reason: 'authority', target },
         })
       }
+      // ── F8（2026-11-06）：**给自己认领一个体系主岗**不再是无门槛动作。
+      // 原来的洞：任意会话可以先 release 掉自己的岗，再 claim 那个空着的 system 岗，一步拿到全局权限。
+      // 三条放行路径（机械判据，不猜意图）：
+      //   ① 已经持有覆盖该岗的权限（例如另一个体系主代认领给某人）；
+      //   ② 这个岗是**你自己开的**（`createdBy === actor`：自举/开岗的人来认领自己的岗）；
+      //   ③ 账本里此刻**一个在岗岗位都没有**（真正的空体系/全新体系，没有可越权的对象）。
+      // ③ 是为 bootstrap 与 `/register system` 保留的：那时体系里本来就没人，谈不上"越权抢"。
+      // 剩下的情形一律拒绝，并指路到受控恢复（CLI `doctor --reset-bootstrap`）。
+      if (target === actor && post.layer === 'system' && !coversPost(authority, post)) {
+        const selfCreated = textOf(post.createdBy) === actor
+        const noStaffedAnywhere = activePosts(book).filter((row) => textOf(row.ownerSessionId)).length === 0
+        if (!selfCreated && !noStaffedAnywhere) {
+          return reject(
+            CODES.AUTHORITY_DENIED,
+            `体系主岗 ${post.postId} 不许由普通会话直接认领（它会给全局权限）。` +
+              '只有开这个岗的人、或已持有体系主权限的人能认领；' +
+              '体系确实失去了顶层治理时，请在终端用 `post-owner doctor --reset-bootstrap` 受控重建。',
+            { postId: post.postId, detail: { reason: 'system-claim-denied', createdBy: post.createdBy ?? null } },
+          )
+        }
+      }
       if (textOf(post.ownerSessionId)) {
         return reject(
           CODES.POST_ALREADY_OCCUPIED,
@@ -411,6 +446,26 @@ export function handoffPost(stateDir, args = {}) {
             postId: post.postId,
             detail: { reason: 'window-target-mismatch', pendingTo: pending.to },
           })
+        }
+        // ── F5（2026-11-06）：**窗口绑在打开时的 revision 上**，换人前必须校验它没被顶掉。
+        // 旧实现只比对目标会话和过期时间——于是"打开窗口 → 中间有人写过账本（认领/退役/别的交接）
+        // → 拿旧窗换人"这条路是通的：门早就不是原来那扇门了，拿着旧钥匙照样能进。
+        // `withdrawHandoff` 一直有这个校验（见本文件 `pending.revision !== post.revision - 1`），
+        // 换人这条路却漏了——同一份数据两处口径不一致，这才是真正的问题。
+        // 判据与撤回**逐字相同**：窗口打开时把 `revision` 记成当时的版本，打开这一步自己又 +1，
+        // 所以"窗口仍是当前生效的那个"等价于 `pending.revision === post.revision - 1`。
+        // `revision === null` 是历史窗口（旧版本写的，没有这个字段）——那种不做 revision 判定，
+        // 靠过期时间兜底，保持向后兼容（不能因为老窗口就全拒）。
+        if (pending.revision !== null && pending.revision !== post.revision - 1) {
+          return reject(
+            CODES.HANDOFF_EXPIRED,
+            `岗位 ${post.postId} 在交接窗口打开后又被改过（窗口绑定 revision=${pending.revision}，当前 ${post.revision}）⇒ 旧窗已失效，拒绝换人；请重新发起交接`,
+            {
+              postId: post.postId,
+              revision: post.revision,
+              detail: { reason: 'window-superseded', windowRevision: pending.revision, currentRevision: post.revision },
+            },
+          )
         }
       }
 
@@ -617,6 +672,26 @@ export function terminatePost(stateDir, args = {}) {
           postId: post.postId,
           revision: post.revision,
         })
+      }
+      // ── F8（2026-11-06）：**体系主岗一律不许终结**（没有开关、没有例外）。
+      // 原来的洞（无需误操作、两步正常操作即可、且**不可恢复**）：
+      //   体系主 `release` 自己的岗 ⇒ 岗位变空岗（这一步完全合法）⇒
+      //   任一「项目主」凭 `coversProject` 就能把它 `terminate` 成墓碑 ⇒
+      //   墓碑不可复活（postId 不复用）、`bootstrappedAt` 又没有任何重置路径 ⇒
+      //   **体系永久失去顶层治理**，而 `doctor` 七项自检全绿。
+      //
+      // 为什么连"显式确认开关"都不给：任何能从命令行走的开关都会被脚本化，
+      // 它立刻退化成"运维一句话就能清空顶层治理"。真正需要的恢复不是**终结**，而是
+      // `recovery.resetBootstrap()`（清自举闸 → 重开一个新岗，全程留审计、不毁历史）。
+      // 所以这里闭门，并在文案里指路到那条受控恢复。
+      if (post.layer === 'system') {
+        return reject(
+          CODES.AUTHORITY_DENIED,
+          `体系主岗 ${post.postId}（${post.name}）是顶层治理的唯一来源，**不许终结**：` +
+            '墓碑不可复活、自举只此一次 ⇒ 终结它等于让体系永久失去顶层治理。' +
+            '要换人请用 handoff（交接）；体系确实已经失去治理时，用 `post-owner doctor --reset-bootstrap` 受控恢复。',
+          { postId: post.postId, detail: { reason: 'system-protected', layer: post.layer } },
+        )
       }
       const authority = authorityOf(book, actor)
       if (!authority || authority.layer === 'domain') {
@@ -881,9 +956,21 @@ export function withdrawHandoff(stateDir, args = {}) {
 
 // ---------------------------------------------------------------- 内部
 
+/**
+ * 交接窗口是否已过期。**fail-closed**（2026-11-06，F5 修正）。
+ *
+ * 旧实现是 `if (!Number.isFinite(expires)) return false`——**解析不出到期时间就当它没过期**。
+ * 后果：`expiresAt` 缺失 / `null` / `''` / `'not-a-date'` / `'2026-13-45'` 全部被当成"窗口还开着"，
+ * 而这个窗口**任何代码都清不掉**（doctor 的过期判定用的是同一套 `Number.isFinite`）⇒
+ * 岗位被一个永远不过期、也永远不会被清理的窗口卡住，认领被挡、交接换不了人。
+ *
+ * 现在的口径：**读不懂 = 已经过期**。窗口是"给某人留的门"，门上的时间戳坏了，这扇门就该关。
+ * 与 `withdrawHandoff` / `inventory` 的"读不懂一律不放行"同一口径。
+ */
 function isExpired(pending, atIso) {
   const expires = Date.parse(textOf(pending.expiresAt))
-  if (!Number.isFinite(expires)) return false // 窗口没写到期时间 ⇒ 不判过期（由启动自检兜底）
+  if (!Number.isFinite(expires)) return true // 到期时间读不懂 ⇒ 视为已过期（绝不 fail-open）
   const now = Date.parse(textOf(atIso) || nowIso())
+  if (!Number.isFinite(now)) return true // 连"现在"都读不懂 ⇒ 同样按过期处理
   return now >= expires
 }

@@ -42,6 +42,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { recordSecurity } from './security.js'
+import { withFileLock } from './fsx.js'
 
 // ---------------------------------------------------------------- 常量与错误码
 
@@ -84,6 +85,11 @@ export const EVENT_KINDS = ['session', 'command', 'gui', 'work', 'kb', 'meeting'
 export const RESERVED_EVENT_KINDS = ['kb', 'meeting', 'ticket']
 
 const LAYER_RANK = { system: 3, project: 2, domain: 1 }
+/**
+ * F3（2026-11-06，锁统一）：这两个常量**已移交 fsx.js**，本文件不再使用它们。
+ * 保留只为兼容引用——"看起来没人用就删掉"不在这次改动范围内（删常量是另一件事）。
+ * 真正生效的重试参数就是 fsx.js 里的同名常量（同样 15 次 × 20ms），两边口径一致。
+ */
 const LOCK_RETRIES = 15
 const LOCK_WAIT_MS = 20
 const RENAME_RETRIES = 10
@@ -545,119 +551,37 @@ export function allocatePostId(book, project) {
 // ---------------------------------------------------------------- 锁（跨进程）
 
 /**
- * 账本级独占锁：`posts.json.lock`，内容是 `{pid, at}`，`wx` 创建。
+ * 账本级独占锁（`<stateDir>/posts.json.lock`）。**实现只有一份，就在 `fsx.js`**。
  *
- * 移植自 0.8.19 的 `withDomainsLock`（那套在真机上被验证过：死 pid 接管、读不懂不接管、
- * 只删自己的锁）。Windows 上 `wx` 撞别人持有会报 EEXIST/EPERM/EACCES 三种，必须都当"争用"。
+ * F3（2026-11-06，锁统一）：本文件原来自己实现了一整套锁——`withBookLock` 的获取 / 重试 / 接管，
+ * 外加 `lockContention` / `readLockHolder` / `pidIsDead` / `releaseLock` 四个私有函数，
+ * 与 `fsx.js` 的 `withDomainsLock` / `withFileLock` 是**两份逐字重复**的实现。
+ * 重复的代价已经付过一次：`fsx.js` 升级成载荷 `{pid, host, instanceId, at, schema:2}`、
+ * 死锁接管前做**整包原文二次比对**、`foreign-host` 一律不接管、Windows 瞬时错有界重试之后，
+ * 这里仍旧是那一套老的（只写 `{pid, at}`、释放时只比 pid）⇒ **同一把锁上跑着两套判定**，
+ * 谁先进来决定了死锁到底能不能被接管、以及出事的是哪个入口。
  *
- * ⚠️ **不可重入**（同一进程对同一文件嵌套调用会等到超时）；本模块自己不会嵌套。
+ * 现在这里只做一件事：把「账本锁」这个**业务名字**转发给 `fsx.withFileLock`。
+ * 获取 / 重试 / 死锁接管 / 跨主机拒绝 / 释放全部只有 `fsx.js` 那一份；本文件不再包含任何锁算法。
+ *
+ * 契约**逐字不变**（外部 187 处测试与 doctor / migrate 都靠它）：
+ *   · 入参 `(stateDir, fn)`，返回 `{ok, value, reason, error}`，**永不抛**；
+ *   · reason 的既有字面量：`'no-state-dir'` / `'no-function'` / `'lock-failed'` / `'locked'` /
+ *     `'function-threw'`。`withFileLock` 的返回形状与它逐字一致，所以这里是**纯转调**；
+ *     `'foreign-host'` 是 fsx 那侧 F4 新增的一条，统一之后才会出现在本入口上——那正是
+ *     「外来主机的锁不许被本机硬接管」该有的表现（老实现没有这个概念，只比 pid）。
+ *
+ * **不可重入**：锁内绝不许再调任何会取同一把锁的东西。`readRecentOps()` 是纯读、**不取锁**
+ * （实现里只有 `readFileSync`，ENOENT 当空表，不 mkdir、不写任何东西），所以锁内调它是安全的
+ * ——这也是 `transact()` 敢在锁内重读幂等表的依据。
  */
 export function withBookLock(stateDir, fn) {
   const file = postsFile(stateDir)
   if (!file) return { ok: false, value: null, reason: 'no-state-dir', error: 'stateDir 未配置，无法加锁' }
   if (typeof fn !== 'function') return { ok: false, value: null, reason: 'no-function', error: '需要一个要执行的函数' }
-  const lockFile = `${file}.lock`
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-  } catch (error) {
-    return { ok: false, value: null, reason: 'lock-failed', error: messageOf(error) }
-  }
-
-  const payload = JSON.stringify({ pid: process.pid, at: nowIso() })
-  let acquired = false
-  let lastError = null
-  for (let attempt = 0; attempt <= LOCK_RETRIES && !acquired; attempt += 1) {
-    if (attempt > 0) sleepSync(LOCK_WAIT_MS)
-    try {
-      fs.writeFileSync(lockFile, payload, { flag: 'wx' })
-      acquired = true
-    } catch (error) {
-      if (!lockContention(error, lockFile)) {
-        return { ok: false, value: null, reason: 'lock-failed', error: messageOf(error) }
-      }
-      lastError = error
-    }
-  }
-
-  if (!acquired) {
-    const holder = readLockHolder(lockFile)
-    if (holder && pidIsDead(holder.pid)) {
-      try {
-        const again = readLockHolder(lockFile)
-        if (again && String(again.pid) === String(holder.pid) && pidIsDead(again.pid)) fs.unlinkSync(lockFile)
-      } catch {
-        /* 锁已经没了/删不掉：下面那次 wx 会如实失败 */
-      }
-      try {
-        fs.writeFileSync(lockFile, payload, { flag: 'wx' })
-        acquired = true
-      } catch (error) {
-        lastError = error
-      }
-    }
-    if (!acquired) {
-      return {
-        ok: false,
-        value: null,
-        reason: 'locked',
-        error:
-          `等待账本锁超时（${LOCK_RETRIES} 次 × ${LOCK_WAIT_MS}ms），锁内 pid ${holder?.pid ?? '（读不出）'} 仍活着：` +
-          `${messageOf(lastError)}（${lockFile}）`,
-      }
-    }
-  }
-
-  try {
-    const value = fn()
-    return { ok: true, value: value === undefined ? null : value, error: null }
-  } catch (error) {
-    return { ok: false, value: null, reason: 'function-threw', error: messageOf(error) }
-  } finally {
-    releaseLock(lockFile, payload)
-  }
+  // 纯转发：`withFileLock(<file>, fn)` 自己拼 `<file>.lock`、自己 mkdir 父目录、自己重试 / 接管 / 释放。
+  return withFileLock(file, fn)
 }
-
-/** Windows 上 `wx` 撞别人持有会报这三种；EEXIST 是标准答案，另两种只在"确认锁在"时算争用。 */
-function lockContention(error, lockFile) {
-  if (!error) return false
-  if (error.code === 'EEXIST') return true
-  if (error.code === 'EPERM' || error.code === 'EACCES') {
-    try {
-      return fs.existsSync(lockFile)
-    } catch {
-      return false
-    }
-  }
-  return false
-}
-function readLockHolder(lockFile) {
-  try {
-    const json = JSON.parse(fs.readFileSync(lockFile, 'utf8'))
-    return isPlainObject(json) ? json : null
-  } catch {
-    return null
-  }
-}
-function pidIsDead(pid) {
-  const n = Number(pid)
-  if (!Number.isFinite(n) || n <= 0) return false // 读不出的 pid 不当作死锁，绝不硬抢
-  try {
-    process.kill(n, 0)
-    return false
-  } catch (error) {
-    return Boolean(error && error.code === 'ESRCH')
-  }
-}
-/** 只删自己的锁：内容变了说明锁被别人（接管后）重新持有，绝不删别人的。 */
-function releaseLock(lockFile, payload) {
-  try {
-    if (fs.readFileSync(lockFile, 'utf8') !== payload) return
-    fs.unlinkSync(lockFile)
-  } catch {
-    /* 锁已经不在了：正常路径 */
-  }
-}
-
 // ---------------------------------------------------------------- 原子写（唯一名 tmp）
 
 /** 唯一 tmp 名：**禁止固定名 `.tmp`**（SPEC §8：并发下会静默丢写，已复现）。 */
@@ -820,18 +744,61 @@ function isPrivilegedAction(type, receiptValue, actorSessionId) {
 // ---------------------------------------------------------------- 事务（唯一写入口）
 
 /**
+ * **一次幂等判定**：锁外的快速回放与锁内的第二次判定**共用这一份实现**。
+ *
+ * 为什么抽出来：这两处必须给出**逐字相同**的判定（同 id + 同指纹 ⇒ 回放；同 id + 不同指纹 ⇒
+ * `OPERATION_DUPLICATED`）。如果各写一份，迟早会出现「锁外回放、锁内拒绝」这种自相矛盾的回执。
+ *
+ * @param entry        幂等表里命中的那条记录（没命中就传 undefined）
+ * @param operationId  本次的 operationId
+ * @param fingerprint  本次的载荷指纹
+ * @returns null（没命中）｜回放回执｜拒绝回执
+ */
+function idempotentVerdict(entry, operationId, fingerprint) {
+  if (!entry) return null
+  if (textOf(entry.fingerprint) && textOf(entry.fingerprint) !== fingerprint) {
+    return {
+      ...receipt({
+        ok: false,
+        code: CODES.OPERATION_DUPLICATED,
+        message: `operationId ${operationId} 已经用于另一次不同内容的操作（拒绝覆盖）`,
+        operationId,
+        detail: { previousType: entry.type ?? null },
+      }),
+      wrote: false,
+      zeroWrite: true,
+    }
+  }
+  return { ...(isPlainObject(entry.receipt) ? entry.receipt : {}), replayed: true, wrote: false, zeroWrite: true }
+}
+
+/**
  * **唯一写盘入口**：读 → 校验 → 写 在同一互斥区间里完成（SPEC §3.5）。
  *
- * 流程（顺序是刻意的）：
+ * 流程（顺序是刻意的，每一步都写清"为什么"）：
  *   1. 参数级拒绝（不碰盘）：没 stateDir / 没 operationId；
- *   2. 幂等回放（只读 recent-ops，不建目录）；
- *   3. **锁外预演**：读账本 + `spec.plan(book)`。确定性拒绝在这里返回 —— 保证「拒绝零写盘」；
- *   4. 拿锁 → 重读 → 再 `plan` 一次（防 TOCTOU）→ 通过才写；
+ *   2. **锁外快速回放**（只读 recent-ops）：同 id 且同指纹 ⇒ 直接回放，连锁都不用取。
+ *      它只用于省掉一次取锁；`spec.plan` 与「拼 nextEntries」都**不用**它的结果（理由见下）；
+ *   3. **锁外预演**：读账本 + `spec.plan(book)`。确定性拒绝在这里返回——保证「拒绝零写盘」，
+ *      并且连状态目录都不建（`readRecentOps` / `readBook` 都是只读、ENOENT 当空，不 mkdir）；
+ *   4. 拿锁 → 锁内重读账本 → **锁内重读幂等表** → **锁内第二次幂等判定** → 再 `plan` 一次
+ *      （防 TOCTOU）→ 通过才写；
  *   5. 写账本（一次原子替换）→ 追加事件 → 追加 recent-ops。
- *      副作用都在**提交之后**（SPEC §3.5 事务边界）。
+ *      副作用都在**提交之后**（SPEC §3.5 事务边界）；这三步的**顺序不许反过来**：先写 recent-ops
+ *      再写账本，崩在中间会留下"回放了一次根本没发生的成功"，那是比"重跑一次"坏得多的错误方向。
+ *      崩在账本与 recent-ops 之间 ⇒ 重试 ⇒ 重跑一次（安全方向）。
+ *
+ * F2（2026-11-06，两个并发缺陷）：
+ *   · **F2-a 旧快照覆写**：`recent` 以前是锁外读的，两个进程同时进来时后写者用自己那份旧 entries
+ *     拼 nextEntries ⇒ 先写者的幂等记录被抹掉 ⇒ 同一个 operationId 重放时查不到 ⇒ 重复执行一次
+ *     业务操作（重复开岗）。现在拼表基准是 **`inLockRecent`**（拿到锁之后重读的那一份），
+ *     锁外那份只配做快速回放。
+ *   · **F2-b 锁内没有第二次判定**：只把读挪进锁内，只能做到"记录不丢"；重复请求照样会被执行
+ *     （锁外判定读到的是旧表）。现在锁内补了第二次判定：命中 ⇒ 回放 / 拒绝，**一个字节都不写**。
  *
  * `spec.plan(book)` 约定：返回 `{ok:true, receipt, event}`（会就地改 book），
- * 或 `{ok:false, code, message, detail}`（**绝不许改 book**）。
+ * 或 `{ok:false, code, message, detail}`（**绝不许改 book**）；它会被调两次（锁外预演 + 锁内重判），
+ * 所以必须**幂等且无外部副作用**。
  */
 export function transact(stateDir, spec) {
   const meta = isPlainObject(spec) ? spec : {}
@@ -845,25 +812,17 @@ export function transact(stateDir, spec) {
   }
   const fingerprint = textOf(meta.fingerprint) || payloadFingerprint(type, meta.args)
 
-  // ── 2. 幂等回放：同一个 operationId 再提交 ⇒ 回放上次结果（不写盘）。
-  const recent = readRecentOps(stateDir)
-  const previous = recent.entries.find((entry) => textOf(entry.operationId) === operationId)
-  if (previous) {
-    if (textOf(previous.fingerprint) && textOf(previous.fingerprint) !== fingerprint) {
-      return {
-        ...receipt({
-          ok: false,
-          code: CODES.OPERATION_DUPLICATED,
-          message: `operationId ${operationId} 已经用于另一次不同内容的操作（拒绝覆盖）`,
-          operationId,
-          detail: { previousType: previous.type ?? null },
-        }),
-        wrote: false,
-        zeroWrite: true,
-      }
-    }
-    return { ...(isPlainObject(previous.receipt) ? previous.receipt : {}), replayed: true, wrote: false, zeroWrite: true }
-  }
+  // ── 2. 锁外快速回放：同一个 operationId 再提交 ⇒ 回放上次结果（不写盘，也不取锁）。
+  //
+  // 为什么保留这一次锁外读：既有契约是「拒绝路径连状态目录都不建」（posts-ledger H4）。
+  // `readRecentOps` 恰好满足——只 readFileSync、ENOENT 当空表、**不 mkdir、不取锁**。
+  // 为什么它**不能**用来拼 nextEntries：这是锁外快照；两个进程同时进来时，后写者会拿旧快照覆盖
+  // 先写者的记录 ⇒ 幂等记录被抹掉 ⇒ 同一个 operationId 重放时查不到 ⇒ 重复执行一次业务操作（F2-a）。
+  // 拼表的唯一基准只能是拿锁之后重读的那一份（见锁内 `inLockRecent`）。
+  const fastRecent = readRecentOps(stateDir)
+  const fastHit = fastRecent.entries.find((entry) => textOf(entry.operationId) === operationId)
+  const fastVerdict = idempotentVerdict(fastHit, operationId, fingerprint)
+  if (fastVerdict) return fastVerdict
 
   // ── 3. 锁外预演：确定性拒绝在这里结束（不建目录、不写文件）。
   const preview = readBook(stateDir)
@@ -899,11 +858,33 @@ export function transact(stateDir, spec) {
     }
   }
 
-  // ── 4. 拿锁后重读重判（TOCTOU 唯一防线）。
+  // ── 4. 拿锁后重读重判（TOCTOU 唯一防线）+ 锁内第二次幂等判定（F2-b）。
   const locked = withBookLock(stateDir, () => {
+    // a. 锁内重读账本：读不懂 ⇒ race 拒绝（锁外那份可能已经被别人改坏了）。
     const current = readBook(stateDir)
     if (!current.ok) return { ok: false, code: current.code, message: current.error, race: true }
     const book = current.book || emptyBook()
+
+    // b. **锁内重读幂等表**（F2-a）：这是本次拼 nextEntries 的**唯一基准**。
+    //    `readRecentOps` 不取锁（纯 readFileSync、ENOENT 当空、不 mkdir），所以在锁内调用安全，
+    //    不会把自己等成死锁——doctor 里 `withBookLock(... selfCheck ...)` 那条既有路径同样靠这一点。
+    const inLockRecent = readRecentOps(stateDir)
+
+    // c. **锁内第二次幂等判定**（F2-b）：从锁外那次判定到现在，另一个进程完全可能已经把同一个
+    //    operationId 的成功记录写进来了（锁外判定读到的是旧表）。没有这一道，重复请求就会被
+    //    **再执行一次**——正是 F2 的"重复开岗"。命中 ⇒ 回放 / 拒绝，两种情况都不写盘。
+    const inLockHit = inLockRecent.entries.find((entry) => textOf(entry.operationId) === operationId)
+    const inLockVerdict = idempotentVerdict(inLockHit, operationId, fingerprint)
+    if (inLockVerdict) {
+      if (inLockVerdict.replayed === true) {
+        // 回放：把上次的回执原样带回（外层统一补 replayed / wrote / zeroWrite）。
+        return { ok: true, replayed: true, receipt: isPlainObject(inLockHit.receipt) ? inLockHit.receipt : {} }
+      }
+      // 同 id 不同内容：拒绝。**不写账本、不写事件、不写 recent-ops**。
+      return { ok: false, duplicated: true, code: inLockVerdict.code, message: inLockVerdict.message, detail: inLockVerdict.detail }
+    }
+
+    // d. 锁内重判：栈外（锁外）预演之后账本可能已经变了，确定性拒绝要再判一次。
     const planned = meta.plan(book)
     if (!planned || planned.ok !== true) {
       return { ok: false, code: planned?.code || CODES.LEDGER_CORRUPTED, message: planned?.message || '操作被拒绝', race: true }
@@ -913,8 +894,9 @@ export function transact(stateDir, spec) {
     const written = writeBookAtomic(postsFile(stateDir), book)
     const event = isPlainObject(planned.event) ? planned.event : null
     const recorded = event ? appendEvent(stateDir, { ...event, operationId: textOf(meta.correlationId) || operationId, operationType: event.operationType || type, kind: meta.kind }) : { ok: false, error: 'no-event' }
+    // g. 拼表基准＝**锁内**读到的那一份（F2-a）；用锁外快照就会抹掉别人在这段时间里写进来的记录。
     const nextEntries = [
-      ...recent.entries.filter((entry) => textOf(entry.operationId) !== operationId),
+      ...inLockRecent.entries.filter((entry) => textOf(entry.operationId) !== operationId),
       { operationId, type, fingerprint, postId: planned.receipt?.postId ?? null, at: nowIso(), receipt: planned.receipt },
     ].slice(-RECENT_OPS_MAX)
     const ops = writeRecentOps(stateDir, nextEntries)
@@ -955,6 +937,18 @@ export function transact(stateDir, spec) {
     }
   }
   const outcome = locked.value || {}
+  // 锁内回放：形状与锁外回放**逐字相同**（只带上次回执 + replayed / wrote / zeroWrite）。
+  if (outcome.replayed === true) {
+    return { ...(isPlainObject(outcome.receipt) ? outcome.receipt : {}), replayed: true, wrote: false, zeroWrite: true }
+  }
+  // 锁内判定发现"同 id 不同内容"：与锁外那条拒绝路径同形，且同样不写安全日志（与既有行为一致）。
+  if (outcome.duplicated === true) {
+    return {
+      ...receipt({ ok: false, code: outcome.code, message: outcome.message, operationId, detail: outcome.detail }),
+      wrote: false,
+      zeroWrite: true,
+    }
+  }
   if (outcome.ok !== true) {
     noteSecurity(stateDir, meta, 'deny', outcome.code || CODES.LEDGER_CORRUPTED, outcome.message || '操作被拒绝')
     return {

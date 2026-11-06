@@ -119,8 +119,11 @@ try {
     const root = mk()
     const dir = seed(root)
     const check = D.selfCheck(dir)
-    eq(check.items.length, 7, 'A1 恰好七项自检')
-    eq(check.items.map((item) => item.id).join(','), D.SELF_CHECK_ITEMS.join(','), 'A2 七项顺序固定')
+    // 2026-11-06（F8）：自检从七项扩到八项——新增 systemGovernance（体系治理体检）。
+    // 放宽这一条的理由：旧七项对「体系已死」全绿，正是 F8 一直没被发现的原因。
+    // 放宽后仍然守住的是「顺序固定、不许随增删」那条（A2 照旧逐项比对 SELF_CHECK_ITEMS）。
+    eq(check.items.length, 8, 'A1 恰好八项自检（原七项 + F8 的 systemGovernance）')
+    eq(check.items.map((item) => item.id).join(','), D.SELF_CHECK_ITEMS.join(','), 'A2 八项顺序固定')
     eq(check.ok, true, 'A3 健康账本全过')
     eq(check.canWrite, true, 'A4 健康账本可写')
     eq(check.summary, '全部正常', 'A5 摘要')

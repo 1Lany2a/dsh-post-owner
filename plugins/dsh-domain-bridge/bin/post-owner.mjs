@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * dsh-post-owner — 命令行入口（T5：CLI 接入**同一套**原语与锁）。
  *
@@ -44,6 +44,7 @@ import { claimPost, handoffPost, openPost, releasePost, terminatePost } from '..
 import { postsView, postsCountsOf, readBook } from '../lib/core/posts.js'
 import { selfCheck, backupState, repairState } from '../lib/core/doctor.js'
 import { planMigration, migrationSummary, applyMigration } from '../lib/core/migrate.js'
+import { inspectBootstrapReset, resetBootstrap, systemGovernanceOf } from '../lib/core/recovery.js'
 import { postsFile } from '../lib/core/posts.js'
 import { bridgeHome, stateRoot } from '../lib/core/shared.js'
 
@@ -151,6 +152,28 @@ function main() {
   if (command === 'backup') {
     const done = backupState(stateDir, { target: f.target })
     print({ ok: done.ok, code: done.ok ? null : 'LEDGER_CORRUPTED', message: done.ok ? `已备份到 ${done.target}` : done.error, operationId: null, detail: done })
+    return
+  }
+  // F8（2026-11-06）：受控恢复 —— 清自举闸，让体系能重新开第一个体系主岗。
+  // 这是**唯一**能清 bootstrappedAt 的路径；它不在工具面、不在斜杠命令里，只有裸终端能走。
+  if (command === 'reset-bootstrap' || f['reset-bootstrap'] === true) {
+    const actor = String(f.session ?? '').trim()
+    const reason = String(f.reason ?? '').trim()
+    if (f.check === true || f.dry === true) {
+      print({ ok: true, code: null, message: '预检（只读，未写任何东西）', operationId: null, detail: inspectBootstrapReset(stateDir) })
+      return
+    }
+    const done = resetBootstrap(stateDir, {
+      actorSessionId: actor,
+      reason,
+      confirm: String(f.confirm ?? '').trim(),
+      operationId: f['operation-id'],
+    })
+    print(done)
+    return
+  }
+  if (command === 'governance') {
+    print({ ok: true, code: null, message: '体系治理体检（只读）', operationId: null, detail: systemGovernanceOf(stateDir) })
     return
   }
   if (command === 'repair') {
