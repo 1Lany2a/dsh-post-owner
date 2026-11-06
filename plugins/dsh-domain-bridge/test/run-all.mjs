@@ -155,6 +155,8 @@ const ALL_SUITES = [
   // 内核新增：绑定表（路径→项目身份，绝不退回目录名）与 ActorContext（分档信任，内核侧判定）。
   'bindings.test.mjs',
   'actor.test.mjs',
+  // shared.js 三分拆：转发层导出不丢 + 宿主胶水搬出 core + 纯函数行为等价。
+  'shared-split.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 
