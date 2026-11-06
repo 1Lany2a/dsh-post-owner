@@ -43,6 +43,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { recordSecurity } from './security.js'
 import { withFileLock } from './fsx.js'
+import { ensureIdentity } from './ledger-identity.js'
 
 // ---------------------------------------------------------------- 常量与错误码
 
@@ -86,12 +87,11 @@ export const RESERVED_EVENT_KINDS = ['kb', 'meeting', 'ticket']
 
 const LAYER_RANK = { system: 3, project: 2, domain: 1 }
 /**
- * F3（2026-11-06，锁统一）：这两个常量**已移交 fsx.js**，本文件不再使用它们。
- * 保留只为兼容引用——"看起来没人用就删掉"不在这次改动范围内（删常量是另一件事）。
- * 真正生效的重试参数就是 fsx.js 里的同名常量（同样 15 次 × 20ms），两边口径一致。
+ * 原子写的重试参数（唯一名 tmp + rename）。
+ * **锁的重试参数不在这里** —— 锁只有一份实现，在 `fsx.js`（`LOCK_RETRIES=15` / `LOCK_WAIT_MS=20`）。
+ * 本文件曾经也有一份同名常量，锁统一（F3，2026-11-06）之后成了死代码，已删：
+ * 留着"看起来还有人用"的常量，比删掉更容易误导下一个人。
  */
-const LOCK_RETRIES = 15
-const LOCK_WAIT_MS = 20
 const RENAME_RETRIES = 10
 const RENAME_WAIT_MS = 10
 
@@ -890,6 +890,11 @@ export function transact(stateDir, spec) {
       return { ok: false, code: planned?.code || CODES.LEDGER_CORRUPTED, message: planned?.message || '操作被拒绝', race: true }
     }
     book.updatedAt = nowIso()
+    // ── 阶段 1「只写不读」（2026-11-06）：每次成功写盘顺手补齐账本的三段身份 ——
+    //    systemId（生成一次、永不改写）/ projects / indings。
+    //    **行为逐字不变**：所有既有判定仍然走 cwd 推算；这三段今天没有任何读侧消费者。
+    //    老版本插件读到新账本只会忽略它们（normalizeBook 的 {...src} 会原样保留未知顶层键）。
+    ensureIdentity(book, { actorSessionId: meta.actorSessionId })
     // ── 5. 提交：一次原子替换（真值）→ 再追加事件与操作表（可重建的记录）。
     const written = writeBookAtomic(postsFile(stateDir), book)
     const event = isPlainObject(planned.event) ? planned.event : null

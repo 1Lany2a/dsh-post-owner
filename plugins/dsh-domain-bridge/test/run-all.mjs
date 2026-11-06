@@ -159,6 +159,8 @@ const ALL_SUITES = [
   'shared-split.test.mjs',
   // session-factory 整文件搬进 adapters/dsh：导出集合相等 + 转发层零 ctx + 正文逐字相等 + 依赖方向。
   'session-factory-move.test.mjs',
+  // 账本身份段（systemId / projects / bindings）阶段 1：只写不读，行为逐字不变。
+  'ledger-identity.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 
