@@ -157,6 +157,8 @@ const ALL_SUITES = [
   'actor.test.mjs',
   // shared.js 三分拆：转发层导出不丢 + 宿主胶水搬出 core + 纯函数行为等价。
   'shared-split.test.mjs',
+  // session-factory 整文件搬进 adapters/dsh：导出集合相等 + 转发层零 ctx + 正文逐字相等 + 依赖方向。
+  'session-factory-move.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 

@@ -83,7 +83,9 @@ kase('T3', '页脚与交接卡这类"收信方照做"的文本，必须指向新
     path.join(LIB, 'core', 'messaging.js'),
     path.join(LIB, 'core', 'handoff-card.js'),
     path.join(LIB, 'core', 'handoff-notice.js'),
-    path.join(LIB, 'core', 'session-factory.js'),
+    // 2026-11-06（内核解耦 wave4）：session-factory 已整文件搬进 L3 适配层。
+    // 这份清单要跟着走——否则这里红的是「文件搬走了」而不是「文案错了」，假红比漏检更糟。
+    path.join(LIB, 'adapters', 'dsh', 'session-factory.js'),
   ]
   for (const file of targets) {
     const text = fs.readFileSync(file, 'utf8')
@@ -144,7 +146,8 @@ kase('T7', '接任文案只有一份实现：两处都调 successorBrief，且�
       })
       .join('\n')
   const wiring = codeOf(fs.readFileSync(path.join(LIB, 'core', 'handoff-wiring.js'), 'utf8'))
-  const factory = codeOf(fs.readFileSync(path.join(LIB, 'core', 'session-factory.js'), 'utf8'))
+  // 同上：实现已搬去 adapters/dsh/。
+  const factory = codeOf(fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'session-factory.js'), 'utf8'))
   for (const [name, src] of [
     ['handoff-wiring.js', wiring],
     ['session-factory.js', factory],
