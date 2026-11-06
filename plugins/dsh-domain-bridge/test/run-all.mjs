@@ -152,6 +152,9 @@ const ALL_SUITES = [
   'f2-idempotency.test.mjs',
   // F6：告示板死链路删除（承认今天不排队）+ 最近事件摘要改按 eventType（不再全 null）。
   'f6-board.test.mjs',
+  // 内核新增：绑定表（路径→项目身份，绝不退回目录名）与 ActorContext（分档信任，内核侧判定）。
+  'bindings.test.mjs',
+  'actor.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 
