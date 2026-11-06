@@ -161,6 +161,10 @@ const ALL_SUITES = [
   'session-factory-move.test.mjs',
   // 账本身份段（systemId / projects / bindings）阶段 1：只写不读，行为逐字不变。
   'ledger-identity.test.mjs',
+  // L4 契约：三个适配器同一输入结论逐字相同（差异是事故）；信任分档真的在拦。
+  'l4-contract.test.mjs',
+  // L5 验收：假 harness-b 跑通全治理 + **core 相对基线零改动**（git + sha256 两种口径）。
+  'l5-harness-b.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 

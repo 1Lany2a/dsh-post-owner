@@ -1,0 +1,284 @@
+/**
+ * L5 验收 —— **假 harness-b 跑通全套治理，而 `lib/core/` 一行没改**。
+ *
+ * 这是整份解耦方案里唯一真正有说服力的那一级。参照文档原话：
+ *   "如果只需实现一个新 Adapter 就能完成全部治理，才算成功。"
+ *
+ * 所以这个套件要说清三件事：
+ *   A. 一个**完全不认识 dsh** 的适配器（纯内存、零 node: 内置模块、零 fs）
+ *      能把五条原语跑完整：开岗 → 认领 → 交接 → 退役 → 终结；
+ *   B. 它的信任档 `unverified` **必须被内核拒掉**（证明分档信任真的在拦，不是摆设）；
+ *   C. **`lib/core/` 的改动行数 = 0** —— 用 git 与文件哈希两种口径证明。
+ *
+ * C 是这一整套里最容易造假的：谁都可以说"我没改内核"。所以这里用**机械判据**：
+ *   · `git diff --stat <base> -- lib/core` 必须是空的；
+ *   · 且 `lib/core/` 每个文件的 sha256 与 `<base>` 提交里的 blob 完全一致。
+ * 判据写死在测试里，改内核的人删不掉它（删了这条测试就红）。
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+
+let pass = 0
+let fail = 0
+const fails = []
+function ok(cond, msg) {
+  if (cond) pass += 1
+  else {
+    fail += 1
+    fails.push(msg)
+    console.log(`[FAIL] ${msg}`)
+  }
+}
+function eq(actual, expected, msg) {
+  ok(actual === expected, `${msg}（期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}）`)
+}
+function deepEq(actual, expected, msg) {
+  ok(JSON.stringify(actual) === JSON.stringify(expected), `${msg}（期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}）`)
+}
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const pluginRoot = path.join(here, '..')
+const repoRoot = path.join(pluginRoot, '..', '..')
+
+/**
+ * "内核零改动"的基线提交：**L5 验收建立在这条提交之上**。
+ * 选 `ab7439c`（wave6，账本身份段落地、core ctx 已归零）——从这里开始，
+ * 任何为了让 harness-b 跑通而修改 `lib/core/` 的动作都会被下面两条判据抓住。
+ */
+const CORE_BASELINE = 'ab7439c'
+
+const mod = (rel) => import(new URL(`../lib/${rel}`, import.meta.url).href)
+const roots = []
+function mk() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-l5-'))
+  roots.push(root)
+  process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(root, 'home')
+  fs.mkdirSync(path.join(root, 'home'), { recursive: true })
+  return root
+}
+function dirOf(root) {
+  return path.join(root, 'state')
+}
+function readBook(root) {
+  return JSON.parse(fs.readFileSync(path.join(dirOf(root), 'posts.json'), 'utf8'))
+}
+function sha256(text) {
+  return createHash('sha256').update(text).digest('hex')
+}
+
+try {
+  const C = await mod('core/adapter-contract.js')
+  const P = await mod('core/primitives.js')
+  const R = await mod('core/posts.js')
+  const HB = await mod('adapters/harness-b/adapter.js')
+
+  // ══════════════════════════════════════════ A. 假 harness-b 跑完整治理
+  {
+    HB._reset()
+    const root = mk()
+    const dir = dirOf(root)
+    const adapter = HB.harnessBAdapter
+
+    const shape = C.validateAdapter(adapter)
+    eq(shape.ok, true, 'A1 harness-b 适配器形状合格（六个成员齐）')
+
+    // A2 身份：unverified 必须被拒 —— 这是分档信任的实证，不是口号
+    const denied = C.actorOf(adapter, { sessionId: 'sess-a' })
+    eq(denied.ok, false, 'A2 harness-b 默认档（unverified）⇒ 内核拒绝')
+    eq(denied.reason, 'unverified', 'A3 理由 unverified')
+
+    // A4 换一档能过的：`attested:true` ⇒ host-attested。
+    //    担保来自「这个适配器是谁装的」，不来自调用方自述 —— 跟 dsh 拿 exec.agent.id 是同一个道理。
+    //    注意：这不是改内核，是**给适配器喂正确的输入**。
+    const who = C.actorOf(adapter, { sessionId: 'sess-a', attested: true })
+    eq(who.ok, true, 'A4 换成 host-attested 档之后内核放行（同一份代码，只是信任档不同）')
+    const SESSION = who.actor.principal.id
+
+    // A5 空账本自举：开第一个体系主岗（必须带 note）
+    const bootstrapNoNote = P.openPost(dir, { project: 'hb', name: 'system', actorSessionId: SESSION, operationId: 'op-l5-boot-nonote' })
+    eq(bootstrapNoNote.ok, false, 'A5 自举不带 note ⇒ 拒绝（BOOTSTRAP_NOTE_REQUIRED）')
+    eq(bootstrapNoNote.code, 'BOOTSTRAP_NOTE_REQUIRED', 'A6 拒绝码正确')
+
+    const boot = P.openPost(dir, { project: 'hb', name: 'system', actorSessionId: SESSION, note: 'harness-b 验收：第一个体系主岗', operationId: 'op-l5-boot' })
+    eq(boot.ok, true, 'A7 空账本 + 带 note ⇒ 自举成功')
+    const sysPostId = boot.postId
+    eq(readBook(root).bootstrappedAt !== null, true, 'A8 自举闸关上了')
+
+    const claimSys = P.claimPost(dir, { postId: sysPostId, actorSessionId: SESSION, operationId: 'op-l5-claim-sys' })
+    eq(claimSys.ok, true, 'A9 认领体系主岗（开岗人 createdBy 豁免成立）')
+    eq(readBook(root).posts[sysPostId].ownerSessionId, SESSION, 'A10 账本里负责人是 harness-b 给的身份')
+
+    // A11 开一个项目主岗 + 一个域岗
+    const mainPost = P.openPost(dir, { project: 'hb', name: 'main', actorSessionId: SESSION, operationId: 'op-l5-main' })
+    eq(mainPost.ok, true, 'A11 体系主能开项目主岗')
+    const domainPost = P.openPost(dir, { project: 'hb', name: 'worker', actorSessionId: SESSION, operationId: 'op-l5-worker' })
+    eq(domainPost.ok, true, 'A12 体系主能开域岗')
+
+    // A13 认领域岗（把身份交给另一个"会话"）
+    const otherWho = C.actorOf(adapter, { sessionId: 'sess-b', attested: true })
+    eq(otherWho.ok, true, 'A13 第二个 harness-b 身份也能解析')
+    const claimDomain = P.claimPost(dir, { postId: domainPost.postId, actorSessionId: 'sess-b', operationId: 'op-l5-claim-worker' })
+    eq(claimDomain.ok, true, 'A14 第二个会话认领域岗成功')
+
+    // A15 交接：域岗从 sess-b 交给 sess-c
+    const { ok: hbOk } = C.actorOf(adapter, { sessionId: 'sess-c', attested: true })
+    eq(hbOk, true, 'A15 第三个身份可解析')
+    const handoff = P.handoffPost(dir, { postId: domainPost.postId, toSessionId: 'sess-c', actorSessionId: SESSION, operationId: 'op-l5-handoff' })
+    eq(handoff.ok, true, 'A16 交接成功（体系主代交接）')
+    eq(readBook(root).posts[domainPost.postId].ownerSessionId, 'sess-c', 'A17 账本里换人了')
+
+    // A18 退役：sess-c 交出自己那个岗（零业务参数）
+    const release = P.releasePost(dir, { actorSessionId: 'sess-c', operationId: 'op-l5-release' })
+    eq(release.ok, true, 'A18 退役零业务参数就能交出自己那个岗')
+    eq(readBook(root).posts[domainPost.postId].ownerSessionId, null, 'A19 交出后是空岗')
+
+    // A20 终结：体系主终结那个空岗
+    const terminate = P.terminatePost(dir, { postId: domainPost.postId, actorSessionId: SESSION, note: 'harness-b 验收收尾', operationId: 'op-l5-terminate' })
+    eq(terminate.ok, true, 'A20 终结空岗成功')
+    eq(R.postState(readBook(root).posts[domainPost.postId]), 'terminated', 'A21 三态变成 terminated')
+
+    // A22 五原语全跑过一遍了，账本形状仍然合法
+    const book = R.readBook(dir)
+    eq(book.ok, true, 'A22 整套跑完账本仍然可读')
+    const gov = await mod('core/recovery.js')
+    eq(gov.systemGovernanceOf(dir).healthy, true, 'A23 顶层治理健康（体系主仍在岗）')
+
+    // A24 harness-b 的内存能力也能用（建会话 / 投递 / 在线判定）
+    const created = adapter.createSession({ cwd: 'hb:/tmp' })
+    eq(created.ok, true, 'A24 harness-b 能建会话（纯内存）')
+    eq(adapter.isAlive(created.sessionId), true, 'A25 新建的会话在内存表里')
+    deepEq(adapter.deliver('sess-b', '你好'), { ok: true, delivered: true }, 'A26 投递入队即成功（契约够用）')
+    eq(adapter.isAlive('nobody'), false, 'A27 不在表里的会话判 false')
+  }
+
+  // ══════════════════════════════════════════ B. 零 fs / 零 node: 内置模块
+  {
+    const txt = fs.readFileSync(path.join(pluginRoot, 'lib', 'adapters', 'harness-b', 'adapter.js'), 'utf8')
+    const specs = [...txt.matchAll(/from '([^']+)'/g)].map((m) => m[1])
+    deepEq(specs, ['../../core/actor.js'], 'B1 harness-b 只 import core 的 actor.js（一个宿主 API 都不 import）')
+    ok(!txt.includes("from 'node:"), 'B2 连 node: 内置模块都不 import（它不该有碰文件系统的能力）')
+    ok(!txt.includes('require('), 'B3 不许 require')
+    ok(!txt.includes('fs.'), 'B4 不许出现 fs.（它不写盘）')
+  }
+
+  // ══════════════════════════════════════════ C. 内核零改动（两种口径）
+  //
+  // 这是本套件最重要的一组。它用 git 说话，不用自述说话。
+  {
+    // C1 git 层面：core 与基线的 diff 必须为空
+    let diff = ''
+    let gitOk = true
+    try {
+      diff = execFileSync('git', ['diff', '--stat', CORE_BASELINE, '--', 'plugins/dsh-domain-bridge/lib/core'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      }).trim()
+    } catch (error) {
+      gitOk = false
+      diff = `git 调用失败：${error && error.message ? error.message : String(error)}`
+    }
+    if (!gitOk) {
+      // 拿不到 git（比如包被单独拷出去）时不许假绿：如实报"这条判据没跑成"
+      ok(false, `C1 内核零改动判据没能跑成（${diff}）——这条不许假绿，请在有 git 的环境里跑`)
+    } else {
+      eq(diff, '', `C1 **lib/core/ 相对基线 ${CORE_BASELINE} 零改动**（git diff --stat 必须为空，实际：${diff || '(空)'}）`)
+    }
+
+    // C2 先把 core 目录的文件名收集出来（C3/C4 都要用）
+    let names = []
+    try {
+      names = fs.readdirSync(path.join(pluginRoot, 'lib', 'core')).filter((n) => n.endsWith('.js'))
+    } catch {
+      names = []
+    }
+    ok(names.length >= 20, `C2 core 目录里有 ≥ 20 个文件（实际 ${names.length}）`)
+
+    // C2/C3 逐文件比对。
+    //
+    // ⚠️ 两个必须处理的细节（不然这条会假红，而假红会让人去"修"没坏的东西）：
+    //   ① **行尾**：git blob 里存的是 LF，工作区文件是 CRLF（`core.autocrlf`）。
+    //      哈希前必须统一成 LF，否则**每个**文件都会被判成"不一致"。
+    //   ② **新增的 core 文件**：L4 为了让"任何适配器"都有契约可依，新增了
+    //      `adapter-contract.js`。它不是"为了 harness-b 改内核"，是**适配器层的公共契约**。
+    //      所以它单独列进白名单并写清理由——白名单里只许出现"为所有适配器服务"的文件，
+    //      不许出现任何"为某个具体宿主"的文件（这条判据本身就是护栏）。
+    const KNOWN_NEW_CORE = {
+      'adapter-contract.js': 'L4 适配器契约：定义"什么算合格适配器"，为**所有**适配器服务，不是为 harness-b 开的后门',
+    }
+    const lf = (s) => String(s).replace(/\r\n/g, '\n')
+    const mismatched = []
+    const unexpectedNew = []
+    for (const name of names) {
+      let blob = ''
+      try {
+        // stderr 必须丢掉：新文件在基线里不存在时 git 会打 fatal，那**是预期内**的
+        //（下面 catch 按白名单处理），让它漏到输出里会让人以为这条测试挂了。
+        blob = execFileSync('git', ['show', `${CORE_BASELINE}:plugins/dsh-domain-bridge/lib/core/${name}`], {
+          cwd: repoRoot,
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        })
+      } catch {
+        if (!KNOWN_NEW_CORE[name]) unexpectedNew.push(name)
+        continue
+      }
+      const disk = fs.readFileSync(path.join(pluginRoot, 'lib', 'core', name), 'utf8')
+      if (sha256(lf(blob)) !== sha256(lf(disk))) mismatched.push(name)
+    }
+    deepEq(mismatched, [], `C3 基线 ${CORE_BASELINE} 里已有的 core 文件逐字未变（不一致：${mismatched.join(', ') || '无'}）`)
+    deepEq(unexpectedNew, [], `C4 没有"来路不明"的新增 core 文件（白名单之外的一律红：${unexpectedNew.join(', ') || '无'}）`)
+    ok(Object.keys(KNOWN_NEW_CORE).every((n) => names.includes(n)), 'C5 白名单里的新增 core 文件确实存在（防止白名单过期）')
+
+    // C4 core 的 ctx 必须仍然是 0（这条与上面两条互为独立证据）
+    let ctxLines = 0
+    for (const name of names) {
+      const text = fs.readFileSync(path.join(pluginRoot, 'lib', 'core', name), 'utf8')
+      for (const line of text.split(/\r?\n/)) {
+        const t = line.trim()
+        if (!t) continue
+        if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/*') || t.startsWith('*/')) continue
+        if (/\bctx\b/.test(line)) ctxLines += 1
+      }
+    }
+    eq(ctxLines, 0, 'C6 lib/core 的可执行 ctx 行数仍然是 0')
+  }
+
+  // ══════════════════════════════════════════ D. 换宿主不改调用方（同一个内核入口吃两种适配器）
+  {
+    HB._reset()
+    const root = mk()
+    const dir = dirOf(root)
+    const dshAsCli = { host: 'cli', resolveActor: (h, e) => ({ ok: false, reason: 'not-used-in-this-case' }), createSession() {}, deliver() {}, isAlive() {}, start() {}, stop() {} }
+    // 用同一个内核入口、同一个身份、同一份账本，只换适配器来源
+    const viaHb = C.actorOf(HB.harnessBAdapter, { sessionId: 'sess-same', attested: true })
+    eq(viaHb.ok, true, 'D1 harness-b 能给出一份可用的身份')
+    const opened = P.openPost(dir, { project: 'hb', name: 'system', actorSessionId: viaHb.actor.principal.id, note: 'd 组', operationId: 'op-l5-d1' })
+    eq(opened.ok, true, 'D2 用这份身份开岗成功')
+    // 同一个入口，换一个"解析不出身份"的适配器 ⇒ 结论必须同样是被拒，而不是崩
+    eq(C.actorOf(dshAsCli, {}, {}).ok, false, 'D3 换一个解析不出身份的适配器 ⇒ 内核回 ok:false（不崩、不猜）')
+  }
+} catch (error) {
+  fail += 1
+  fails.push(`未捕获异常：${error && error.message ? error.message : String(error)}`)
+  console.log(`[FAIL] 未捕获异常：${error && error.stack ? error.stack : String(error)}`)
+} finally {
+  for (const root of roots) {
+    try {
+      fs.rmSync(root, { recursive: true, force: true })
+    } catch {
+      /* 清理失败不影响结论 */
+    }
+  }
+}
+
+console.log(`[l5-harness-b] 用例 ${pass + fail} 条，PASS ${pass} / FAIL ${fail}`)
+if (fail) {
+  console.log('失败项：')
+  for (const one of fails) console.log(`  - ${one}`)
+}
+process.exit(fail ? 1 : 0)
