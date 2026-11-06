@@ -16,7 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 // 直接测实现模块（bootstrap.js 只 import Node 内置模块，自成进程可跑）。
-// 不 import lib/bridge.js：它的 export * from './core/bootstrap.js' 属于契约 §5 的集成动作（Lead 负责），
+// 不 import lib/bridge.js：它的 export * from './adapters/dsh/bootstrap.js' 属于契约 §5 的集成动作（Lead 负责），
 // 本测试不该因为集成还没做而变红；集成完成后这里只多一个「桥里也导出了」的护栏（见文件末尾）。
 const mod = await import(new URL('../lib/adapters/dsh/bootstrap.js', import.meta.url).href)
 

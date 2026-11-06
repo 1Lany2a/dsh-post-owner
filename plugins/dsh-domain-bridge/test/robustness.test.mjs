@@ -1082,7 +1082,8 @@ kase('R51', 'F-15 已修：产品代码（可执行部分）里检测不到盘�
   eq(offenders, [], `产品代码可执行部分不许有盘符硬编码（命中：${offenders.join(', ') || '无'}）`)
 
   // 上一轮唯一被点名的文件：连注释一起干净，而且那个盘符缺省常量已经删掉。
-  const bootstrapText = fs.readFileSync(path.join(pluginDir, 'lib/core/bootstrap.js'), 'utf8')
+  // wave8 收口波：core 的转发层已删，直接读实现文件
+  const bootstrapText = fs.readFileSync(path.join(pluginDir, 'lib/adapters/dsh/bootstrap.js'), 'utf8')
   ok(!bootstrapText.includes(['D:', '\\', segment].join('')), 'bootstrap.js 里不许再出现本机体系根字样（注释也不行）')
   eq(bootstrapMod.DEFAULT_SYSTEM_ROOT, undefined, '盘符缺省常量 DEFAULT_SYSTEM_ROOT 必须删掉（缺省＝未配置）')
 

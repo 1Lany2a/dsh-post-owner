@@ -1,5 +1,5 @@
 /**
- * T4 身份与权限专项测试 —— 五原语工具面（`lib/core/tools-v2.js`）+ 身份层（`lib/core/identity.js`）。
+ * T4 身份与权限专项测试 —— 五原语工具面（`adapters/dsh/tools-v2.js`）+ 身份层（`lib/core/identity.js`）。
  *
  * 钉住 SPEC §2.6 与 T4 的四条硬要求：
  *   1. 身份**只认宿主注入的 `exec.agent.id`**；参数里塞 `session`/`sessionId`/`actorSessionId` 一律无效；
@@ -28,7 +28,15 @@ function eq(actual, expected, msg) {
   ok(actual === expected, `${msg}（期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}）`)
 }
 
-const mod = (name) => import(new URL(`../lib/core/${name}.js`, import.meta.url).href)
+// wave8 收口波之后，有些模块在 core、有些在 adapters。这里按"先 core 后 adapters"探测，
+// 不写死位置——写死一次就被搬家咬一次（这已经是第三次了）。
+const coreOf = (name) => new URL(`../lib/core/${name}.js`, import.meta.url)
+const adaptersOf = (name) => new URL(`../lib/adapters/dsh/${name}.js`, import.meta.url)
+const mod = async (name) => {
+  const core = coreOf(name)
+  const exists = await import('node:fs').then((fs2) => fs2.existsSync(core))
+  return import(exists ? core.href : adaptersOf(name).href)
+}
 const roots = []
 function mk() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-tools-v2-'))

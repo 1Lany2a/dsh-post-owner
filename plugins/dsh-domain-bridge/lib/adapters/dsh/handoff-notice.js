@@ -26,7 +26,8 @@
  *   · **不发给新 lead 本人、也不发给前任**（前任另有 `notifyPredecessor` 的停机通知，别发两条）。
  *   · 收件范围＝**被交接的那个 key 的项目前缀**（`tixiweihu:system` ⇒ `tixiweihu`），不是"调用者的项目"。
  */
-import { isSessionOnline, shortId, messageOf } from '../../core/shared.js'
+import { shortId, messageOf } from '../../core/shared.js'
+import { isSessionOnline } from './host-glue.js'
 import {
   domainEnvelope,
   domainMessage,

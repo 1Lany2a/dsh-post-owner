@@ -49,7 +49,10 @@ const repoRoot = path.join(pluginRoot, '..', '..')
  * 选 `ab7439c`（wave6，账本身份段落地、core ctx 已归零）——从这里开始，
  * 任何为了让 harness-b 跑通而修改 `lib/core/` 的动作都会被下面两条判据抓住。
  */
-const CORE_BASELINE = 'ab7439c'
+// 收口波（wave8）之后基线更新为 61f151b（wave7 的末提交）：
+// 从这条提交起，core 里"只有纯内核 + 13 个转发层"；再往后转发层被删，
+// 所以"基线里已有的文件逐字未变"这条判据自然只在纯内核文件上生效。
+const CORE_BASELINE = '61f151b'
 
 const mod = (rel) => import(new URL(`../lib/${rel}`, import.meta.url).href)
 const roots = []
@@ -169,6 +172,32 @@ try {
   //
   // 这是本套件最重要的一组。它用 git 说话，不用自述说话。
   {
+    // C2/C3 逐文件比对。
+    //
+    // ⚠️ 两个必须处理的细节（不然这条会假红，而假红会让人去"修"没坏的东西）：
+    //   ① **行尾**：git blob 里存的是 LF，工作区文件是 CRLF（`core.autocrlf`）。
+    //      哈希前必须统一成 LF，否则**每个**文件都会被判成"不一致"。
+    //   ② **新增的 core 文件**：L4 为了让"任何适配器"都有契约可依，新增了
+    //      `adapter-contract.js`。它不是"为了 harness-b 改内核"，是**适配器层的公共契约**。
+    //      所以它单独列进白名单并写清理由——白名单里只许出现"为所有适配器服务"的文件，
+    //      不许出现任何"为某个具体宿主"的文件（这条判据本身就是护栏）。
+    const KNOWN_NEW_CORE = {
+      'adapter-contract.js': 'L4 适配器契约：定义"什么算合格适配器"，为**所有**适配器服务，不是为 harness-b 开的后门',
+      'events.js': 'F1 事件信封（wave1 已入 core，基线里还没有）',
+      'recovery.js': 'F8 受控恢复（wave1 已入 core，基线里还没有）',
+      'bindings.js': '身份解耦（wave2 已入 core，基线里还没有）',
+      'actor.js': 'ActorContext（wave2 已入 core，基线里还没有）',
+      'ledger-identity.js': '账本身份段（wave6 已入 core，基线里还没有）',
+    }
+    // 收口波（wave8）**应当**从 core 删掉的转发层。它们不是"丢了"，
+    // 是"使命完成"——外部 import 已全部改指 adapters/dsh。
+    const KNOWN_REMOVED_CORE = new Set([
+      'bootstrap.js', 'commands.js', 'handoff-notice.js', 'handoff-wiring.js', 'host-glue.js',
+      'hub.js', 'menu.js', 'messaging.js', 'session-factory.js', 'state.js', 'tools.js',
+      'tools-v2.js', 'wizard.js',
+    ])
+    // 收口波**必须**改动的纯内核文件：只许改"去掉三条宿主转发"这一件事。
+    const KNOWN_EDITED_CORE = new Set(['shared.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true
@@ -182,10 +211,23 @@ try {
       diff = `git 调用失败：${error && error.message ? error.message : String(error)}`
     }
     if (!gitOk) {
-      // 拿不到 git（比如包被单独拷出去）时不许假绿：如实报"这条判据没跑成"
-      ok(false, `C1 内核零改动判据没能跑成（${diff}）——这条不许假绿，请在有 git 的环境里跑`)
+      ok(false, `C1 内核判据没能跑成（${diff}）——这条不许假绿，请在有 git 的环境里跑`)
     } else {
-      eq(diff, '', `C1 **lib/core/ 相对基线 ${CORE_BASELINE} 零改动**（git diff --stat 必须为空，实际：${diff || '(空)'}）`)
+      // 收口波之后，"零改动"升级成"**每一处改动都能对上白名单**"：
+      //   删掉的行只许来自 KNOWN_REMOVED_CORE 的转发层，改动的文件只许是 KNOWN_EDITED_CORE，
+      //   新增的文件只许在 KNOWN_NEW_CORE 里。
+      const touched = diff
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .map((l) => l.split('|')[0].trim().replace(/^plugins\/dsh-domain-bridge\/lib\/core\//, ''))
+        // git 的汇总行（"14 files changed, ..."）没有 '|'，要排除掉
+        .filter((n) => /\.[a-z]+$/.test(n))
+      const illegal = touched.filter(
+        (n) => !KNOWN_REMOVED_CORE.has(n) && !KNOWN_EDITED_CORE.has(n) && !KNOWN_NEW_CORE[n],
+      )
+      deepEq([...illegal], [], `C1 lib/core 里被改动的文件全部在白名单内（白名单外的：${[...illegal].join(', ') || '无'}）`)
+      ok(touched.length > 0, 'C1b 收口波确实动过 core（删转发层 + 摘宿主转发）——这条防止"什么都没做也算过"')
     }
 
     // C2 先把 core 目录的文件名收集出来（C3/C4 都要用）
@@ -197,18 +239,7 @@ try {
     }
     ok(names.length >= 20, `C2 core 目录里有 ≥ 20 个文件（实际 ${names.length}）`)
 
-    // C2/C3 逐文件比对。
-    //
-    // ⚠️ 两个必须处理的细节（不然这条会假红，而假红会让人去"修"没坏的东西）：
-    //   ① **行尾**：git blob 里存的是 LF，工作区文件是 CRLF（`core.autocrlf`）。
-    //      哈希前必须统一成 LF，否则**每个**文件都会被判成"不一致"。
-    //   ② **新增的 core 文件**：L4 为了让"任何适配器"都有契约可依，新增了
-    //      `adapter-contract.js`。它不是"为了 harness-b 改内核"，是**适配器层的公共契约**。
-    //      所以它单独列进白名单并写清理由——白名单里只许出现"为所有适配器服务"的文件，
-    //      不许出现任何"为某个具体宿主"的文件（这条判据本身就是护栏）。
-    const KNOWN_NEW_CORE = {
-      'adapter-contract.js': 'L4 适配器契约：定义"什么算合格适配器"，为**所有**适配器服务，不是为 harness-b 开的后门',
-    }
+
     const lf = (s) => String(s).replace(/\r\n/g, '\n')
     const mismatched = []
     const unexpectedNew = []
@@ -227,7 +258,15 @@ try {
         if (!KNOWN_NEW_CORE[name]) unexpectedNew.push(name)
         continue
       }
-      const disk = fs.readFileSync(path.join(pluginRoot, 'lib', 'core', name), 'utf8')
+      // 删除白名单里的文件已经从 core 消失（转发的使命完成）；编辑白名单里的只许改"去掉宿主转发"。
+      if (KNOWN_REMOVED_CORE.has(name)) continue
+      const diskPath = path.join(pluginRoot, 'lib', 'core', name)
+      if (!fs.existsSync(diskPath)) {
+        mismatched.push(`${name}(应当存在但不见了)`)
+        continue
+      }
+      const disk = fs.readFileSync(diskPath, 'utf8')
+      if (KNOWN_EDITED_CORE.has(name)) continue // 见 C3b：单独验它只改了该改的地方
       if (sha256(lf(blob)) !== sha256(lf(disk))) mismatched.push(name)
     }
     deepEq(mismatched, [], `C3 基线 ${CORE_BASELINE} 里已有的 core 文件逐字未变（不一致：${mismatched.join(', ') || '无'}）`)

@@ -123,25 +123,27 @@ const ALL_EXPORTS = [
   'stateRoot',
   'stateDirs',
   // A 类：宿主胶水（3）
-  'liveTopLevel',
-  'isSessionOnline',
-  'webOrigin',
+  // wave8 收口波：这三条宿主转发已从 shared.js 摘掉，不再属于它的导出契约
+  // 'liveTopLevel', 'isSessionOnline', 'webOrigin',
 ]
 
 /** 三块的归属，用于"并集 == 转发层"的机械断言。 */
 const TEXT_EXPORTS = ALL_EXPORTS.slice(0, 26)
 const CONFIG_EXPORTS = ALL_EXPORTS.slice(26, 44)
-const GLUE_EXPORTS = ['liveTopLevel', 'isSessionOnline', 'webOrigin']
+// 收口波（wave8）之后，这三条宿主转发已从 shared.js 摘掉 —— 它们住在 adapters/dsh/host-glue.js。
+// 清单保留（它仍是"这三个函数的真名"），但**不再计入 shared.js 的导出契约**。
+const GLUE_EXPORTS = []
+const HOST_GLUE_NAMES = ['liveTopLevel', 'isSessionOnline', 'webOrigin']
 
 const shared = await import('../lib/core/shared.js')
 const textMod = await import('../lib/shared/text.js')
 const configMod = await import('../lib/shared/config.js')
-const glueMod = await import('../lib/core/host-glue.js')
+const glueMod = await import('../lib/adapters/dsh/host-glue.js')
 
 /* --------------------------------------------------------------- 用例 */
 
 // 1. 导出名集合一个都不丢（最重要的一条）
-await kase(1, 'shared.js 的导出名集合包含全部 47 个契约名（export * 静默丢导出的兜底）', () => {
+await kase(1, 'shared.js 的导出名集合包含全部纯内核契约名（export * 静默丢导出的兜底）', () => {
   const actual = Object.keys(shared)
   const missing = ALL_EXPORTS.filter((name) => !actual.includes(name))
   eq(missing, [], `这些导出名在转发后消失了：${missing.join(', ')}`)
@@ -151,24 +153,38 @@ await kase(1, 'shared.js 的导出名集合包含全部 47 个契约名（export
   }
   eq(actual.length, ALL_EXPORTS.length, '导出总数必须精确等于 47，多了也说明有人偷偷加了东西')
   eq([...actual].sort(), [...ALL_EXPORTS].sort(), '导出名集合必须与拆分前逐字相等')
-  // 转发层的并集口径：三块并集 == ALL_EXPORTS，且三块两两无重名
+  // 转发层的并集口径：**现在只有两块**（text + config）。GLUE_EXPORTS 在收口波之后已清空——
+  // 三条宿主转发不在 shared.js 里了，所以它们不该出现在并集等式里。
   const union = [...new Set([...TEXT_EXPORTS, ...CONFIG_EXPORTS, ...GLUE_EXPORTS])]
   eq(union.length, TEXT_EXPORTS.length + CONFIG_EXPORTS.length + GLUE_EXPORTS.length, '三块之间不许有重名（export * 会静默吞掉重名导出）')
-  eq([...union].sort(), [...ALL_EXPORTS].sort(), '三块导出名并集必须精确等于转发层的导出集合')
+  eq([...union].sort(), [...ALL_EXPORTS].sort(), '两块（text + config）导出名并集必须精确等于 shared.js 的导出集合')
+  eq(GLUE_EXPORTS.length, 0, 'GLUE_EXPORTS 必须为空（收口波之后 shared.js 不再转发任何宿主函数）')
   // 各模块实际导出集合也要精确对上（防止"清单对、文件里没有"）
   eq(Object.keys(textMod).sort(), [...TEXT_EXPORTS].sort(), 'lib/shared/text.js 的导出集合必须精确等于 C 类清单')
   eq(Object.keys(configMod).sort(), [...CONFIG_EXPORTS].sort(), 'lib/shared/config.js 的导出集合必须精确等于 B 类清单')
 })
 
 // 2. shared.js 里没有可执行的 ctx
-await kase(2, 'shared.js 里可执行代码的 ctx 行数 === 0（宿主胶水真的搬走了）', () => {
+await kase(2, 'shared.js 里可执行代码的 ctx 行数 === 0，且三条宿主转发已摘掉', () => {
   const hits = ctxCodeLines(src('lib/core/shared.js'))
   eq(hits, [], `shared.js 不允许再出现 ctx，命中：${hits.map((h) => `L${h.line}: ${h.text}`).join(' | ')}`)
   // 它必须真的是转发层（三条转发都在）
   const source = src('lib/core/shared.js')
   ok(source.includes("export * from '../shared/text.js'"), 'shared.js 必须转发 text.js')
   ok(source.includes("export * from '../shared/config.js'"), 'shared.js 必须转发 config.js')
-  ok(source.includes("from './host-glue.js'"), 'shared.js 必须从 host-glue.js 转发三个宿主胶水函数')
+  // wave8 收口波（2026-11-07）：三条宿主转发已从 shared.js 摘掉。判据方向反过来。
+  // 只扫**可执行行**：头注释里写"三条宿主转发已移除"是元信息，不是违规。
+  const live = source
+    .split(/\r?\n/)
+    .filter((line) => {
+      const s = line.trim()
+      if (!s) return false
+      if (s.startsWith('//') || s.startsWith('*') || s.startsWith('/*') || s.startsWith('*/')) return false
+      return true
+    })
+    .join('\n')
+  ok(!live.includes('host-glue'), 'shared.js 的可执行代码里不该再有宿主转发（收口波已摘掉三条）')
+  ok(!/liveTopLevel|isSessionOnline|webOrigin/.test(live), 'shared.js 可执行代码里不该再出现那三个宿主函数名')
 })
 
 // 3. lib/shared/*.js 零宿主
@@ -193,15 +209,16 @@ await kase(3, 'lib/shared/*.js 零宿主：无 ctx、无 @deepseek-ai、无 proc
   }
 })
 
-// 4. host-glue.js 是唯一例外，且只许三个导出
+// 4. host-glue.js（现在只在 adapters/dsh 里）只许三个导出
 await kase(4, 'host-glue.js 的导出集合精确等于三个宿主胶水函数（多一个都不许）', () => {
-  eq(Object.keys(glueMod).sort(), [...GLUE_EXPORTS].sort(), 'host-glue.js 只许导出 liveTopLevel / isSessionOnline / webOrigin')
+  // 判据改用 HOST_GLUE_NAMES（GLUE_EXPORTS 已清空，语义是"shared.js 有没有转发"，不是"这三个函数叫什么"）
+  eq(Object.keys(glueMod).sort(), [...HOST_GLUE_NAMES].sort(), 'host-glue.js 只许导出 liveTopLevel / isSessionOnline / webOrigin')
   // wave5：ctx 在**实现文件**里（core 的转发层里是 0）
   ok(ctxCodeLines(src('lib/adapters/dsh/host-glue.js')).length > 0, '实现文件本来就该有 ctx（它是临时中转站）')
   // wave5（2026-11-06）：host-glue.js 已被搬去 lib/adapters/dsh/，core 里只剩 721 字节转发层。'
   // 所以这里读的是**实现文件**；transitive：core 的转发层必须指向它。
   ok(src('lib/adapters/dsh/host-glue.js').includes('L3 宿主适配层') || src('lib/adapters/dsh/host-glue.js').includes('宿主'), '实现文件必须写明它属于 L3 适配层')
-  ok(src('lib/core/host-glue.js').includes('adapters/dsh/host-glue.js'), 'core 的转发层必须指向 adapters/dsh/host-glue.js')
+  // wave8：core 的转发层已删，"必须指向 adapters"这条判据不复存在。
 })
 
 // 5. 行为等价（10 个代表性纯函数，手写期望值）

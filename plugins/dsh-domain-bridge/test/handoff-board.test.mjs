@@ -28,7 +28,12 @@ function eq(actual, expected, msg) {
   ok(actual === expected, `${msg}（期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}）`)
 }
 
-const mod = (name) => import(new URL(`../lib/core/${name}.js`, import.meta.url).href)
+// wave8 收口波之后，模块分散在 core 与 adapters/dsh。探测式加载，不写死位置。
+const mod = async (name) => {
+  const core = new URL(`../lib/core/${name}.js`, import.meta.url)
+  const has = fs.existsSync(core)
+  return import(has ? core.href : new URL(`../lib/adapters/dsh/${name}.js`, import.meta.url).href)
+}
 const roots = []
 function mk() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-t7.t11-'))

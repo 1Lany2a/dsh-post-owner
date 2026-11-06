@@ -17,7 +17,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { PLUGIN, TRACE_ID, TRACE_ID_V041, loadIndex, shortId, describe, liveTopLevel, stateDirs, stateRoot, queueScopeOf, inboxFileFor, stateFileName, isSessionIdLike, messageOf } from '../../core/shared.js'
+import { PLUGIN, TRACE_ID, TRACE_ID_V041, loadIndex, shortId, describe, stateDirs, stateRoot, queueScopeOf, inboxFileFor, stateFileName, isSessionIdLike, messageOf } from '../../core/shared.js'
+import { liveTopLevel } from './host-glue.js'
 import { warn, tool } from './tools.js'
 // 唯一名 tmp + rename 重试的写盘通道：**复用 fsx.js 的那一份**（勿在本模块另写一套）。
 // 固定名 `<file>.tmp` 在两进程并发重写同一队列时会静默丢写（审计 P1-02 已复现）。

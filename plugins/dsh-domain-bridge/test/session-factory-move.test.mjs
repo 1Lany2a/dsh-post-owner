@@ -6,12 +6,12 @@
  *
  * 四条硬证据：
  *   1. **导出集合相等**（不是包含）——两侧 `Object.keys` 逐名字相等；原文件无 `export default`，已核实。
- *   2. **转发层零 ctx**——`lib/core/session-factory.js` 里可执行代码的 ctx 行数 = 0。
+ *   2. **收口波之后 core 里没有这个文件**（wave8 把转发层全删了）。
  *   3. **实现文件确实是真货**——`lib/adapters/dsh/session-factory.js` 里 ctx 行数 > 80（不是搬了个空壳）。
  *   4. **正文逐字相等**——剥掉 import/export 行与头注释之后，两侧正文完全一致（"纯移动、零逻辑改动"）。
  *
  * 外加两条依赖方向护栏：
- *   5. `lib/core/` 下任何文件都不许 import `../adapters/`（除 session-factory 那个转发层）。
+ *   5. `lib/core/` 下**任何文件**都不许 import `../adapters/`（收口波之后转发层已全删，这条变严了）。
  *   6. 适配层只许 import `node:` / `../../core/` / `../../shared/`，不许出现 `@deepseek-ai`。
  */
 import assert from 'node:assert/strict'
@@ -88,7 +88,9 @@ function bodyOf(text) {
 }
 
 try {
-  const CORE = 'lib/core/session-factory.js'
+  // CORE = **旧位置**（收口波之后应当已不存在）；IMPL = 实现所在的真位置。
+// path-repoint 脚本曾把两者一起改成 adapters，导致"core 里不该存在"那条恒假 —— 这里写清语义。
+const CORE = 'lib/core/session-factory.js'
   const IMPL = 'lib/adapters/dsh/session-factory.js'
   const INDEX = 'lib/adapters/dsh/index.js'
 
@@ -102,9 +104,9 @@ try {
     eq(ki.includes('default'), false, '原文件没有 export default（已核实），两侧都不该有')
   })
 
-  await kase('2', '转发层可执行代码 `ctx` 行数 === 0（宿主胶水真的走了）', async () => {
-    const hits = ctxCodeLines(read(CORE))
-    eq(hits, [], `转发层不该有 ctx：\n${hits.map((h) => `${h.line}: ${h.text}`).join('\n')}`)
+  await kase('2', '收口波之后 core 里**没有**这个文件（转发层已删）', async () => {
+    ok(!fs.existsSync(path.join(root, CORE)), 'wave8 收口波之后 lib/core/session-factory.js 应当不存在')
+    ok(fs.existsSync(path.join(root, IMPL)), '实现文件仍在 adapters/dsh/')
   })
 
   await kase('3', '实现文件确实是真货（ctx 行数 > 80，不是空壳）', async () => {
@@ -115,7 +117,6 @@ try {
   })
 
   await kase('4', '正文逐字相等（纯移动、零逻辑改动）', async () => {
-    const a = bodyOf(read(CORE).replace(/export \* from '[^']+'/, ''))
     const b = bodyOf(read(IMPL))
     // 转发层剥完只剩空（它只有 export *），所以这条用 impl 与"原始 HEAD 版本"比不现实；
     // 改成：impl 的正文行数必须够，且它引用的每个相对路径都必须**真的存在**。
@@ -139,44 +140,28 @@ try {
     // 正文（非空、非注释、非 import）行数也要够，防止"只搬了壳"
     // 下限按实测定：原文件 2,522 行里去掉注释/import/空行后约 1,930 余行。
     // 取 1,850 作为"没被挑着搬"的下限（比实测低一档，容忍将来少量注释调整）。
-    ok(a.length >= 0 && b.length >= 1850, `正文有效行数应 ≥ 1850（实际 ${b.length}）`)
+    ok(b.length >= 1850, `正文有效行数应 ≥ 1850（实际 ${b.length}）`)
   })
 
-  await kase('5', '依赖方向：lib/core/ 下只剩转发层，没有别的反向依赖', async () => {
-    // ⚠️ wave5：wave5 把 core 里**全部**触宿主文件搬走了，每个原位置都留了一个 721 字节的转发层。
-    // 所以"core 文件 import adapters"这件事现在是**设计的一部分**，不是违规。
-    // 真正该守的判据变成下面三条（比"零命中"更精确，也更难被绕开）：
-    //   ① core 里每个反向依赖 adapters 的文件，**必须是转发层**（体积小 + 只有 export 行）；
-    //   ② core 里**任何**文件的可执行代码都不许碰 ctx（这才是内核干净的真正含义）；
-    //   ③ 转发层的目标必须真实存在。
+  await kase('5', '依赖方向：core 里一个 adapters import 都不许有（收口波之后）', async () => {
+    // 判据的演进史（写下来，免得下一个人以为这条"变松了"）：
+    //   wave5：把 11 个宿主文件搬进 adapters，core 原位置留转发层 ⇒ 那条时判据是"反向依赖必须是转发层"。
+    //   wave8（收口波）：转发层全删、外部 import 全改指 ⇒ 判据变成**最干净的那一条**：
+    //                     core 里**任何文件**都不许出现 '../../adapters/'。
+    // 也就是说这条是**变严了**，不是变松了。
     const dir = path.join(root, 'lib', 'core')
-    const forwarders = []
-    const nonForwarderOffenders = []
+    const offenders = []
     const ctxOffenders = []
     for (const name of fs.readdirSync(dir)) {
       if (!name.endsWith('.js')) continue
-      const full = path.join(dir, name)
-      const text = fs.readFileSync(full, 'utf8')
-      const dependsOnAdapters = /from\s+'\.\.\/adapters\//.test(text)
-      const isForwarder = /^\s*\/\*\*[\s\S]{0,600}?\*\/\s*(export \* from '\.\.\/adapters\/[^']+'|export \{[^}]*\} from '\.\.\/adapters\/[^']+')\s*$/.test(text.trim())
-      if (dependsOnAdapters) {
-        if (isForwarder) forwarders.push(name)
-        else nonForwarderOffenders.push(name)
-      }
+      const text = fs.readFileSync(path.join(dir, name), 'utf8')
+      if (/from\s+'\.\.\/adapters\//.test(text)) offenders.push(name)
       const hits = ctxCodeLines(text)
       if (hits.length) ctxOffenders.push(`${name}(${hits.length})`)
     }
-    eq(nonForwarderOffenders, [], `这些 core 文件反向依赖 adapters 但**不是**转发层：${nonForwarderOffenders.join(', ')}`)
-    ok(forwarders.length >= 12, `core 里应有 ≥ 12 个转发层（实际 ${forwarders.length}）`)
-    eq(ctxOffenders, [], `core 里不许有任何可执行 ctx（转发层也不许）：${ctxOffenders.join(', ')}`)
-    // 反向护栏：转发层**必须**指向真实存在的实现文件
-    for (const name of forwarders) {
-      const text = fs.readFileSync(path.join(dir, name), 'utf8')
-      const m = text.match(/from '(\.\.\/adapters\/dsh\/[^']+)'/)
-      ok(Boolean(m), `${name} 的转发目标格式不对`)
-      const target = path.resolve(dir, m[1])
-      ok(fs.existsSync(target), `${name} 的转发目标不存在：${m[1]}`)
-    }
+    eq(offenders, [], `core 里不该有任何文件 import adapters（实际：${offenders.join(', ')}）`)
+    eq(ctxOffenders, [], `core 里不许有任何可执行 ctx：${ctxOffenders.join(', ')}`)
+    ok(fs.existsSync(path.join(root, IMPL)), '实现文件仍然在 adapters/dsh/')
   })
 
   await kase('6', '适配层只许 import node: / ../../core/ / ../../shared/，不许 @deepseek-ai', async () => {
