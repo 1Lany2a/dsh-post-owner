@@ -270,7 +270,7 @@ await kase(16, '只依赖 node: 与本仓 core 纯件；零 ctx / 零 @deepseek-
   const file = new URL('../lib/core/project-resolver.js', import.meta.url)
   const txt = fs.readFileSync(file, 'utf8')
   const specs = [...txt.matchAll(/from '([^']+)'/g)].map((m) => m[1])
-  eq(specs.sort(), ['./bindings.js', './identity.js', './posts.js'].sort(), 'G1 只 import 三个 core 纯件')
+  eq(specs.sort(), ['./bindings.js', './identity.js', './posts.js', './shared.js'].sort(), 'G1 只 import 四个 core 纯件（shared.js 只为 stateRoot 的默认目录解析）')
   for (const spec of specs) {
     ok(spec.startsWith('node:') || spec.startsWith('./'), `G2 「${spec}」不许是宿主或上层路径`)
     ok(!spec.includes('adapters/'), `G3 「${spec}」不许反向 import adapters`)

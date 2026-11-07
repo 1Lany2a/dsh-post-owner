@@ -37,6 +37,7 @@
 import { projectOfCwd } from './identity.js'
 import { resolveProjectOfPath as resolveBindingOfPath } from './bindings.js'
 import { readBook } from './posts.js'
+import { stateRoot } from './shared.js'
 
 /**
  * 绑定解析的失败原因里，**哪些允许退回 cwd**。其余一律视为"有声明但读不懂" ⇒ 拒绝解析。
@@ -189,9 +190,13 @@ export function projectNameOf(book, cwd, options = {}) {
  * 依赖 `./posts.js`（只为 `readBook`）。**本函数不改任何状态，也不建目录。**
  */
 export function resolveProjectForState(stateDir, cwd) {
+  // ⚠️ 必须先过 `stateRoot()`：部署配置里通常**不写** stateDir（默认值 `<home>/state` 由它解析）。
+  // 直接拿 `config.stateDir` 去 readBook 会得到"stateDir 未配置"⇒ 一律 unresolved ⇒
+  // 绑定永远不生效，而单测（直接喂真实目录）全绿 —— 这是实测踩到的静默失败。
+  const dir = stateRoot(stateDir)
   let read = null
   try {
-    read = readBook(stateDir)
+    read = readBook(dir)
   } catch (error) {
     read = { ok: false, code: 'LEDGER_CORRUPTED', error: error && error.message ? error.message : String(error), book: null }
   }

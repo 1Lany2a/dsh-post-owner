@@ -163,6 +163,8 @@ const ALL_SUITES = [
   'ledger-identity.test.mjs',
   // 阶段 2（2026-11-07）：绑定优先 / cwd 兜底 / 有歧义不许换尺子 —— 项目解析的唯一入口。
   'project-resolver.test.mjs',
+  // 回归护栏：stateDir 为空时必须走 stateRoot 解析（否则绑定永不生效 —— 实测踩到的静默失败）。
+  'project-resolver-statedir.test.mjs',
   // L4 契约：三个适配器同一输入结论逐字相同（差异是事故）；信任分档真的在拦。
   'l4-contract.test.mjs',
   // L5 验收：假 harness-b 跑通全治理 + **core 相对基线零改动**（git + sha256 两种口径）。
