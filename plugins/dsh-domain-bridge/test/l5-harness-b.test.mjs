@@ -188,6 +188,11 @@ try {
       'bindings.js': '身份解耦（wave2 已入 core，基线里还没有）',
       'actor.js': 'ActorContext（wave2 已入 core，基线里还没有）',
       'ledger-identity.js': '账本身份段（wave6 已入 core，基线里还没有）',
+      // wave9（迁移阶梯阶段 2，2026-11-07）：cwd ⇒ 项目的唯一解析入口。
+      // 为什么它进 core 而不是 adapters：**三个适配器都要它**（dsh 用它定默认项目，
+      // CLI 用同一套规则，harness-b 用它证明契约一致）。写在 adapters 里会导致
+      // "CLI 与 harness-b 各自再实现一遍"，而那正是这次解耦要消灭的东西。
+      'project-resolver.js': '阶段 2 项目解析（绑定优先/cwd 兜底/有歧义不许换尺子）：为**所有**适配器服务',
     }
     // 收口波（wave8）**应当**从 core 删掉的转发层。它们不是"丢了"，
     // 是"使命完成"——外部 import 已全部改指 adapters/dsh。

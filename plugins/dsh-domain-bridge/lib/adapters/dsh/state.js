@@ -56,6 +56,8 @@ import { resolveSystemRoot } from './bootstrap.js'
 // `retire.js` 的 `isRetired()` 读它）。这里只取"全量列出"这一件事。
 import { loadDomainStates } from '../../core/session-records.js'
 import { readBook, terminatedPosts, postState } from '../../core/posts.js'
+import { resolveProject } from '../../core/project-resolver.js'
+import { readIdentity } from '../../core/ledger-identity.js'
 import { loadInboxes } from './messaging.js'
 import { readUiOpen } from '../../core/ui-open.js'
 // 「（已退役）」这个前缀的**唯一源**在 session-factory（markRetired 就是写它）；
@@ -387,7 +389,10 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
 
   const live = liveAgents(ctx)
   const callerCwd = textOf(opts.cwd) || null
-  const callerProject = callerCwd ? (projectOfCwd(callerCwd).project || null) : null
+  // 阶段 2：callerProject 走同一份解析（绑定优先、cwd 兜底），并把"来源"一起记下来
+  // —— GUI 要能看出"这个项目名是绑定给的还是目录名猜的"。
+  const callerResolution = callerCwd ? resolveProject(book, callerCwd) : null
+  const callerProject = callerResolution && callerResolution.ok ? callerResolution.project : null
 
   // ── 会话行：**只有一张表**（在任表）。同一个 sessionId 持有多个岗位时合并成一条、多项目并进 `projects`。
   const bySession = new Map()
@@ -803,7 +808,26 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
     domainState,
     // v0.9.x（只增字段）：最近一条「界面该切到这条新会话」请求（null＝没有/读不到）。
     uiOpen,
-    caller: { cwd: callerCwd, project: callerProject },
+    caller: {
+      cwd: callerCwd,
+      project: callerProject,
+      // 阶段 2 新增（只增字段）：项目名从哪来 + 两路对账结论。
+      // GUI 据此提示"绑定与目录名不一致"，也是阶段 3 删兜底前的观测窗口。
+      projectSource: callerResolution ? callerResolution.source : null,
+      reconcile: callerResolution ? callerResolution.reconcile : null,
+    },
+    // 阶段 2 新增（只增字段）：账本身份段现状（systemId / projects / bindings 条数）。
+    // 只读投影，**不改账本**；账本读不懂时 ok:false + error。
+    identity: (() => {
+      const view = readIdentity(book)
+      return {
+        ok: view.ok,
+        systemId: view.systemId,
+        systemIdCreatedAt: view.systemIdCreatedAt,
+        counts: view.counts,
+        error: view.error,
+      }
+    })(),
     warnings,
   }
 }

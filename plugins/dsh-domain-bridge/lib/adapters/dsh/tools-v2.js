@@ -26,6 +26,7 @@
 
 import { tool } from './tools.js'
 import { hostIdentity, projectFromCwd, forgedIdentityHints } from '../../core/identity.js'
+import { resolveProjectForState } from '../../core/project-resolver.js'
 import { claimPost, handoffPost, openPost, releasePost, terminatePost } from '../../core/primitives.js'
 import { readBoard, refreshBoard } from '../../core/board.js'
 import { stateRoot } from '../../core/shared.js'
@@ -73,7 +74,11 @@ export function buildPostOwnerTools(ctx, config) {
   // T6：安全日志可以整族关掉（配置里 `securityLog:false`）；默认开。
   const securityEnabled = !(config && config.securityLog === false)
 
-  const resolveProject = (args, cwd) => textOf(args.project) || projectFromCwd(cwd)
+  // ── 迁移阶梯阶段 2（2026-11-07）：cwd ⇒ 项目的解析从"目录名小写"升级为
+  //   「账本里的 bindings 优先、没绑才退回目录名」。三条保险见 project-resolver.js 头注释；
+  //   今天真实账本的 bindings 是空表 ⇒ 全部走兜底 ⇒ 行为逐字不变。
+  //   显式传 project 的优先级**最高**（它本来就压过 cwd，也不该被绑定改掉）。
+  const resolveProject = (args, cwd) => textOf(args.project) || resolveProjectForState(stateDir(), cwd).project
 
   return {
     post: tool(

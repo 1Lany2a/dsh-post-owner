@@ -26,6 +26,7 @@
 
 import { VERSION, textOf, stateRoot } from '../../core/shared.js'
 import { dutiesOf, projectOfCwd } from '../../core/identity.js'
+import { resolveProjectForState } from '../../core/project-resolver.js'
 import { readBook } from '../../core/posts.js'
 import { catalogFromController, catalogFromLlm, resolveCreatePermission, DANGER_PERMISSION_PRESET } from './session-factory.js'
 import { defaultHandoffTask, defaultHandoffTitle } from './commands.js'
@@ -85,8 +86,10 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
   const roles = (book.get(String(sessionId ?? '').trim()) || [])
     .map((row) => ({ layer: row.layer || 'domain', key: row.key, project: row.project ?? null, domain: row.domain ?? null }))
     .sort(compareDutyRow)
-  const project = projectOfCwd(cwd)
-  const projectName = project && project.project ? project.project : null
+  // 阶段 2：同一份解析（绑定优先、cwd 兜底）
+  const cwdResolved = projectOfCwd(cwd)
+  const projectName = resolveProjectForState(config.stateDir, cwd).project || null
+  const project = { project: projectName, isSystemRoot: cwdResolved.isSystemRoot }
   // 账本读不懂时如实说一句（这句话以前说的是"注册册读不懂"）：层级只能按 cwd 推。
   const bookError = (() => {
     try {

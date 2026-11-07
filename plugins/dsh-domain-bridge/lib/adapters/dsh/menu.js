@@ -21,6 +21,7 @@
  */
 
 import { dutiesOf, projectOfCwd } from '../../core/identity.js'
+import { resolveProjectForState } from '../../core/project-resolver.js'
 import { dutyVerdictOf } from '../../core/shared.js'
 import { callerCwd } from './commands.js'
 import { wizardData, wizardHtml, runWizard } from './wizard.js'
@@ -114,8 +115,11 @@ function dutyIndex(config, sessionId) {
 /** One menu: {ok, options:[{id,label,detail,badge,active,group,confirmation}]} */
 export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   const config = deps.config
-  const project = projectOfCwd(cwd)
-  const projectName = project && project.project ? project.project : null
+  // 阶段 2：项目名走「绑定优先、cwd 兜底」；isSystemRoot 仍然只看 cwd 里有没有口径源文件
+  // （那是"这个目录是不是体系根"的事实判断，与项目身份是两件事）。
+  const cwdResolved = projectOfCwd(cwd)
+  const projectName = resolveProjectForState(deps && deps.config ? deps.config.stateDir : '', cwd).project || null
+  const project = { project: projectName, isSystemRoot: cwdResolved.isSystemRoot }
   // 身份/在任表只有一个出口：dutiesOf(config)（账本优先；旧册只在迁移窗口里兜底）。
   const duties = dutyIndex(config, sessionId)
   const identity = duties.identity

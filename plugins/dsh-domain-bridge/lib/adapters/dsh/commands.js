@@ -26,6 +26,7 @@ import path from 'node:path'
 // 1.0（旧账剥离）：命令层只留 `dutiesOf` 一个身份出口（它内部：账本优先、旧账仅在账本缺席时兜底）。
 // 以前这里还 import 了 loadDeclarations / identityOf / readRegistrations / listRegistrations —— 全删了。
 import { dutiesOf, describeSelf, splitDomainTarget, projectOfCwd } from '../../core/identity.js'
+import { resolveProjectForState } from '../../core/project-resolver.js'
 import { retireSessionAtomic } from '../../core/session-records.js'
 import { sessionOf, markRetired, minuteStamp, downgradeRetiredSession } from './session-factory.js'
 import { commandRetireGate, splitArgv } from '../../core/retire.js'
@@ -127,8 +128,17 @@ function callerId(agent) {
   return id || null
 }
 
-/** A stable, comparable project name for a path (basename, lower-case). */
-function projectNameOf(cwd) {
+/**
+ * 一段 cwd 属于哪个项目（**迁移阶梯阶段 2**：账本里的 bindings 优先，没绑才退回目录名）。
+ *
+ * 为什么要 config：解析要看账本里的绑定表，光有 cwd 不够。
+ * 拿不到 config（老调用形状）时退回纯 cwd 推算，**口径仍然正确**——
+ * 今天真实账本的 bindings 是空表，两条路同结论。
+ */
+function projectNameOf(cwd, config) {
+  if (config && config.stateDir !== undefined) {
+    return resolveProjectForState(config.stateDir, cwd).project || null
+  }
   const resolved = projectOfCwd(cwd)
   return resolved && resolved.project ? resolved.project : null
 }
@@ -173,7 +183,7 @@ function identitySummary(deps, sessionId, cwd) {
     }
   })()
   const domains = rows.filter((row) => row && row.layer === 'domain')
-  const project = projectNameOf(cwd)
+  const project = projectNameOf(cwd, deps && deps.config)
   const systemRoot = projectOfCwd(cwd).isSystemRoot
   const layerWords = {
     system: '体系主会话',
@@ -234,7 +244,7 @@ function registerCommand(ctx, deps) {
       const layer = tokens[0].toLowerCase()
       if (layer === 'system') {
         if (!cwd) return reply(false, ['拿不到 cwd，无法判断体系根。'])
-        const project = projectNameOf(cwd)
+        const project = projectNameOf(cwd, config)
         if (!project) return reply(false, ['推不出项目名（cwd 是盘根或取不到）⇒ 生成不了注册键。请在有目录名的会话里执行。'])
         // 顺序约定：注册在前、初始化在后。缺 SYSTEM-OVERVIEW.md 时不再拒绝（那正是"新体系根还没建骨架"
         // 的正常状态），改成要一次显式确认——自封体系主是高权限动作，值得按一下；但卡住流程不值得。
@@ -256,7 +266,7 @@ function registerCommand(ctx, deps) {
 
       if (layer === 'project') {
         const positional = tokens.slice(1).filter((token) => !token.startsWith('--') && token !== 'confirm')
-        const project = (positional[0] || projectNameOf(cwd) || '').toLowerCase()
+        const project = (positional[0] || projectNameOf(cwd, config) || '').toLowerCase()
         if (!project) return reply(false, ['推不出项目名：cwd 拿不到，也没传项目名。用法：`/register project <项目名>`。'])
         // 注册在前、初始化在后：不再要求项目根先有 PROJECT.md（新目录默认是空的）。
         // 仍保留「把 cwd 规整到项目根」——防止在子目录里注册，键必须落在项目根目录名下。
