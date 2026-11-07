@@ -1,14 +1,14 @@
 /**
  * 「断账」验收（T16a-1）：`create_domain_session` **只建会话、不记账**。
  *
- * 体系主 2026-11-02 的验收口径（原话）：
- *   · 真调用 `create_domain_session`（claim:true / claim:false 各一次）后，
- *     `owners` 与 `registrations` 两文件 **SHA256 不变**；
- *   · `claim:true` **不许静默失效**——回执必须明说「claim 已废弃：建会话不记账，认领请走 claim」。
+ * 验收口径：
+ *   · 真调用 `create_domain_session` 后，`owners` 与 `registrations` 两文件 **SHA256 不变**；
+ *   · 回执必须**如实**说明"没记账"（`booking.written:false`），而且**不许**再出现
+ *     `claim` 段那种"某个能力已经作废"的历史说明——2026-11-07 用户要求：
+ *     正常操作的回执不该先读一段废弃说明。
  *
  * 为什么这条必须钉死：1.0 的真值是 `posts.json`。旧实现建完会话会把身份写进 owners（岗位层）
- * 或 registrations（主会话层），于是"谁在岗"同时有两个答案；而 `claim:true` 收下却什么都不做，
- * 是最坏的中间态——调用者以为身份已经转过去了。
+ * 或 registrations（主会话层），于是"谁在岗"同时有两个答案。
  *
  * 这里用**假 sessionController**（只回一个 sessionId）跑真工具：不碰宿主、不建真会话，
  * 但走的是产品代码里那条完整的建会话路径（含权限/标题/开工任务的降级分支）。
@@ -121,9 +121,9 @@ function textOfPayload(payload) {
     .join('\n')
 }
 
-// ---------------------------------------------------------------- A. claim:false
+// ---------------------------------------------------------------- A. 裸建会话
 
-await kase('A1', 'claim:false ⇒ 建得出会话，但两本账一个文件都没出现', async () => {
+await kase('A1', '裸建会话 ⇒ 建得出会话，但两本账一个文件都没出现', async () => {
   const { config, ctx, calls } = freshCase()
   const out = await create(config, ctx, execFor(), { domain: 'p:asr', task: 'do the work', cwd: 'D:/proj' })
   eq(out.created, true, '会话应当建出来')
@@ -131,28 +131,31 @@ await kase('A1', 'claim:false ⇒ 建得出会话，但两本账一个文件都�
   eq(fs.existsSync(config.domainsFile), false, 'owners/registrations 所在文件不许被创建')
 })
 
-await kase('A2', 'claim:false 的回执明说"不记账"，claim 段标 deprecated', async () => {
+await kase('A2', '回执用中性 booking 说清"没记账"，且**不再有 claim 段**', async () => {
   const { config, ctx } = freshCase()
   const out = await create(config, ctx, execFor(), { domain: 'p:asr', task: 'x', cwd: 'D:/proj' })
-  eq(out.claim.requested, false, 'requested 如实报 false')
-  eq(out.claim.deprecated, true, 'claim 段必须标 deprecated')
-  eq(out.claim.wrote, false, 'wrote 必须是 false')
-  ok(String(out.claim.note || '').includes('claim 已废弃'), 'note 必须出现「claim 已废弃」')
-  ok(out.hint.includes('建会话不记账'), 'hint 要说清"建会话不记账"')
+  eq(out.booking.written, false, 'booking.written 必须是 false')
+  eq(out.booking.ok, true, 'booking.ok 是 true：没记账不是失败，是我们故意不做')
+  eq(out.booking.outcome, 'not-booked', 'outcome 用中性的 not-booked（不再叫 deprecated）')
+  ok(!Object.prototype.hasOwnProperty.call(out.booking, 'deprecated'), 'booking 段不许再带 deprecated 字段')
+  ok(!String(out.booking.note || '').includes('已废弃'), 'note 里不许出现「已废弃」')
+  ok(out.hint.includes('建会话不记账') || out.hint.includes('不记账'), 'hint 要说清"建会话不记账"')
+  // 2026-11-07 用户要求：正常回执不该先读一段历史说明 ⇒ claim 段整个删掉
+  ok(!Object.prototype.hasOwnProperty.call(out, 'claim'), '回执不许再有 claim 段（那是历史说明，不是本次结果）')
 })
 
-// ---------------------------------------------------------------- B. claim:true（体系主点名的坑）
+// ---------------------------------------------------------------- B. 传 claim 也不改变行为
 
-await kase('B1', 'claim:true ⇒ 回执明说已废弃（不许静默收下），且仍然不写账', async () => {
+await kase('B1', '传了 claim 也不写账、不改身份，且回执不因此多出一段废弃说明', async () => {
+  // 为什么要测"传了会怎样"：`claim` 已从 schema 删除，但老调用方/旧笔记里还可能有。
+  // 产品行为是**忽略它**（多传一个未知键不是错误），但绝不许因此声称"记账成功"。
   const { config, ctx } = freshCase()
   const out = await create(config, ctx, execFor(), { domain: 'p:asr', task: 'x', cwd: 'D:/proj', claim: true })
-  eq(out.created, true, 'claim:true 也要照常建会话')
-  eq(out.claim.requested, true, 'requested 要如实报 true（不许假装没传）')
-  eq(out.claim.deprecated, true, '必须标 deprecated')
-  eq(out.claim.wrote, false, '一个字都不许写')
-  ok(String(out.claim.note || '').includes('claim 已废弃'), '必须明说 claim 已废弃')
-  ok(String(out.claim.note || '').includes('claim'), '要指路：认领请走 claim')
-  eq(fs.existsSync(config.domainsFile), false, 'claim:true 也不许创建账文件')
+  eq(out.created, true, '会话要照常建出来')
+  eq(out.booking.written, false, '一个字都不许写')
+  eq(fs.existsSync(config.domainsFile), false, 'claim 也不许创建账文件')
+  ok(!Object.prototype.hasOwnProperty.call(out, 'claim'), '回执不许再带 claim 段')
+  ok(!String(out.hint || '').includes('已废弃'), '回执不许出现「已废弃」字样')
 })
 
 // ---------------------------------------------------------------- C. 两本账已存在时也不动
@@ -172,9 +175,9 @@ await kase('C1', '两本账已存在（owners+registrations 都有内容）⇒ �
   const off = await create(config, ctx, execFor(), { domain: 'p:asr', task: 'x', cwd: 'D:/proj' })
   const on = await create(config, ctx, execFor(), { domain: 'p:asr', task: 'x', cwd: 'D:/proj', claim: true })
 
-  eq(sha256OrMissing(config.domainsFile), before, 'owners/registrations 必须一个字节都没变（claim:false 与 claim:true 各一次之后）')
+  eq(sha256OrMissing(config.domainsFile), before, 'owners/registrations 必须一个字节都没变（两次建会话之后）')
   eq(off.created && on.created, true, '两次都要真的建出会话（不许因为"已有负责人"就拒绝建会话）')
-  ok(!JSON.stringify(off.claim).includes('"written":true'), '回执不许声称写入成功')
+  ok(!JSON.stringify(off.booking).includes('"written":true'), '回执不许声称写入成功')
 })
 
 await kase('C2', '同一岗位已有旧负责人的记载 ⇒ 也不影响建会话、更不改写它', async () => {
@@ -230,7 +233,7 @@ await kase('D3', 'dryRun 不再预览不存在的行为：无 wouldClaim，would
   const { config, ctx } = freshCase()
   const out = await create(config, ctx, execFor(), { domain: 'p:asr', task: 'x', cwd: 'D:/proj', dryRun: true })
   eq(out.dryRun, true)
-  eq(Object.prototype.hasOwnProperty.call(out, 'wouldClaim'), false, 'wouldClaim 必须消失（claim 已废弃）')
+  eq(Object.prototype.hasOwnProperty.call(out, 'wouldClaim'), false, 'wouldClaim 必须消失（建会话不记账）')
   eq(Object.prototype.hasOwnProperty.call(out, 'wouldRetire'), false, 'wouldRetire 必须消失（retire 已删除）')
   eq(out.wouldBook.removed, true, 'wouldBook 必须标 removed，不能再说"会写到 owners"')
   const envelopeText = String((out.wouldDeliver && out.wouldDeliver.envelope) || '')
@@ -277,14 +280,18 @@ await kase('D4', '账本里有人 ⇒ legacyOwner 真带出来（只读提示；
   ok(String(out.legacyOwner.note || '').includes('posts.json'), '必须带一句"以 posts.json 为准"')
 })
 
-await kase('D5', 'schema 里两个必删参数已经不在，claim 的描述改成"已废弃"', async () => {
+await kase('D5', 'schema 里三个"顺手记账"参数全删了，说明文字里也不留历史包袱', async () => {
   const { config, ctx } = freshCase()
   const definition = buildCreateSessionTool(ctx, config)
   const props = definition.parameters.properties || {}
   eq(Object.prototype.hasOwnProperty.call(props, 'allowExistingOwner'), false, 'allowExistingOwner 必须从 schema 删除')
   eq(Object.prototype.hasOwnProperty.call(props, 'retire'), false, 'retire 必须从 schema 删除')
-  ok(String(props.claim.description).includes('已废弃'), 'claim 的描述必须直说已废弃（模型会读这段文字）')
-  ok(!String(props.claim.description).includes('建完都会记账'), 'claim 描述不许再承诺"建完都会记账"')
+  // 2026-11-07 用户要求：正常操作不该先读一段"这个参数已经作废了"的说明 ⇒ claim 整键删除
+  eq(Object.prototype.hasOwnProperty.call(props, 'claim'), false, 'claim 必须从 schema 删除（不是改描述，是删掉）')
+  const desc = String(definition.description || '')
+  ok(!desc.includes('已废弃'), '工具描述里不许出现「已废弃」')
+  ok(!desc.includes('deprecated'), '工具描述里不许出现 deprecated')
+  ok(!desc.includes('`claim?`'), '工具描述的参数清单里不许再列 claim')
 })
 
 // ---------------------------------------------------------------- P. 死政策闸（T12 漏网）

@@ -719,7 +719,7 @@ function handoffCommand(ctx, deps) {
 
       // ── 1.0（T16a-1）：**宁可拒绝，不可假绿**（体系主 2026-11-02 阻断）。
       // 走到这里 = `target=new` 且没被岗位层编排接住（主会话层，或账本里没有这个岗位）。
-      // 断账之后 `claim.outcome` 恒为 `'deprecated'`，旧判据 `outcome !== 'conflict'` **恒真**，
+      // 断账之后 `booking.written` 恒为 `false`（建会话不记账），旧判据「没冲突就算换人成功」**恒真**，
       // 于是回执会打印「在任身份已转给新会话」——而 `posts.json` 的 ownerSessionId 一个字节都没变。
       // 假绿比报错危险得多：报错会有人去查，假绿不会。所以正式接线完成前**直接拒绝**。
       // `retire=now` 尤其要拦：旧路径会在"没换人"的情况下执行 retireSelf，把岗位变成空岗。
@@ -775,9 +775,9 @@ function handoffCommand(ctx, deps) {
         ...(permConfirmed ? { permissionPresetConfirm: true } : {}),
           ...(model ? { model } : {}),
           title,
-          claim: true,
-          // 1.0（T16a-1 断账）：不再传 `allowExistingOwner`——那个参数已从工具 schema 里删除
-          // （建会话不再顺手接手/覆盖，换人走 handoff）。
+          // 1.0（T16a-1 断账）：只传"怎么建这条会话"的参数。建会话**不记账**，
+          // 所以 `claim` / `allowExistingOwner` 这类"顺便把身份写过去"的键一个都不传——
+          // 它们在工具 schema 里已经不存在，传了只会是一段没人读的死参数。
         },
         { agent },
       )
@@ -1237,12 +1237,12 @@ function newpostCommand(ctx, deps) {
         created = await deps.defs.create.execute({
           layer: 'domain',
           domain: r.key,
-          // 不再传 `claim:true`（1.0 已废弃：建会话不记账）。传了只会让回执多一段
-          // "这个参数已废弃、什么都没记"，对本命令没有任何作用。
+          // 不传 `claim` —— 那个参数已从工具 schema 里删除（建会话不记账，认领是 `claim` 的事）。
+          // 传一个 schema 里不存在的键，只会让读回执的人以为"还有这么个开关"。
           title: defaultHandoffTitle('domain', r.key),
           // 1.0（T16a-1 断账）：**这句话必须是真话**——建会话不再记账，新会话此刻没有岗位。
           task:
-            `你要接 \`${r.key}\`，但**现在还没有到手**：建会话不记账（\`claim\` 已废弃）。` +
+            `你要接 \`${r.key}\`，但**现在还没有到手**：建会话不会顺手把岗位给你。` +
             `先看这个岗位在账本里是不是空着（\`board\`）：空岗就自己走 \`claim\`，有人在岗就走 \`handoff\`。` +
             `拿到岗之后，再从 PROJECT.md §当前状态 / §下一步 接手。`,
         }, { agent })
@@ -1261,7 +1261,7 @@ function newpostCommand(ctx, deps) {
       warn(`[${TRACE_ID_POSTCMD}] 结果：已建会话 ${sid}；岗位 ${r.key} **未认领**（1.0 建会话不记账）`)
       return reply(true, [
         `✅ 已新建会话：**${sid}**（岗位 ${r.key} **还没有认领**）`,
-        `· 1.0 起建会话不记账：认领已废弃，得在新会话里走 \`claim\`（空岗）或 \`handoff\`（有人在岗）。`,
+        `· 建会话不记账：岗位没到手，得在新会话里走 \`claim\`（空岗）或 \`handoff\`（有人在岗）。`,
         '· 它不会自动被翻到前台；到左侧栏点开它，让它先 `board` 看一眼再 claim。',
       ])
     },
@@ -1425,7 +1425,7 @@ export function buildCommandDefs(ctx, deps) {
   const prims = (deps && deps.primitives) || {}
   const retire = retireCommand(ctx, { ...deps, prims })
   const shared = { ...deps, prims, retireSelf: retire.handler }
-  return applyCommandAliases([
+  return [
     registerCommand(ctx, shared),
     initializeCommand(ctx, shared),
     handoffCommand(ctx, shared),
@@ -1439,7 +1439,7 @@ export function buildCommandDefs(ctx, deps) {
     unpostCommand(ctx, shared),
     // D2（2026-10-30）：主会话专用「代退役」（正规代操作，不是 force）。
     deretireCommand(ctx, shared),
-  ])
+  ]
 }
 
 /**
@@ -1523,43 +1523,17 @@ export function registerCommands(ctx, deps) {
   return registerCommandDefinitions(ctx, buildCommandDefs(ctx, deps), { stateDir })
 }
 
-// ③（T16a-1）：命令别名表 —— 旧命令留着能用，但回执自报废弃并指向新入口。
-// 不直接删：GUI 菜单与肌肉记忆还在按旧名字点；不静默转调：那样人不知道该改用哪个新入口。
-// 横幅是这次迁徙的唯一指路牌，因此同样受 T10 约束（不许写任何不存在的参数）。
-const COMMAND_ALIASES = [
-  { name: 'register', newEntry: 'claim', window: '注册/认领岗位', note: '三层（system/project/domain）统一走 claim 原语；账本里没有岗位就先 post 开岗。' },
-  { name: 'newpost', newEntry: 'claim', window: '新建会话认领空岗', note: '先建会话再认领：create_domain_session → claim（建会话不再顺手记账）。' },
-  { name: 'unpost', newEntry: 'terminate', window: '终结一个空岗', note: '终结走 terminate（只终结空岗；有人时先 release）。' },
-  { name: 'retire', newEntry: 'release', window: '交出会话名下的岗位', note: '会话退役与岗位释放统一走 release；要终结空岗用 terminate。' },
-  { name: 'deretire', newEntry: 'release', window: '代别人交出岗位', note: '代操作靠权限判定（system / 同项目 main），没有 force；入口同 release。' },
-]
-
-/** 给一条命令套上"已废弃"横幅：只改回执头部，不改行为。 */
-export function withDeprecationNotice(definition, alias) {
-  const original = definition && definition.handler
-  if (typeof original !== 'function') return definition
-  return {
-    ...definition,
-    description: '【已废弃 → ' + alias.newEntry + '】' + (definition.description || ''),
-    async handler(invocation) {
-      const result = await original(invocation)
-      const banner =
-        '⚠️ **/' + alias.name + ' 已废弃**（原用途：' + alias.window + '）——请改用 **' + alias.newEntry + '**。\n' +
-        '· ' + alias.note
-      if (result && typeof result === 'object' && typeof result.text === 'string') {
-        return { ...result, text: banner + '\n\n' + result.text }
-      }
-      return result
-    },
-  }
-}
-
-/** 把别名横幅套到 defs 上（bridge 与测试复用同一张表）。 */
-export function applyCommandAliases(defs) {
-  const byName = new Map(COMMAND_ALIASES.map((alias) => [alias.name, alias]))
-  return defs.map((definition) => {
-    const alias = definition && byName.get(definition.name)
-    return alias ? withDeprecationNotice(definition, alias) : definition
-  })
-}
-export { COMMAND_ALIASES }
+/*
+ * ③（T16a-1）「旧命令 → 新入口」的迁徙已经完成（2026-11-07）：**运行时不再有任何废弃横幅**。
+ *
+ * 为什么把横幅整套删掉：那是迁徙期的指路牌，挂在每条回执的最前面、还改命令描述。
+ * 用户明确要求"已废弃的字样不要再出现"——他点一次命令、看一屏回执，不该先读一段
+ * "这个入口已经过时了"。九条命令现在都是**正常入口**，各自做各自的事，没有主次之分。
+ *
+ * 历史对应关系没有丢，只是搬到了**文档**里（README「旧名对照」一节）：
+ *   /register → claim 原语          /newpost → 建会话 + claim
+ *   /unpost   → terminate 原语       /retire  → release 原语
+ *   /deretire → release（代操作）
+ * 放在文档而不是回执里，是因为它只在"翻旧笔记 / 看别人的老命令"时才需要，
+ * 不该出现在每一次正常操作的回执上。
+ */

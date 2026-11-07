@@ -1,4 +1,4 @@
-﻿# dsh-post-owner
+# dsh-post-owner
 
 **岗位治理插件（1.0.0）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里注册 11 个工具、9 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
 
@@ -98,27 +98,37 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完�
 
 旧的域时代工具面（`list_domain_sessions` / `release_domain` / `post_domain` / `list_domain_owners` 等）在 1.0 下线；`withdraw_domain_message` 与 `list_domain_queue` 是随「暂停」一起消失的能力，**没有 1.0 替代**。
 
-## 斜杠命令与别名
+## 斜杠命令
 
-`lib/core/commands.js` 注册 9 条命令。命令体**只做编排**：转调同一份工具/原语实现，没有第二套逻辑。
+`lib/adapters/dsh/commands.js` 注册 9 条命令。命令体**只做编排**：转调同一份工具/原语实现，没有第二套逻辑。
+九条都是**正常入口**，没有主次、也没有"过时"标签——回执里不会出现任何废弃横幅。
 
 | 命令 | 作用 |
 | --- | --- |
+| `/register [domain <名> \| project]` | 认领岗位（走 `claim` 原语）：体系主 / 项目主 / 岗位负责人 |
 | `/initialize [check]` | 生成 / 补全项目骨架（`PROJECT.md`、`KNOWLEDGE.md`、日志与提案目录等）——**只补缺失、绝不覆盖**；带 `check` 只报告、不写盘 |
 | `/handoff [...]` | 交接编排：先试岗位层（换人走 `handoff` 原语），再走建会话 + 投交接卡 |
 | `/post` | 开一个空岗 |
+| `/newpost` | 为一个空岗**新建会话**（建完由新会话自己 `claim`，建会话不记账） |
+| `/unpost` | 终结一个空岗（走 `terminate` 原语，写墓碑） |
 | `/release` | 交出一个岗位（会话继续） |
-| `/register` / `/newpost` / `/unpost` / `/retire` / `/deretire` | 旧入口，**已废弃**，见下表 |
+| `/retire` | 结束本会话任职：交出全部岗位 + 写退役判据 |
+| `/deretire` | 主会话专用：代指定会话退役 |
 
-**别名（已废弃，仍可用）**——回执头部会带 `⚠️ /x 已废弃 … 请改用 y` 横幅，不静默转调（人得知道该改用哪个入口）：
+### 历史对照（旧笔记 / 老文档里的写法）
 
-| 旧名 | 指向的入口 | 原用途 | 回执里的说明 |
-| --- | --- | --- | --- |
-| `/register` | `claim` | 注册 / 认领岗位 | 三层（system / project / domain）统一走 `claim` 原语；账本里没有岗位就先 `post` 开岗 |
-| `/newpost` | `claim` | 新建会话认领空岗 | 先建会话再认领：`create_domain_session` → `claim`（建会话不再顺手记账） |
-| `/unpost` | `terminate` | 终结一个空岗 | 终结走 `terminate`（只终结空岗；有人时先 `release`） |
-| `/retire` | `release` | 交出会话名下的岗位 | 会话退役与岗位释放统一走 `release`；要终结空岗用 `terminate` |
-| `/deretire` | `release` | 代别人交出岗位 | 代操作靠权限判定（system / 同项目 main），没有 `force`；入口同 `release` |
+这张表**只给翻旧账用**：看到老笔记里写着某个熟悉的说法、想知道它现在对应哪条命令时查一眼。
+它不再出现在任何回执或菜单里——正常干活不需要读它。
+
+| 老的叫法 | 现在的入口 | 一句话差别 |
+| --- | --- | --- |
+| "注册" / "认领" | `claim`（斜杠 `/register`、工具 `claim`） | 三层（system / project / domain）统一走 `claim`；账本里没这个岗就先 `post` 开岗 |
+| "暂停" / "恢复" / "全部暂停" | **不存在**（1.0 下线，无替代） | 岗位只有三态：在岗 / 空缺 / 已终结 |
+| "交接后顺手退役前任" | 分两步：`/handoff` 建接任者，再 `/retire` | 建会话不记账、也不替任何人退役 |
+| "建会话时顺手认领"（`claim:true`） | `create_domain_session` 建会话 → 新会话里 `claim` | 建会话只管"把会话建出来"，岗位归属只看账本 |
+| "退役" | `release`（原语）/ `/release`（自己）/ `/retire`（整段任职）/ `/deretire`（代别人） | 一个岗 vs 一段任职 vs 代操作，三种粒度分开 |
+| "终结" | `terminate`（原语）/ `/unpost`（斜杠） | 只终结**空岗**；有负责人的岗要先 `release` |
+| "在任声明册" / `domains.json` | **不存在**（1.0 断账） | 唯一真值是 `state/posts.json` |
 
 ## CLI
 
@@ -212,14 +222,17 @@ node bin/post-owner.mjs <status|post|claim|handoff|release|terminate|doctor|back
 ## 目录结构
 
 ```
-lib/core/primitives.js   五条原语的唯一实现（全部权限语义在这里）
-lib/core/posts.js        账本读写 / 跨进程锁 / 原子写 / 版本闸 / 幂等 / 回执
-lib/core/board.js        告示板派生视图（**只有派生视图**，不含任何队列）
-lib/core/tools-v2.js     五条原语 + board 的宿主工具面
-lib/core/commands.js     斜杠命令（只编排）+ 别名表
-lib/bridge.js            插件注册入口（工具 / 命令 / 菜单路由）
-bin/post-owner.mjs       CLI（复用同一套原语）
-state/                   运行期数据，默认不随包发布
+lib/core/primitives.js       五条原语的唯一实现（全部权限语义在这里）
+lib/core/posts.js            账本读写 / 跨进程锁 / 原子写 / 版本闸 / 幂等 / 回执
+lib/core/board.js            告示板派生视图（**只有派生视图**，不含任何队列）
+lib/core/project-resolver.js 路径 → 项目身份的唯一解析入口（绑定优先 / cwd 兜底）
+lib/adapters/dsh/tools-v2.js 五条原语 + board 的宿主工具面
+lib/adapters/dsh/commands.js 斜杠命令（只编排）
+lib/adapters/dsh/menu.js     命令菜单（一级目录 + 二级参数）
+lib/adapters/dsh/hub.js      工作台静态页服务
+lib/bridge.js                插件注册入口（工具 / 命令 / 路由）
+bin/post-owner.mjs           CLI（复用同一套原语）
+state/                       运行期数据，默认不随包发布
 ```
 
 ## 已知限制

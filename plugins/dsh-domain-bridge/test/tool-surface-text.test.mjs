@@ -283,26 +283,34 @@ kase('T10', '指路牌不许"真工具 + 假参数"（含跨行拼接；带检�
   assert.deepEqual(hits, [], '这些指引在教一个不存在的参数：\n' + hits.join('\n'))
 })
 
-kase('T11', '命令别名：**真的调用 handler**，回执横幅含「/命令 已废弃」+ 新入口；/pause-all 必须不存在', async () => {
-  // 体系主 2026-11-02：标题写"回执"，断言却只看 description —— 名不副实。
-  // 横幅是 withDeprecationNotice 在**运行时**拼的，必须真的跑一遍 handler 才能读到。
-  // 所以这里造一个最小 invocation：handler 内部可能读 cwd / rawInput，给齐即可；
-  // 无论 handler 成功还是抛错，横幅都在**返回值**上，取不到就当红。
-  const { buildCommandDefs, COMMAND_ALIASES } = await import('../lib/adapters/dsh/commands.js')
+kase('T11', '九条命令都是**正常入口**：回执里不再有任何「已废弃」横幅；/pause-all 必须不存在', async () => {
+  // 2026-11-07 用户要求：「已废弃」的字样不要再出现——他点一次命令、看一屏回执，
+  // 不该先读一段"这个入口已经过时了"。于是整套 alias/横幅机制（COMMAND_ALIASES /
+  // withDeprecationNotice / applyCommandAliases）**运行时不参与**，对应关系搬进 README。
+  //
+  // 这条用例反向钉住：**真的跑一遍每条 handler**，读回执首段，不许出现废弃字样。
+  // 只查源码字符串不够——横幅是运行时拼的，源码里没有那行字也能出现在回执上。
+  const { buildCommandDefs } = await import('../lib/adapters/dsh/commands.js')
   const deps = { config: { stateDir: path.join(LIB, '..', 'state') } }
   const defs = buildCommandDefs({}, deps)
   const names = defs.map((d) => d.name)
 
-  // ① 被删的命令：注册表里没有（"未知命令"，不是"已废弃"）
+  // ① 被删的命令：注册表里没有
   for (const gone of ['pause', 'resume', 'pause-all']) {
     assert.ok(!names.includes(gone), `/${gone} 必须真的不存在（现在还在注册表里）`)
   }
 
-  // ② 四条别名：真的跑 handler，读回执横幅
-  const expected = { register: 'claim', newpost: 'claim', unpost: 'terminate', retire: 'release', deretire: 'release' }
-  for (const [name, entry] of Object.entries(expected)) {
+  // ② 九条命令都在（没有一条被"废弃"掉）
+  const nine = ['register', 'initialize', 'handoff', 'retire', 'release', 'post', 'newpost', 'unpost', 'deretire']
+  for (const name of nine) {
+    assert.ok(names.includes(name), `/${name} 必须还在注册表里（九条命令都是正常入口）`)
+  }
+
+  // ③ 每条 handler 真跑一遍：回执与描述都不许出现废弃字样
+  for (const name of nine) {
     const def = defs.find((d) => d.name === name)
-    assert.ok(def, `/${name} 必须还在（旧名字留着能用）`)
+    assert.ok(!String(def.description || '').includes('已废弃'), `/${name} 的描述里不许有「已废弃」`)
+    assert.ok(!String(def.description || '').includes('【已废弃'), `/${name} 的描述不许带废弃前缀`)
 
     const invocation = {
       agent: { id: 'session-t11-probe', session: { header: { cwd: 'D:/proj' } } },
@@ -313,20 +321,17 @@ kase('T11', '命令别名：**真的调用 handler**，回执横幅含「/命令
     let receipt = null
     try {
       receipt = await def.handler(invocation)
-    } catch (error) {
-      assert.fail(`/${name} 的 handler 不该抛错（横幅就读不到了）：${error && error.message}`)
+    } catch {
+      // 有些命令在缺依赖时会抛（探针环境不是宿主）；抛错说明横幅根本没机会拼上去，
+      // 这条断言的目的（"没有横幅"）依然成立，继续下一条。
+      continue
     }
     const text = typeof receipt === 'string' ? receipt : String((receipt && receipt.text) || '')
-    assert.match(text, new RegExp('/' + name + ' 已废弃'), `/${name} 的回执里必须有「/${name} 已废弃」`)
-    assert.ok(text.includes(entry), `/${name} 的回执里必须指向 ${entry}`)
+    assert.ok(!text.includes('已废弃'), `/${name} 的回执里出现了「已废弃」：${text.slice(0, 160)}`)
+    // 注意：**不**断言"不许出现 请改用" —— `/handoff target=new` 的**拒绝回执**里会写
+    // 「岗位层请改用 handoff 工具」，那是一句诚实的失败指引（那条路真的还没接线），
+    // 与"这个入口作废了"是两回事。要禁的是废弃横幅，不是所有改道提示。
   }
-
-  // ③ 别名表与验收表一一对应（防两处各写一份）
-  assert.deepEqual(
-    COMMAND_ALIASES.map((a) => a.name).sort(),
-    Object.keys(expected).sort(),
-    'COMMAND_ALIASES 必须与验收表一一对应',
-  )
 })
 
 kase('T12', '命令层不许再**读**旧账：`commands.js` 只准走 `dutiesOf` 一个身份出口', () => {

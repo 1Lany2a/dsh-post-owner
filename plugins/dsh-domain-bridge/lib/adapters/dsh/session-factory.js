@@ -1776,15 +1776,14 @@ export function noBookingForCreatedSession(options = {}) {
     force: false,
     ok: true, // 没有失败——这是我们**故意不做**
     written: false,
-    deprecated: true,
     conflict: false,
-    outcome: 'deprecated',
+    outcome: 'not-booked',
     owner: null,
     previousOwner: null,
-    reason: 'claim-deprecated',
+    reason: 'session-create-does-not-book',
     error: null,
     note:
-      'claim 已废弃：建会话只负责"把一条会话真的建出来"，**不记账、不改在任身份**。' +
+      '建会话只负责"把一条会话真的建出来"，**不记账、不改在任身份**。' +
       '岗位属于账本（posts.json）：请在新会话里走 `claim`，或由具备覆盖权限的会话代认领。',
   }
 }
@@ -1792,7 +1791,7 @@ export function noBookingForCreatedSession(options = {}) {
 export function buildCreateSessionTool(ctx, config) {
   return tool(
     'create_domain_session',
-    '**开一个新的顶层会话（负责人）并把一条开工任务排进去**。走宿主服务 `ctx.sessionController.create()`（dsh-api-session-controller/lib/index.js:686-714：**只要给 cwd 就够**；不给 sessionId 时宿主自己生成 `session-<uuid>`）。v0.3.2 起让这条会话**抬眼可见**：① 先按 cwd 在宿主 Workspace 注册表里找一个**已存在**的工作区（`resolveByPath`，纯读、**绝不新建分组**），命中就传 `{workspaceId}`（宿主会把它挂进那个分组），未命中或拿不到注册表就退回 v0.3.1 的 `{cwd}`；② 建完再 `pinSession(sessionId)` 把它**置顶**到它所属分组最上方（**v0.8.20 起这一步默认不做**：插件自动化建的会话全部抢占顶部位会让侧栏失去主次，只有显式 `pin:true` 才置顶）。找不到的排障顺序：那个分组若**折叠**就先点组名展开（折叠组一行都不渲染），再不行用左侧栏**搜索框输 cwd 的目录名**，或把排序方式切成「最近更新」。**本工具仍不能把它翻到前台**——宿主侧根本没有 Host→Renderer 导航通道，只能由人点一下那一条（或由渲染层客户端插件代点）。**v0.3.3 起建完还会顺手做两件事**（都能单独关掉，失败只影响那一步、不影响 `created`）：① 把沙箱/审批档设成 `permissionPreset`（不给＝部署配置 `domainSessionPreset`，没有配置就 `workspace-write`；回执的 `permission.source` 会写清 `explicit` / `default-config` / `fallback`。**G-07 安全收紧**：`danger-full-access` 永不被缺省采用，必须显式选择，向导页里还要再勾一次二次确认）；② 把标题设成 `title`（不给＝自动生成「[岗位] 2026-10-12 23:30 · 任务首句」，时间戳前置、≤80 字节；命名会 pin 标题、之后不再有 LLM 自动标题，对负责人无损失——它的首条消息是插件投递的，本来就不触发自动命名）。参数：`domain`（必填，`asr` 或 `项目:岗位`）、`task`（必填，要排给新会话的纯文本任务）、`brief?`（可选，**交接卡内容**：字符串或对象，≤2KB，落盘到 `<stateDir>/handoff/`；给了它、又没给 `task` ⇒ 任务自动变成固定短模板「核身份 → 只读这张卡 → 回报三行 → 本轮不改文件」；不给则自动从 PROJECT.md 的 §当前状态/§下一步 各前 3 条生成）、`project?`（短名 domain 时补项目；缺省用本会话 cwd 的目录名小写）、`cwd?`（新会话的工作目录；缺省用调用方会话的 cwd；相对路径会被宿主进程按自身 cwd 解析，建议给绝对路径）、`claim?`（**1.0 已废弃**：建会话**不记账、不改在任身份**，传了也不会让新会话得到岗位；回执的 `claim` 段会标 `deprecated:true / wrote:false` 并指路）、`pin?`（默认 **false**；`true` = 建完置顶）、`permissionPreset?`（可选：建完立刻给这个会话设的权限档名，`read-only`／`workspace-write`／`danger-full-access`；`none`/`keep`/`skip`/空 ＝ 不动）、`title?`（可选：标题原文；`none`/`keep`/`skip`/空 ＝ 不命名）、`dryRun?`（默认 false；true 只回报"将会建哪个 cwd 的会话、排什么任务"、将设什么标题与权限档，**绝不真建**）、`agentPreset?`（可选，逐字透传给宿主的 `agentPreset`）。**v0.6.0 模型分派**：`model?`（`{provider, model, reasoningEffort?}`）＝建完立刻给新会话铺的模型（宿主 `create` 不收模型参数 ⇒ 建完调 `selectModel`）；不给＝用配置 `domainSessionModel`；都没有＝继承全局默认（保持旧行为）。铺模型同样是「先记全局默认 → 改 → 恢复」，回执带 `modelApplied:{ok, provider, model, source, error?}`；建会话本身失败时**一个模型都不改**。任何一步失败都**不抛错**，一律回报 `{created:false, reason}`。****v0.4.0 起「已暂停」｜v0.4.2 推广到四级**：目标被**任一级**按下（`scope` 取 `domain` / `session`（主＝单会话）/ `project` / `global`，**OR 叠加**）时**直接拒绝**：`created:false` / `reason=domain-paused`（冻结的历史字面量）/ `pausedScopes` / `pausedByScopes` / `scope` / `derivedState`，并且**绝不调用宿主 create**（`dryRun` 也一样，只报告"会被拒绝"）——暂停期间不新开、也不唤醒，这正是"暂停"的意义。判定**两端都查**：接收端（将新建的那个岗位键 / 它的项目 / 它的负责人会话 / global）＋发送端（本会话 / 本会话的项目 / global）。恢复后再建：`set_domain_state(scope=…, domain=…, state=active)`。暂停**不改在任身份**（声明册里 sessionId 不动）。**1.0 起本工具不再判「已有负责人」**：岗位归谁只看 `posts.json`，建会话不改变它——拿岗走 `claim` / `handoff`。',
+    '**开一个新的顶层会话（负责人）并把一条开工任务排进去**。走宿主服务 `ctx.sessionController.create()`（dsh-api-session-controller/lib/index.js:686-714：**只要给 cwd 就够**；不给 sessionId 时宿主自己生成 `session-<uuid>`）。v0.3.2 起让这条会话**抬眼可见**：① 先按 cwd 在宿主 Workspace 注册表里找一个**已存在**的工作区（`resolveByPath`，纯读、**绝不新建分组**），命中就传 `{workspaceId}`（宿主会把它挂进那个分组），未命中或拿不到注册表就退回 v0.3.1 的 `{cwd}`；② 建完再 `pinSession(sessionId)` 把它**置顶**到它所属分组最上方（**v0.8.20 起这一步默认不做**：插件自动化建的会话全部抢占顶部位会让侧栏失去主次，只有显式 `pin:true` 才置顶）。找不到的排障顺序：那个分组若**折叠**就先点组名展开（折叠组一行都不渲染），再不行用左侧栏**搜索框输 cwd 的目录名**，或把排序方式切成「最近更新」。**本工具仍不能把它翻到前台**——宿主侧根本没有 Host→Renderer 导航通道，只能由人点一下那一条（或由渲染层客户端插件代点）。**v0.3.3 起建完还会顺手做两件事**（都能单独关掉，失败只影响那一步、不影响 `created`）：① 把沙箱/审批档设成 `permissionPreset`（不给＝部署配置 `domainSessionPreset`，没有配置就 `workspace-write`；回执的 `permission.source` 会写清 `explicit` / `default-config` / `fallback`。**G-07 安全收紧**：`danger-full-access` 永不被缺省采用，必须显式选择，向导页里还要再勾一次二次确认）；② 把标题设成 `title`（不给＝自动生成「[岗位] 2026-10-12 23:30 · 任务首句」，时间戳前置、≤80 字节；命名会 pin 标题、之后不再有 LLM 自动标题，对负责人无损失——它的首条消息是插件投递的，本来就不触发自动命名）。参数：`domain`（必填，`asr` 或 `项目:岗位`）、`task`（必填，要排给新会话的纯文本任务）、`brief?`（可选，**交接卡内容**：字符串或对象，≤2KB，落盘到 `<stateDir>/handoff/`；给了它、又没给 `task` ⇒ 任务自动变成固定短模板「核身份 → 只读这张卡 → 回报三行 → 本轮不改文件」；不给则自动从 PROJECT.md 的 §当前状态/§下一步 各前 3 条生成）、`project?`（短名 domain 时补项目；缺省用本会话 cwd 的目录名小写）、`cwd?`（新会话的工作目录；缺省用调用方会话的 cwd；相对路径会被宿主进程按自身 cwd 解析，建议给绝对路径）、`pin?`（默认 **false**；`true` = 建完置顶）、`permissionPreset?`（可选：建完立刻给这个会话设的权限档名，`read-only`／`workspace-write`／`danger-full-access`；`none`/`keep`/`skip`/空 ＝ 不动）、`title?`（可选：标题原文；`none`/`keep`/`skip`/空 ＝ 不命名）、`dryRun?`（默认 false；true 只回报"将会建哪个 cwd 的会话、排什么任务"、将设什么标题与权限档，**绝不真建**）、`agentPreset?`（可选，逐字透传给宿主的 `agentPreset`）。**v0.6.0 模型分派**：`model?`（`{provider, model, reasoningEffort?}`）＝建完立刻给新会话铺的模型（宿主 `create` 不收模型参数 ⇒ 建完调 `selectModel`）；不给＝用配置 `domainSessionModel`；都没有＝继承全局默认（保持旧行为）。铺模型同样是「先记全局默认 → 改 → 恢复」，回执带 `modelApplied:{ok, provider, model, source, error?}`；建会话本身失败时**一个模型都不改**。任何一步失败都**不抛错**，一律回报 `{created:false, reason}`。****v0.4.0 起「已暂停」｜v0.4.2 推广到四级**：目标被**任一级**按下（`scope` 取 `domain` / `session`（主＝单会话）/ `project` / `global`，**OR 叠加**）时**直接拒绝**：`created:false` / `reason=domain-paused`（冻结的历史字面量）/ `pausedScopes` / `pausedByScopes` / `scope` / `derivedState`，并且**绝不调用宿主 create**（`dryRun` 也一样，只报告"会被拒绝"）——暂停期间不新开、也不唤醒，这正是"暂停"的意义。判定**两端都查**：接收端（将新建的那个岗位键 / 它的项目 / 它的负责人会话 / global）＋发送端（本会话 / 本会话的项目 / global）。恢复后再建：`set_domain_state(scope=…, domain=…, state=active)`。暂停**不改在任身份**（声明册里 sessionId 不动）。**1.0 起本工具不再判「已有负责人」**：岗位归谁只看 `posts.json`，建会话不改变它——拿岗走 `claim` / `handoff`。',
     {
       layer: {
         type: 'string',
@@ -1823,16 +1822,11 @@ export function buildCreateSessionTool(ctx, config) {
       },
       project: { type: 'string', description: '可选：domain 为短名时用它补成「项目:岗位」；不给则取本会话 cwd 的目录名小写' },
       cwd: { type: 'string', description: '可选：新会话的工作目录；不给则用调用方会话的 cwd（建议绝对路径）' },
-      claim: {
-        type: 'boolean',
-        description:
-          '**已废弃（1.0）**：建会话**不记账、不改在任身份**，所以传 claim 不会让新会话得到岗位；' +
-          '回执的 `claim` 段会如实标 `deprecated:true / wrote:false` 并指路。' +
-          '要拿岗：空岗走 `claim` 工具，有人在岗走 `handoff`，**以 posts.json 为准**（`board` 可查）。',
-      },
-      /* 1.0（T16a-1）：`allowExistingOwner` 与 `retire` **已删除**。
-        理由：它们描述的是"建会话顺手接手 / 顺手把前任硬退役"，而 1.0 里换人走 `handoff`、
-        退役不是动作（岗位只有空/在岗/终结三态）。收下参数却不生效＝骗模型，比不提供更坏。 */
+      /* 1.0（T16a-1）：`claim` / `allowExistingOwner` / `retire` 三个键**已从 schema 删除**。
+         它们描述的是"建会话顺手把身份写过去 / 顺手接手 / 顺手退役前任"，而 1.0 里
+         建会话**只建会话**：拿岗走 `claim`，换人走 `handoff`，退役不是动作。
+         收下参数却不生效＝骗调用者，比不提供更坏；而把"这个参数作废了"写在描述里，
+         每次读工具说明的人都要先读一段历史——所以连说明都不留。 */
       /* v0.8.20：默认**不置顶**（2026-10-26 用户反馈：插件自动化建出来的会话全部顶在最上面，
          左侧栏会被这些"机器开的会话"挤满，反而找不到自己正在用的那几条）。
          置顶是"抬眼可见"的手段，不是默认礼仪；要就显式传 true。 */
@@ -1985,7 +1979,6 @@ export function buildCreateSessionTool(ctx, config) {
             }
           : null
         const ownership = { existingOwner: null, ...(legacySitting ? { legacyOwner: legacySitting } : {}) }
-        const claimRequested = args.claim === true
         const cwd = String(args.cwd ?? self.cwd ?? '').trim()
         if (!cwd) {
           return {
@@ -2270,7 +2263,7 @@ export function buildCreateSessionTool(ctx, config) {
         // 岗位是独立于会话的实体：这个工具只负责"把一条会话真的在宿主里建出来"，认领是 `claim` 的事。
         // 以前这里写 owners / registrations（`claim:true` 更是直接改在任声明）⇒ 同一件事会有两个答案
         // （posts.json 一个、旧两本账另一个）。现在**一律不写**，并且**不许静默收下 claim:true**：
-        // 回执的 claim 段会明说"已废弃、没记、请走 claim"。拒绝路径零写盘这条纪律在这里同样成立。
+        // 回执用中性的 `booking` 投影说清"没记账"，不再单独开一段讲历史。拒绝路径零写盘这条纪律在这里同样成立。
         const booking = noBookingForCreatedSession({ layer, key, sessionId })
 
         // ── 1.0（T16a-1）：**"接手即退役前任"这段已删除**。
@@ -2420,16 +2413,9 @@ export function buildCreateSessionTool(ctx, config) {
           }
         }
 
-        // ── 1.0（T16a-1 断账）：`claim` 段只做一件事——把"这个能力已经废弃"说清楚。
-        // 不许静默收下 `claim:true` 然后什么都不做：那是最坏的中间态（调用者以为身份已经转过去了）。
-        const claim = {
-          requested: claimRequested,
-          deprecated: true,
-          wrote: false,
-          book: booking.book,
-          key,
-          note: booking.note,
-        }
+        // ── 1.0（T16a-1 断账）：建会话**不记账**，这件事已经在 `booking` 那个键里说死了
+        // （`written:false` + `reason:'session-create-does-not-book'`）。回执不再单独开一个
+        // `claim` 段去讲"这个能力已经没有了"——那段只是历史说明，会把一屏回执的头条占掉。
 
         const observed = agent ? describe(agent, emptyIndex()) : null
         const taskLine = scheduled.ok
@@ -2464,7 +2450,7 @@ export function buildCreateSessionTool(ctx, config) {
               : `权限档按要求没动（保持宿主默认）。`
         // 1.0（T16a-1 断账）：这一行专门回答「建完会话，岗位归谁了」——答案是"没归谁，去 claim"。
         const bookingLine =
-          `1.0 起**建会话不记账**：岗位不随会话自动到手（\`claim\` 已废弃）。` +
+          `建会话**不记账**：岗位不随会话自动到手。` +
           `新会话要拿岗，得在它里面走 \`claim ${key ? `（${key}）` : ''}\`，或由具备覆盖权限的会话代认领。`
         const titledLine =
           titled.ok === true
@@ -2506,9 +2492,8 @@ export function buildCreateSessionTool(ctx, config) {
           ...(handoffCardReport ? { handoffCard: handoffCardReport } : {}),
           // v0.8.4：随开工任务一起发出去的身份摘要（原文 task 在它之后，一字未改）。
           taskIdentity: identityHeader,
-          claim,
-          // 1.0：`retire` / `retired` 两个键已删除（建会话不再顺手退役任何人）。
-          // 建会话的记账结果固定是"没记"——保留 booking 是为了让回执形状稳定，且把原因说死。
+          // 1.0：`retire` / `retired` / `claim` 三个键已删除——建会话不顺手退役任何人，
+          // 也不顺手把身份写过去。记账结果只剩 `booking` 一个中性投影（恒 written:false）。
           booking,
           ...ownership,
           self,
