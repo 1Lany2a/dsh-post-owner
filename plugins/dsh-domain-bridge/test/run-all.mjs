@@ -117,6 +117,10 @@ const ALL_SUITES = [
   'state.test.mjs',
   // v0.9.x：新会话自动切前台（客户端在假 GUI 里真跑 + host 侧文件/收口/路由）。
   'client-auto-open.test.mjs',
+  // v1.4（2026-11-07 快捷菜单并入）：快捷菜单「点行错位」——渲染顺序必须与 filtered() 顺序一致。
+  // 这个 bug 以前**没有任何测试覆盖**：menu.test 测后端返回值，client-auto-open 测自动切前台，
+  // 谁都没管"行号 ↔ 选项"的对应。真机表现是点甲行跑乙命令（点「开新岗位」跑了 /newpost）。
+  'client-menu-order.test.mjs',
   'ui-open.test.mjs',
   // v0.9.x（68 写入层）：事件流 ledger 的形状/落盘/收口/读侧/并发。
   'ledger.test.mjs',

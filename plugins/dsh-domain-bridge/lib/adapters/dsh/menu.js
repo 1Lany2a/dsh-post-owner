@@ -155,7 +155,28 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   const vacantPosts = activePostRows.filter((row) => !row.sessionId)
 
   const group = (name, label) => ({ name, label })
-  const option = (id, label, detail, extra = {}) => ({ id, label, ...(detail ? { detail } : {}), ...extra })
+  /**
+   * 一行菜单项。
+   *
+   * ★ v1.4（2026-11-07 快捷菜单并入）★ `action` 字段：把"这行点下去有没有动作"从 `id` 里解耦出来。
+   *
+   * 为什么必须加：以前 `id === ''` 同时表示两件事——
+   *   ① 只读信息（「看我现在是谁」「体系主已由 sess-xxx 在任」）；
+   *   ② 执行裸命令（「退役当前会话」「补全骨架」＝ `/cmd` 不带参数）。
+   * 页面**没法从 id 区分**这两类，快捷菜单只能保守地把 id==='' 全当只读 ⇒
+   * 「退役当前会话」这类真动作被误伤成不可点。
+   *
+   * 现在：`action` 显式声明可执行性，缺省按 `id !== ''` 推（**向后兼容**，老调用点一字不改）。
+   * 页面按 `action` 判，不再猜 id。
+   *
+   * ⚠️ 加字段不改 id：`/run` 仍然拿 id 当 rawInput，`id:''` 仍然等于"执行裸命令"。
+   */
+  const option = (id, label, detail, extra = {}) => {
+    const act = extra && typeof extra.action === 'boolean' ? extra.action : String(id ?? '') !== ''
+    const rest = { ...extra }
+    delete rest.action
+    return { id, label, ...(detail ? { detail } : {}), action: act, ...rest }
+  }
 
   // ── v0.8.5（菜单 A）：每条命令**零键入**——参数全部由宿主侧按真实状态算成行；
   // 需要"再问一次"的地方用宿主原生的 confirmation 浮层（第二级），不再要求人打参数。
@@ -172,6 +193,9 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     const options = [
       option('', '看我现在是谁', identity.roles.length || myDomains.length ? `已注册：${identity.roles.length} 个身份 / ${myDomains.length} 个岗位` : '还没注册任何身份', {
         group: group('identity', '身份 · 只读'),
+        /* 只读：点它等于 `/register` 裸跑（读一屏身份）。**有动作**（会真的执行一次），
+           但产出只是信息，所以归到"可执行"，不做成灰行。 */
+        action: true,
       }),
     ]
 
@@ -230,6 +254,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
         option('check', '先检查（只报告，不写盘）', cwd || '', { group: group('check', '第一步 · 只读') }),
         option('', '补全骨架（只补不改）', '缺什么建什么；已有文件一字不动', {
           group: group('build', '第二步 · 写盘'),
+          /* 裸命令（`/initialize` 不带参数）—— id 是空的，但它**有动作** */
+          action: true,
           confirmation: {
             title: '确认在这个目录补全骨架？',
             description: `${cwd || '(cwd 未知)'}：会补齐 PROJECT.md / KNOWLEDGE.md / KNOWLEDGE\\ / 提案\\ / projectlog\\ / .gitignore。已有文件一个字都不改。`,
@@ -255,6 +281,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
         }),
         option('', `建接班会话 · ${layerWord}（默认参数）`, '按参数表：体系 cordis／其余 standard；权限与模型取自部署配置', {
           group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
+          /* 裸命令：`/handoff` 不带参数 */
+          action: true,
           confirmation: {
             title: '确认新建接班会话？',
             description: '会新建一条会话、把交接任务排进去、并把在任身份转给它。前任不会自动退役——建完先核对，再 /retire。',
@@ -300,6 +328,9 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       options: [
         option('', '退役当前会话', `撤注册（${identity.roles.length} 条）+ 释放 ${mine.length} 个岗位 + 按 session 暂停 + 标题加（已退役）；不删历史`, {
           group: group('retire', '退役'),
+          /* 裸命令：`/retire` 不带参数。这一行必须 action:true ——
+             快捷菜单靠它区分"只读信息"和"真能点的动作"。 */
+          action: true,
           confirmation: {
             title: '确认退役？',
             description: '退役后插件介导的投递会被拦下；要找回这个窗口需要人工点开。退役≠删除，历史仍在。',
@@ -323,6 +354,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
         options: [
           option('', '你现在没有可交出的岗位', '只有岗位负责人本人能交出自己持有的岗位；别人的岗位只能由对方自己 /release（或走 claim 交接）', {
             group: group('release', '交出岗位 · 只读'),
+            /* 纯提示行：id 为空且**没有动作**，快捷菜单会跳过它 */
+            action: false,
           }),
         ],
       }
@@ -362,6 +395,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
         options: [
           option('', '现在没有空岗可接', '先 /post 开一个空岗，再用这条新建会话去认领它（建会话本身不记账，认领才记账）', {
             group: group('vacant', '空岗 · 只读'),
+            /* 纯提示行：没有可执行对象 */
+            action: false,
           }),
         ],
       }
@@ -391,6 +426,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
         options: [
           option('', '现在没有空岗可终结', '终结只对**空岗**生效；有负责人的岗位要先让它 release 成空岗', {
             group: group('vacant', '空岗 · 只读'),
+            /* 纯提示行：没有可终结的对象 */
+            action: false,
           }),
         ],
       }
@@ -421,6 +458,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
         options: [
           option('', '现在没有可代退役的岗位', '代退役只对「别人持有的岗位」生效；你自己的走 /retire', {
             group: group('others', '代退役 · 只读'),
+            /* 纯提示行：没有可代退役的对象 */
+            action: false,
           }),
         ],
       }
@@ -445,6 +484,97 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   // 1.0（2026-11-03）：`/pause` / `/resume` / `/pause-all` 三条命令已随「暂停」能力一起下线
   // （`buildCommandDefs` 只有九条：register/initialize/handoff/retire/release/post/newpost/unpost/deretire），
   // 没有任何命令能呼出下面那几段菜单 ⇒ 整段删除；不是"忘了搬"，是能力本身不存在了。
+
+  // ── v1.4（2026-11-07 快捷菜单并入本分支）：`command` 为空 ⇒ 返回**一级目录**
+  //
+  // 为什么放在后端而不是前端硬编码：目录里有"这条命令有没有菜单分支""当前身份能不能用"
+  // 这些只有后端知道的事实。前端写死一份清单，后端一改就又变成两套口径（这项目已经踩过）。
+  //
+  // 每一条 = 一个入口，`group` 沿用同一套分组语言（这里按"管什么"分，不是按命令名）。
+  if (!command) {
+    const layerWord = identity.roles.length
+      ? { system: '体系主', project: '项目主' }[identity.roles[0].layer] || '岗位负责人'
+      : '无在任身份'
+    const catalog = [
+      { cmd: 'register', label: '身份与岗位', detail: `现在：${layerWord}　·　认领岗位 / 看我现在是谁`, group: group('ident', '身份') },
+      { cmd: 'handoff', label: '让岗位换人', detail: '新建接任会话，职责转过去；前任不自动退役', group: group('people', '换届') },
+      { cmd: 'release', label: '交出一个岗位', detail: '只放一个岗，会话继续在岗', group: group('leave', '离职') },
+      { cmd: 'retire', label: '结束本会话任职', detail: '交出全部岗位 + 降权限 + 标题加（已退役）', group: group('leave', '离职') },
+      { cmd: 'initialize', label: '检查 / 补全骨架', detail: '只补缺失文件，已有内容一字不动', group: group('setup', '骨架') },
+      { cmd: 'post', label: '开一个新岗位', detail: '建一个空岗，之后由会话认领', group: group('vacant', '空岗') },
+      { cmd: 'newpost', label: '新建会话并接岗', detail: '开一个新窗口，让它接住指定空岗', group: group('vacant', '空岗') },
+      { cmd: 'unpost', label: '终结一个空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('vacant', '空岗') },
+      { cmd: 'deretire', label: '让某个会话退役', detail: '代别人退役（需体系主 / 同项目项目主）', group: group('people', '换届') },
+    ]
+    // 只保留**真有菜单分支**的命令：拿它再跑一次本函数，unknown-command 的直接剔掉。
+    // 这样以后补了新分支，目录自动出现，不需要改这里。
+    const options = []
+    for (const item of catalog) {
+      const probe = buildMenuOptions(ctx, deps, { command: item.cmd, sessionId, cwd })
+      if (!probe || probe.ok !== true) continue
+      options.push(
+        option(item.cmd, item.label, item.detail, {
+          group: item.group,
+          /* 一级目录的 id 是**命令名**，不是参数 —— 客户端点它等于"展开这条命令"。
+             `action:true` 表示可点；`enter:true` 告诉客户端这不是执行、是进下一级。 */
+          action: true,
+          enter: true,
+          count: Array.isArray(probe.options) ? probe.options.length : 0,
+        }),
+      )
+    }
+    return { ok: true, level: 'root', options }
+  }
+
+  // ── v1.4（2026-11-07 快捷菜单并入本分支）：`post` 补上菜单分支。
+  //
+  // 以前 `/menu` 对 post 回 unknown-command ⇒ 快捷菜单里点不出来。
+  // 为什么这里**全行只读**（action:false）：`/post` 的参试是一个"账本里还不存在的岗位名"，
+  // 菜单没有任何东西可选。硬编一个 id 塞进去（例如 `project xxx`）只会让点下去必然回用法错误——
+  // 那是"看起来能点、点了必错"的死入口。这里只提供它真能给的两样东西：
+  //   ① 账本里已有哪些项目（省得打字前先 `board` 查一遍）；
+  //   ② 一条明确的"接下来该怎么打"。
+  if (command === 'post') {
+    const projectOptions = []
+    const known = new Set()
+    for (const row of activePostRows) {
+      const p = String(row.project || '').trim()
+      if (!p || known.has(p)) continue
+      known.add(p)
+      projectOptions.push(p)
+    }
+    // 当前 cwd 推出来的项目排最前（最可能是想开在这里）
+    if (projectName && !known.has(projectName)) projectOptions.unshift(projectName)
+    return {
+      ok: true,
+      options: [
+        {
+          id: '',
+          label: '怎么开新岗',
+          detail: `在输入框打：\`/post ${projectName || '<项目>'}:<岗位名>\`（先开空岗，再由会话认领）`,
+          action: false,
+          group: group('how', '怎么用 · 只读'),
+        },
+        ...(projectOptions.length
+          ? projectOptions.slice(0, 8).map((p) => ({
+              id: '',
+              label: `项目 ${p}`,
+              detail: `在它下面开：\`/post ${p}:<岗位名>\``,
+              action: false,
+              group: group('where', '可以开在哪些项目 · 只读'),
+            }))
+          : [
+              {
+                id: '',
+                label: '账本里还没有任何项目',
+                detail: `第一次开岗直接打：\`/post ${projectName || '<项目>'}:<岗位名>\``,
+                action: false,
+                group: group('where', '可以开在哪些项目 · 只读'),
+              },
+            ]),
+      ],
+    }
+  }
 
   return { ok: false, error: `unknown-command: ${command}`, options: [] }
 }

@@ -28,22 +28,19 @@ window.__ModuleLoader__.load({
   factory(require) {
     const PREFIX = '/api/dsh-domain-bridge'
 
-    /**
-     * 快捷菜单覆盖的命令（v1.3 2026-11-07：4 条 → 8 条）。
-     *
-     * 为什么以前只有四条：那是最早一批"需要多级选择"的命令。但 `/release` `/newpost`
-     * `/unpost` `/deretire` 后来都有了后端菜单分支（buildMenuOptions 里能算出真实选项），
-     * 前端却一直没挂上去 ⇒ 这四条只能手打，点击式入口里等于不存在。
-     *
-     * **`/post` 刻意不在这一列**：它要一个"还不存在的岗位名"，菜单无从选择。
-     * 它走"直接执行"（hub 带 input 调 /run），硬塞进菜单只会让每次点击都回用法错误。
-     */
+    /* 要给哪些命令挂 UI 装饰（`command.decorate`）。
+       ★ v1.1（2026-11-05）：从 4 条补到 9 条 ★
+       以前只有 register / initialize / handoff / retire —— release / post / newpost / unpost / deretire
+       这 5 条**从来没被装饰过**，所以斜杠菜单里根本不出现（能执行、但点了没反应），
+       这是"斜杠命令敲不出来"的**一半根因**（另一半是 menu.js 的 buildMenuOptions 只认 5 条，已补）。
+       现在九条全部装饰，与 `buildCommandDefs` 的命令面逐字对齐。 */
     const SPECS = [
       { name: 'register' },
       { name: 'initialize' },
       { name: 'handoff' },
       { name: 'retire' },
       { name: 'release' },
+      { name: 'post' },
       { name: 'newpost' },
       { name: 'unpost' },
       { name: 'deretire' },
@@ -317,11 +314,11 @@ window.__ModuleLoader__.load({
             'gap:10px',
             'max-width:360px',
             'padding:10px 12px',
-            'border:1px solid var(--slot-line, rgba(72,60,45,.18))',
+            'border:1px solid var(--slot-line, rgba(70,70,78,.17))',
             'border-radius:10px',
-            'background:var(--c-card, #fffdf9)',
-            'color:var(--fg, #2b2620)',
-            'box-shadow:0 12px 28px -18px rgba(30,24,16,.55)',
+            'background:var(--c-card, #ffffff)',
+            'color:var(--fg, #1d1d20)',
+            'box-shadow:0 12px 28px -18px rgba(60,60,70,.55)',
             'font:12.5px/1.55 "PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif',
             'pointer-events:auto',
           ].join(';')
@@ -335,7 +332,7 @@ window.__ModuleLoader__.load({
             'padding:0',
             'border:0',
             'background:none',
-            'color:var(--accent, #4e7461)',
+            'color:var(--accent, #3c3c42)',
             'font:inherit',
             'font-weight:600',
             'text-align:left',
@@ -345,7 +342,7 @@ window.__ModuleLoader__.load({
           ].join(';')
           const why = document.createElement('span')
           why.dataset.role = 'note'
-          why.style.cssText = 'color:var(--dim2, #857b6c);font-size:11px;line-height:1.5'
+          why.style.cssText = 'color:var(--dim2, #9d9384);font-size:11px;line-height:1.5'
           text.append(line, why)
 
           const close = document.createElement('button')
@@ -362,7 +359,7 @@ window.__ModuleLoader__.load({
             'border:0',
             'border-radius:5px',
             'background:none',
-            'color:var(--dim, #6f6658)',
+            'color:var(--dim, #766d5f)',
             'font:inherit',
             'font-size:15px',
             'line-height:1',
@@ -522,8 +519,33 @@ window.__ModuleLoader__.load({
    暗色＝冷黑（小圆角 / 细网格 / 扁平发丝分隔）
    两套是结构分家，不是只换颜色；嵌套层级一律用底色凹陷表示。
    ───────────────────────────────────────────────────────────── */
-.dbhp-host{position:fixed;inset:0;z-index:40;pointer-events:none;--dbhp-sans:"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",-apple-system,system-ui,sans-serif;--dbhp-mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono","Liberation Mono",monospace;--dbhp-r-card:14px;--dbhp-r-slot:11px;--dbhp-r-well:9px;--dbhp-lh:1.62;--dbhp-gap:8px;--dbhp-row-h:46px;--dbhp-pad:18px;--dbhp-panel-bg:var(--c-card,#faf5eb);--dbhp-card-bg:var(--c-chip,#fffdf9);--dbhp-slot-bg:var(--c-chip,#fffdf9);--dbhp-well:var(--well,rgba(246,239,226,.75));--dbhp-well-hover:var(--well-hover,rgba(240,231,215,.88));--dbhp-well-deep:var(--well-main,rgba(243,236,223,.8));--dbhp-line:var(--slot-line,rgba(72,60,45,.17));--dbhp-line-soft:var(--hair,rgba(72,60,45,.13));--dbhp-dash:var(--dash,rgba(72,60,45,.24));--dbhp-fg:var(--fg,#2b2620);--dbhp-fg-2:var(--dim,#6f6658);--dbhp-dim:var(--dim,#6f6658);--dbhp-dim2:var(--dim2,#857b6c);--dbhp-accent:var(--accent,#4e7461);--dbhp-accent-soft:var(--accent-soft,rgba(78,116,97,.07));--dbhp-accent-line:var(--accent-line,rgba(78,116,97,.28));--dbhp-on-accent:var(--c-chip,#fffdf9);--dbhp-danger:#9c3f2e;--dbhp-mask:rgba(0,0,0,.28);--dbhp-shadow-card:var(--shadow-panel,0 34px 74px -46px rgba(92,76,54,.5));--dbhp-shadow-slot:var(--shadow-slot,0 1px 2px rgba(92,76,54,.16),0 6px 14px -5px rgba(92,76,54,.26));--dbhp-grid:none}
-body[data-ds-dark-theme] .dbhp-host,.dbhp-host[data-dbhp-theme="dark"]{--dbhp-r-card:8px;--dbhp-r-slot:5px;--dbhp-r-well:4px;--dbhp-lh:1.42;--dbhp-gap:0px;--dbhp-row-h:40px;--dbhp-pad:14px;--dbhp-panel-bg:var(--bg,#161a1c);--dbhp-card-bg:var(--c-card,#262b29);--dbhp-slot-bg:transparent;--dbhp-well:var(--well,rgba(20,24,23,.62));--dbhp-well-hover:var(--well-hover,rgba(28,33,32,.72));--dbhp-well-deep:var(--panel,#0a0b0b);--dbhp-line:var(--line2,#303834);--dbhp-line-soft:var(--hair2,rgba(216,226,222,.075));--dbhp-dash:var(--dash,rgba(216,226,222,.26));--dbhp-fg:var(--fg,#d7dfe0);--dbhp-fg-2:var(--dim,#879396);--dbhp-dim:var(--dim,#879396);--dbhp-dim2:var(--dim2,#6e7c81);--dbhp-accent:var(--accent,#6ea79a);--dbhp-accent-soft:var(--accent-soft,rgba(110,167,154,.07));--dbhp-accent-line:var(--accent-line,rgba(110,167,154,.30));--dbhp-on-accent:var(--bg,#161a1c);--dbhp-danger:#c56b5a;--dbhp-mask:rgba(0,0,0,.60);--dbhp-shadow-card:var(--shadow-panel,0 34px 80px -46px rgba(0,0,0,.98));--dbhp-shadow-slot:var(--shadow-slot,0 1px 1px rgba(0,0,0,.4),0 3px 6px -2px rgba(0,0,0,.5));--dbhp-grid:none}
+.dbhp-host{position:fixed;inset:0;z-index:40;pointer-events:none;--dbhp-sans:"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Segoe UI",-apple-system,system-ui,sans-serif;--dbhp-mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono","Liberation Mono",monospace;
+/* ────────────────────────────────────────────────────────────────────────────
+   ★ v1.2（2026-11-05 用户定：以样稿为准）★
+   这一批 token 全部对齐**体系总览 GUI 的正本页**（space/hub.html 那套 token），
+   不再用 v9 早期那套暖纸 + 青绿 accent。fallback 就是正本的实际色值，
+   宿主给不给 --c-* 都不影响观感。
+   亮档圆角 9px / 暗档 6px —— **结构分家，不是只换色**。
+   ──────────────────────────────────────────────────────────────────────────── */
+--dbhp-r-card:9px;--dbhp-r-slot:6px;--dbhp-r-well:6px;--dbhp-lh:1.6;--dbhp-gap:8px;--dbhp-row-h:46px;--dbhp-pad:18px;
+--dbhp-panel-bg:var(--c-card,#eeeeef);--dbhp-card-bg:var(--c-chip,#ffffff);--dbhp-slot-bg:var(--c-chip,#ffffff);
+--dbhp-well:var(--well,rgba(240,240,242,.75));--dbhp-well-hover:var(--well-hover,rgba(232,232,235,.88));--dbhp-well-deep:var(--well-main,rgba(244,244,246,.8));
+--dbhp-line:var(--slot-line,rgba(70,70,78,.17));--dbhp-line-soft:var(--hair,rgba(70,70,78,.13));--dbhp-dash:var(--dash,rgba(70,70,78,.24));
+--dbhp-fg:var(--fg,#1d1d20);--dbhp-fg-2:var(--dim,#766d5f);--dbhp-dim:var(--dim,#766d5f);--dbhp-dim2:var(--dim2,#9d9384);
+--dbhp-accent:var(--accent,#3c3c42);--dbhp-accent-soft:var(--accent-soft,rgba(60,60,66,.07));--dbhp-accent-line:var(--accent-line,rgba(60,60,66,.28));
+--dbhp-on-accent:var(--c-chip,#ffffff);--dbhp-danger:#9c3f2e;--dbhp-mask:rgba(0,0,0,.28);
+--dbhp-shadow-card:var(--shadow-panel,0 34px 74px -46px rgba(60,60,70,.5),0 0 0 1px rgba(255,255,255,.55) inset);
+--dbhp-shadow-slot:var(--shadow-slot,0 1px 2px rgba(60,60,70,.16),0 6px 14px -5px rgba(60,60,70,.26));--dbhp-grid:none}
+/* 暗档：冷黑 + 小圆角（6px）—— 与亮档 9px 相对，**结构分家** */
+body[data-ds-dark-theme] .dbhp-host,.dbhp-host[data-dbhp-theme="dark"]{--dbhp-r-card:6px;--dbhp-r-slot:4px;--dbhp-r-well:4px;--dbhp-lh:1.5;--dbhp-gap:0px;--dbhp-row-h:40px;--dbhp-pad:14px;
+--dbhp-panel-bg:var(--bg,#0b0b0c);--dbhp-card-bg:var(--c-card,rgba(26,26,29,.97));--dbhp-slot-bg:transparent;
+--dbhp-well:var(--well,rgba(18,18,20,.62));--dbhp-well-hover:var(--well-hover,rgba(28,28,31,.72));--dbhp-well-deep:var(--panel,#08080a);
+--dbhp-line:var(--line2,#2b2b30);--dbhp-line-soft:var(--hair2,rgba(226,226,229,.075));--dbhp-dash:var(--dash,rgba(226,226,229,.26));
+--dbhp-fg:var(--fg,#e3e3e5);--dbhp-fg-2:var(--dim,#9b9b9e);--dbhp-dim:var(--dim,#9b9b9e);--dbhp-dim2:var(--dim2,#6a6a6e);
+--dbhp-accent:var(--accent,#cfd0d3);--dbhp-accent-soft:var(--accent-soft,rgba(207,208,211,.07));--dbhp-accent-line:var(--accent-line,rgba(207,208,211,.30));
+--dbhp-on-accent:var(--bg,#0b0b0c);--dbhp-danger:#c56b5a;--dbhp-mask:rgba(0,0,0,.60);
+--dbhp-shadow-card:var(--shadow-panel,0 34px 80px -46px rgba(0,0,0,.98),0 0 0 1px rgba(255,255,255,.015) inset);
+--dbhp-shadow-slot:var(--shadow-slot,0 1px 1px rgba(0,0,0,.4),0 3px 6px -2px rgba(0,0,0,.5));--dbhp-grid:none}
 .dbhp-backdrop{position:fixed;inset:0;pointer-events:auto;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--dbhp-mask);-webkit-backdrop-filter:blur(9px) saturate(.94);backdrop-filter:blur(9px) saturate(.94);animation:dbhp-fade .16s ease-out}
 .dbhp-backdrop[hidden]{display:none}
 .dbhp-panel{box-sizing:border-box;width:min(760px,100%);max-height:min(86vh,780px);display:flex;flex-direction:column;background:var(--dbhp-panel-bg);background-image:var(--dbhp-grid);color:var(--dbhp-fg);border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-card);box-shadow:var(--dbhp-shadow-card);font-family:var(--dbhp-sans);font-size:12.5px;line-height:var(--dbhp-lh);overflow:hidden;user-select:text;animation:dbhp-rise .18s cubic-bezier(.2,.7,.3,1)}
@@ -538,7 +560,7 @@ body[data-ds-dark-theme] .dbhp-host,.dbhp-host[data-dbhp-theme="dark"]{--dbhp-r-
 .dbhp-x{flex:none;width:26px;height:26px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:var(--dbhp-r-well);background:none;color:var(--dbhp-dim);font:inherit;font-size:17px;line-height:1;cursor:pointer}
 .dbhp-x:hover,.dbhp-x:focus-visible{color:var(--dbhp-fg);border-color:var(--dbhp-line);background:var(--dbhp-well-hover);outline:none}
 .dbhp-search{display:flex;align-items:center;gap:8px;padding:0 var(--dbhp-pad) 12px;border-bottom:1px solid var(--dbhp-line-soft)}
-.dbhp-search-input{flex:1;min-width:0;box-sizing:border-box;padding:8px 12px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12.5px;outline:none;box-shadow:inset 0 1px 2px rgba(72,60,45,.06)}
+.dbhp-search-input{flex:1;min-width:0;box-sizing:border-box;padding:8px 12px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12.5px;outline:none;box-shadow:inset 0 1px 2px rgba(60,60,70,.06)}
 .dbhp-search-input::placeholder{color:var(--dbhp-dim2)}
 .dbhp-search-input::-webkit-search-cancel-button,.dbhp-search-input::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none}
 .dbhp-search-input:focus{border-color:var(--dbhp-accent-line)}
@@ -592,7 +614,7 @@ body[data-ds-dark-theme] .dbhp-host,.dbhp-host[data-dbhp-theme="dark"]{--dbhp-r-
 .dbhp-manual-btn:hover,.dbhp-manual-btn:focus-visible{color:var(--dbhp-fg);background:var(--dbhp-well-hover);outline:none}
 .dbhp-label{display:block;margin:12px 0 5px;color:var(--dbhp-dim);font-size:11px;letter-spacing:.02em}
 .dbhp-label:first-child{margin-top:8px}
-.dbhp-input,.dbhp-textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12.5px;outline:none;box-shadow:inset 0 1px 2px rgba(72,60,45,.06)}
+.dbhp-input,.dbhp-textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12.5px;outline:none;box-shadow:inset 0 1px 2px rgba(60,60,70,.06)}
 .dbhp-input:focus,.dbhp-textarea:focus{border-color:var(--dbhp-accent-line)}
 .dbhp-textarea{min-height:96px;line-height:1.6;resize:vertical;font-size:12px}
 .dbhp-counter{display:block;margin-top:5px;text-align:right;color:var(--dbhp-dim2);font-size:11px;font-variant-numeric:tabular-nums}
@@ -621,7 +643,7 @@ body[data-ds-dark-theme] .dbhp-host,.dbhp-host[data-dbhp-theme="dark"]{--dbhp-r-
    宿主侧硬门槛要求 permissionPresetConfirm === true 才放行 danger-full-access；
    以前这块 UI 只做在命令菜单里，面板（dbhp-*）没有 ⇒ 在面板里选危险档是死路。
    样式全部取自面板既有 token（凹陷井 + 虚线 + 警示色），不新造颜色。 */
-.dbhp-danger{margin-top:10px;padding:10px 11px;background:var(--dbhp-well-deep);border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);box-shadow:inset 0 2px 6px -4px rgba(72,60,45,.4)}
+.dbhp-danger{margin-top:10px;padding:10px 11px;background:var(--dbhp-well-deep);border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);box-shadow:inset 0 2px 6px -4px rgba(60,60,70,.4)}
 .dbhp-danger[hidden]{display:none}
 .dbhp-ack{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;line-height:1.55;color:var(--dbhp-fg-2);cursor:pointer}
 .dbhp-ack input{margin:2px 0 0;flex:none;accent-color:var(--dbhp-accent);cursor:pointer}
@@ -1635,7 +1657,13 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
 
     /* @command-menu:start — 六条命令的卡片菜单（纯 DOM，预览页同样原样抽走） */
 
-    const MENU_STYLE_ID = 'dsh-domain-bridge-command-menu-css'
+    /* ★ v1.2（2026-11-05）：id 加版本后缀 ★
+       宿主页面是长驻的，热更新时旧 <style> 节点还在 DOM 里；如果 id 不变，
+       `ensureStyle()` 会就地覆写文本（这本来没问题），但用户实测看到的是旧样式 ——
+       说明至少有一种路径下新的 CSS 没盖上去（例如旧节点属于已销毁的 fiber）。
+       换 id ⇒ 新节点必建、旧节点靠下面的"清理同前缀旧节点"收掉。
+       以后改版记得同步改这个后缀。 */
+    const MENU_STYLE_ID = 'dsh-domain-bridge-command-menu-css-v12'
 
     const MENU_CSS = `
 
@@ -1644,7 +1672,7 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
    与面板同一套 token：亮色暖纸、暗色冷黑细网格；层级靠凹陷。
    ───────────────────────────────────────────────────────────── */
 .dbhm-host{position:fixed;inset:0;z-index:41;pointer-events:none}
-.dbhm-backdrop{position:fixed;inset:0;pointer-events:auto;display:flex;align-items:flex-end;justify-content:center;padding:0 16px 84px;background:rgba(58,48,36,.10);animation:dbhp-fade .14s ease-out}
+.dbhm-backdrop{position:fixed;inset:0;pointer-events:auto;display:flex;align-items:flex-end;justify-content:center;padding:0 16px 84px;background:rgba(40,40,50,.12);animation:dbhp-fade .14s ease-out}
 .dbhm-backdrop[hidden]{display:none}
 .dbhm-card{box-sizing:border-box;width:min(432px,100%);max-height:min(64vh,520px);display:flex;flex-direction:column;background:var(--dbhp-panel-bg);background-image:var(--dbhp-grid);color:var(--dbhp-fg);border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-card);box-shadow:var(--dbhp-shadow-card);font-family:var(--dbhp-sans);font-size:12.5px;line-height:var(--dbhp-lh);overflow:hidden;animation:dbhp-rise .16s cubic-bezier(.2,.7,.3,1)}
 .dbhm-card:focus{outline:none}
@@ -1658,7 +1686,7 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
 .dbhm-x{flex:none;width:24px;height:24px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:var(--dbhp-r-well);background:none;color:var(--dbhp-dim);font:inherit;font-size:16px;line-height:1;cursor:pointer}
 .dbhm-x:hover,.dbhm-x:focus-visible{color:var(--dbhp-fg);border-color:var(--dbhp-line);background:var(--dbhp-well-hover);outline:none}
 .dbhm-search{padding:0 16px 10px;border-bottom:1px solid var(--dbhp-line-soft)}
-.dbhm-search-input{box-sizing:border-box;width:100%;padding:7px 11px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12px;outline:none;box-shadow:inset 0 1px 2px rgba(72,60,45,.06)}
+.dbhm-search-input{box-sizing:border-box;width:100%;padding:7px 11px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12px;outline:none;box-shadow:inset 0 1px 2px rgba(60,60,70,.06)}
 .dbhm-search-input::placeholder{color:var(--dbhp-dim2)}
 .dbhm-search-input::-webkit-search-cancel-button,.dbhm-search-input::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none}
 .dbhm-search-input:focus{border-color:var(--dbhp-accent-line)}
@@ -1672,20 +1700,32 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
 .dbhm-error .dbhm-retry:hover,.dbhm-error .dbhm-retry:focus-visible{background:var(--dbhp-well-hover);outline:none;border-style:solid}
 .dbhm-list{display:flex;flex-direction:column;padding:6px 8px 8px}
 .dbhm-group{display:flex;flex-direction:column}
-.dbhm-group-head{position:sticky;top:0;z-index:1;padding:8px 8px 5px;background:var(--dbhp-panel-bg);color:var(--dbhp-dim2);font-size:10px;letter-spacing:.10em}
-.dbhm-row{box-sizing:border-box;width:100%;display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:flex-start;gap:9px;padding:7px 9px;border:1px solid transparent;border-radius:var(--dbhp-r-well);background:none;color:var(--dbhp-fg);font:inherit;text-align:left;cursor:pointer}
+/* 分组头：小字 + 字距 + 右侧一条虚线引到边（样稿的口径），交代"这块管什么" */
+.dbhm-group-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:7px;padding:9px 8px 5px;background:var(--dbhp-panel-bg);color:var(--dbhp-dim2);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
+.dbhm-group-head::after{content:"";flex:1 1 auto;height:1px;background:repeating-linear-gradient(to right,var(--dbhp-dash) 0 3px,transparent 3px 6px);opacity:.6}
+.dbhm-row{box-sizing:border-box;width:100%;display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:9px;padding:8px 9px;border:1px solid transparent;border-radius:var(--dbhp-r-well);background:none;color:var(--dbhp-fg);font:inherit;text-align:left;cursor:pointer}
+/* 主行：真实可点。当前行用 solid 描边（不是虚线——虚线留给"空槽"语义，见下） */
 .dbhm-row:hover{background:var(--dbhp-well-hover)}
-.dbhm-row.is-active{border-color:var(--dbhp-accent-line);border-style:dashed;background:var(--dbhp-accent-soft)}
-.dbhm-row:focus-visible{outline:none;border-color:var(--dbhp-accent-line);border-style:dashed}
-.dbhm-mark{width:14px;height:14px;margin-top:1px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--dbhp-dash);border-radius:4px;color:transparent;font-size:9.5px;line-height:1;font-weight:700}
+.dbhm-row.is-active{background:var(--dbhp-well-hover);box-shadow:inset 0 0 0 1px var(--dbhp-accent-line)}
+.dbhm-row:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--dbhp-accent-line)}
+
+/* ★ v1.2（对齐样稿）：只读信息行（action:false）—— 不可点，压暗、不加 hover/active 底色。
+   这类行在菜单里代表"告诉你现在是什么"，不是"让你做什么"。 */
+.dbhm-row.is-info{cursor:default;background:transparent}
+.dbhm-row.is-info:hover{background:transparent}
+.dbhm-row.is-info.is-active{background:transparent;box-shadow:none}
+.dbhm-row.is-info .dbhm-row-label{color:var(--dbhp-dim);font-weight:400}
+
+.dbhm-mark{width:14px;height:14px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--dbhp-dash);border-radius:4px;color:transparent;font-size:9.5px;line-height:1;font-weight:700}
 .dbhm-row.is-current .dbhm-mark{border-style:solid;border-color:var(--dbhp-accent);background:var(--dbhp-accent);color:var(--dbhp-on-accent)}
 .dbhm-row-text{min-width:0;display:flex;flex-direction:column;gap:1px}
+/* 详情靠字号分级，不靠嵌套：主行 12px / 副行 10.5px、灰一档 */
 .dbhm-row-label{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 .dbhm-row.is-current .dbhm-row-label{font-weight:600}
-.dbhm-row-detail{font-size:10.5px;line-height:1.45;color:var(--dbhp-dim);overflow-wrap:anywhere}
+.dbhm-row-detail{font-size:10.5px;line-height:1.45;color:var(--dbhp-dim2);overflow-wrap:anywhere}
 .dbhm-badge{flex:none;align-self:center;padding:1px 5px;border:1px solid var(--dbhp-line);border-radius:3px;color:var(--dbhp-dim2);font-size:9.5px;line-height:1.4;white-space:nowrap}
 .dbhm-empty{margin:8px 8px 10px;padding:16px 12px;border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);color:var(--dbhp-dim2);font-size:11.5px;text-align:center}
-.dbhm-confirm{margin:8px 10px 10px;padding:11px 12px;background:var(--dbhp-well-deep);border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);box-shadow:inset 0 2px 6px -4px rgba(72,60,45,.4)}
+.dbhm-confirm{margin:8px 10px 10px;padding:11px 12px;background:var(--dbhp-well-deep);border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);box-shadow:inset 0 2px 6px -4px rgba(60,60,70,.4)}
 .dbhm-confirm-title{margin:0;font-size:12.5px;font-weight:600;line-height:1.4}
 .dbhm-confirm-desc{margin:5px 0 0;font-size:11.5px;line-height:1.6;color:var(--dbhp-dim);overflow-wrap:anywhere}
 .dbhm-ack{display:flex;align-items:flex-start;gap:7px;margin-top:9px;font-size:11px;line-height:1.5;color:var(--dbhp-fg-2);cursor:pointer}
@@ -1762,6 +1802,10 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       const state = {
         open: false,
         command: '',
+        /* v1.1：true = 一级目录（左下角按钮进来的），false = 某条命令的参数菜单 */
+        root: false,
+        /* v1.1：这次是**从一级目录点进来的** ⇒ 第二级要给"返回"，不是"关闭" */
+        fromRoot: false,
         sessionId: '',
         /* 岗位通道：hub 按钮带过来的岗位键（`项目:岗位`）。以前只打日志、从不参与动作，
            于是所有动作都退化成会话级；现在它跟着 menu / run 一起发给后端。 */
@@ -1794,9 +1838,21 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       let footEl = null
       let statusEl = null
       let doneBtn = null
+      let backBtn = null
       let mounted = false
 
       function ensureStyle() {
+        /* v1.2：除了建/覆写自己的节点，还要**清掉同前缀的旧版本节点**（-css / -css-v11 …）。
+           否则热更新后新旧两套 CSS 同时在 DOM 里，谁后加载谁赢——这正是
+           "配色没对上"的一个可能来源。清完再写，保证页面里只有一套。 */
+        try {
+          const stale = document.querySelectorAll('style[id^="dsh-domain-bridge-command-menu-css"]')
+          stale.forEach((old) => {
+            if (old && old.id !== MENU_STYLE_ID && old.parentNode) old.parentNode.removeChild(old)
+          })
+        } catch {
+          /* 清理失败不影响接下来的注入 */
+        }
         let node = document.getElementById(MENU_STYLE_ID)
         if (!node) {
           node = document.createElement('style')
@@ -1844,12 +1900,19 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         headText.append(title, subEl)
 
         const headActions = el('div', 'dbhm-head-actions')
+        /* v1.1：从一级目录进来的二级菜单，头部给"返回"（回一级目录），不是关闭 */
+        backBtn = el('button', 'dbhm-x dbhm-back', '‹')
+        backBtn.type = 'button'
+        backBtn.title = '返回体系操作'
+        backBtn.setAttribute('aria-label', '返回体系操作')
+        backBtn.dataset.act = 'back'
+        backBtn.hidden = true
         const closeBtn = el('button', 'dbhm-x', '×')
         closeBtn.type = 'button'
         closeBtn.title = '关闭命令菜单'
         closeBtn.setAttribute('aria-label', '关闭命令菜单')
         closeBtn.dataset.act = 'close'
-        headActions.append(closeBtn)
+        headActions.append(backBtn, closeBtn)
         head.append(headText, headActions)
 
         const searchBar = el('div', 'dbhm-search')
@@ -1891,10 +1954,18 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
 
       /* ── 打开 / 关闭 ─────────────────────────────────────── */
 
-      function open(command, sessionId, key) {
-        if (!mounted || !command || !sessionId) return false
+      function open(command, sessionId, key, extra) {
+        /* v1.1（2026-11-05 快捷菜单）：`command` 可以是空串 —— 那是**一级目录**模式。
+           左下角按钮直接开它，不用先打斜杠；同时也让"斜杠 → 菜单"和"按钮 → 菜单"
+           变成同一份实现（用户要的"两者本质是一回事"）。
+           `extra.fromRoot = true` 表示这次是从一级目录点进来的，二级要给"返回"。 */
+        const isRoot = !command
+        if (!mounted || !sessionId) return false
+        const cameFromRoot = Boolean(extra && extra.fromRoot)
         state.open = true
-        state.command = String(command)
+        state.command = String(command || '')
+        state.root = isRoot
+        state.fromRoot = cameFromRoot && !isRoot
         state.sessionId = String(sessionId)
         state.key = String(key || '')
         state.options = []
@@ -1910,10 +1981,11 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         state.seq += 1
         const seq = state.seq
 
-        const meta = labelOf(state.command)
-        titleEl.textContent = `/${state.command}`
+        const meta = isRoot ? { cn: '体系操作', hint: '按你要动的东西分类；点一条进去选具体目标' } : labelOf(state.command)
+        titleEl.textContent = isRoot ? '体系' : `/${state.command}`
         cnEl.textContent = meta.cn
         subEl.textContent = meta.hint || '点一行执行，不用背语法'
+        if (backBtn) backBtn.hidden = !state.fromRoot
         searchEl.value = ''
         searchEl.disabled = true
         statusEl.hidden = true
@@ -1929,7 +2001,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
 
         const trace = `cm${Date.now().toString(36).slice(-4)}${seq}`
         card.dataset.trace = trace
-        log(`[入口] trace=${trace} 打开命令菜单 /${state.command} session=${state.sessionId} key=${state.key || '-'}`)
+        log(`[入口] trace=${trace} 打开${isRoot ? '快捷菜单（一级目录）' : `命令菜单 /${state.command}`} session=${state.sessionId} key=${state.key || '-'}`)
         void fetchOptions(trace, seq)
         return true
       }
@@ -1975,7 +2047,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           searchEl.disabled = false
           renderList()
           if (typeof searchEl.focus === 'function') searchEl.focus({ preventScroll: true })
-          log(`[结果] trace=${trace} 选项就绪 /${state.command}：${state.options.length} 行`)
+          log(`[结果] trace=${trace} 选项就绪 ${state.root ? '(一级目录)' : '/' + state.command}：${state.options.length} 行`)
         } catch (error) {
           if (!state.open || seq !== state.seq) return
           state.loading = false
@@ -2001,14 +2073,36 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         errorEl.append(retry)
       }
 
+      /**
+       * 当前该显示哪些行，**已经排成"屏幕上看到的顺序"**。
+       *
+       * ★ v1.2.1（2026-11-05 真机修复）★ 这里必须和 `groupsOf()` 用同一个顺序。
+       * 以前它原样返回接口顺序，而渲染时按 group 重排 ⇒ 两个后果：
+       *   ① 点行错位（`pick` 用本数组下标取选项 ⇒ 点「开新岗位」跑了 `/newpost`）；
+       *   ② ↑↓ 游标按数组走、视觉按分组走 ⇒ 光标上下跳。
+       * 现在唯一真值 = 本函数的输出顺序，渲染只负责分组画壳，不再重排。
+       * 分组顺序 = 该 group **第一次出现**的位置（稳定，不按名字字母序，避免菜单自己重排）。
+       */
       function filtered() {
         const query = state.filter.trim().toLowerCase()
-        if (!query) return state.options
-        return state.options.filter((row) =>
-          `${(row && row.label) || ''} ${(row && row.detail) || ''} ${(row && row.id) || ''}`
-            .toLowerCase()
-            .includes(query),
-        )
+        const matched = query
+          ? state.options.filter((row) =>
+              `${(row && row.label) || ''} ${(row && row.detail) || ''} ${(row && row.id) || ''}`
+                .toLowerCase()
+                .includes(query),
+            )
+          : state.options.slice()
+        const rank = new Map()
+        for (const row of matched) {
+          const name = row && row.group && row.group.name ? String(row.group.name) : ''
+          if (!rank.has(name)) rank.set(name, rank.size)
+        }
+        /* Array.prototype.sort 在 V8 上稳定 ⇒ 同一 group 内保持接口给的原始顺序 */
+        return matched.sort((a, b) => {
+          const na = a && a.group && a.group.name ? String(a.group.name) : ''
+          const nb = b && b.group && b.group.name ? String(b.group.name) : ''
+          return (rank.get(na) ?? 0) - (rank.get(nb) ?? 0)
+        })
       }
 
       function groupsOf(rows) {
@@ -2053,22 +2147,34 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         if (state.active > rows.length - 1) state.active = rows.length - 1
         if (state.active < 0) state.active = 0
 
-        let cursor = 0
         for (const group of groupsOf(rows)) {
           const wrap = el('div', 'dbhm-group')
           if (group.label) wrap.append(el('div', 'dbhm-group-head', group.label))
           for (const row of group.rows) {
-            const at = cursor
-            cursor += 1
+            /* 行号取**过滤后数组里的真实下标**。`filtered()` 已经排成屏幕顺序，`groupsOf()`
+               只是把连续的同组行包成一个壳（不重排），所以 indexOf 与视觉顺序一致。
+               以后改 `filtered()` 的排序规则时，这里不用再动。 */
+            const at = rows.indexOf(row)
             const id = row && row.id != null ? String(row.id) : ''
             const isCurrent = row && row.active === true
+            /* v1.2（对齐样稿）：三类行视觉分开
+                 · action:false      → is-info，只读信息，不可点
+                 · enter:true        → is-enter，点它进下一级（右侧给个 ‹ 提示位）
+                 其余                → 真动作 */
+            const isInfo = row && row.action === false
+            const isEnter = row && row.enter === true
             const button = el(
               'button',
-              'dbhm-row' + (isCurrent ? ' is-current' : '') + (at === state.active ? ' is-active' : ''),
+              'dbhm-row'
+                + (isCurrent ? ' is-current' : '')
+                + (isInfo ? ' is-info' : '')
+                + (isEnter ? ' is-enter' : '')
+                + (at === state.active ? ' is-active' : ''),
             )
             button.type = 'button'
             button.dataset.act = 'pick'
             button.dataset.index = String(at)
+            if (isInfo) button.setAttribute('aria-disabled', 'true')
             if (isCurrent) button.setAttribute('aria-current', 'true')
             const mark = el('span', 'dbhm-mark', isCurrent ? '✓' : '')
             mark.setAttribute('aria-hidden', 'true')
@@ -2076,7 +2182,10 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
             text.append(el('span', 'dbhm-row-label', (row && row.label) || id || '（未命名选项）'))
             if (row && row.detail) text.append(el('span', 'dbhm-row-detail', row.detail))
             button.append(mark, text)
+            /* 右侧徽标：enter 行显示它有几项（"9 项"），比空白好读 */
             if (row && row.badge) button.append(el('span', 'dbhm-badge', row.badge))
+            else if (isEnter && Number.isFinite(row.count)) button.append(el('span', 'dbhm-badge', `${row.count} 项`))
+            else if (isEnter) button.append(el('span', 'dbhm-badge', '进'))
             wrap.append(button)
           }
           listEl.append(wrap)
@@ -2189,6 +2298,11 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           close()
           return
         }
+        /* v1.1：从二级回一级目录（不是关闭整个菜单） */
+        if (act === 'back') {
+          open('', state.sessionId, '')
+          return
+        }
         if (act === 'retry') {
           state.seq += 1
           state.loading = true
@@ -2226,6 +2340,22 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           const rows = filtered()
           const option = rows[Number.isFinite(index) ? index : state.active]
           if (!option || state.submitting) return
+          /* v1.1：一级目录里的行是**"进下一级"**，不是执行。
+             `enter:true` 由后端给（它知道这行是命令入口还是真动作），前端不猜。 */
+          if (option.enter === true && option.id) {
+            const nextCmd = String(option.id)
+            log(`[分支] trace=${card.dataset.trace || '-'} 一级目录 → 进入 /${nextCmd}`)
+            open(nextCmd, state.sessionId, '', { fromRoot: true })
+            return
+          }
+          /* 不可执行的行（只读信息 / 提示）：点了只给一句，不发命令 */
+          if (option.action === false) {
+            state.receipt = (option.detail || option.label || '') + '　（这一行是说明，不是动作）'
+            statusEl.hidden = false
+            statusEl.className = 'dbhm-status'
+            statusEl.textContent = state.receipt
+            return
+          }
           if (option.confirmation) {
             state.active = Number.isFinite(index) ? index : state.active
             renderConfirm(option)
@@ -2239,7 +2369,16 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       function move(delta) {
         const rows = filtered()
         if (!rows.length) return
-        state.active = (state.active + delta + rows.length) % rows.length
+        /* v1.2：游标跳过"不可执行"的行（只读信息）。
+           停在它们身上按 Enter 什么也不会发生，与其让人对着死行按，不如直接跳过。
+           但如果整页都是死行（例如「账本里没有空岗」），退回普通循环，别把游标卡死。 */
+        const dead = (row) => row && row.action === false
+        let next = state.active
+        for (let n = 0; n < rows.length; n += 1) {
+          next = (next + delta + rows.length) % rows.length
+          if (!dead(rows[next])) break
+        }
+        state.active = next
         renderList()
         const current = listEl.querySelector('.dbhm-row.is-active')
         if (current && typeof current.scrollIntoView === 'function') current.scrollIntoView({ block: 'nearest' })
@@ -2425,11 +2564,14 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         /**
          * 打开命令菜单。返回 {ok:true, queued?} 或 {ok:false, reason}——
          * hub 要靠这个返回值决定回执写「已呼出」还是「没呼出+原因」，不许再猜。
+         *
+         * `command` 传空串 ＝ 打开**一级目录**（快捷菜单本体，v1.1）。
          */
         function openMenu(command, sessionId, key) {
+          const isRoot = !command
           if (!sessionId) {
-            console.warn('[dsh-domain-bridge] 命令菜单 /' + command + '：拿不到当前会话 id，无法打开')
-            return { ok: false, reason: '缺少目标会话（命令菜单要指定一条会话）' }
+            console.warn(`[dsh-domain-bridge] ${isRoot ? '快捷菜单' : '命令菜单 /' + command}：拿不到当前会话 id，无法打开`)
+            return { ok: false, reason: '缺少目标会话（菜单要指定一条会话）' }
           }
           if (overlay.menu) {
             try {
@@ -2823,6 +2965,91 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
             )
           } catch (error) {
             console.warn('[dsh-domain-bridge] 工作台面板挂载失败：', error)
+          }
+        })
+
+        /* ══════════════════════════════════════════════════════════════════════
+           v1.1（2026-11-05）：输入栏左下角的**体系快捷菜单按钮**
+           ──────────────────────────────────────────────────────────────────────
+           用户口径：这个按钮 = 呼出快捷菜单，**执行主体是体系、不是会话**；
+           文本框里敲斜杠呼出的二级菜单本质上也是它——两者是同一个面板的两个入口。
+
+           挂载点用宿主官方槽位 `conversation.input.left`（"composer 工具行左侧的紧凑控件"），
+           槽位自带 `sessionId` 标准属性，不用自己去猜当前会话。
+           ══════════════════════════════════════════════════════════════════════ */
+        ctx.inject(['slots'], (qctx) => {
+          const qslots = qctx.get('slots')
+          if (!qslots || typeof qslots.inject !== 'function' || typeof qslots.register !== 'function') {
+            console.warn('[dsh-domain-bridge] slots 服务不可用 ⇒ 不挂快捷菜单按钮')
+            return
+          }
+          if (!react || typeof react.createElement !== 'function') {
+            console.warn('[dsh-domain-bridge] React 不可用 ⇒ 不挂快捷菜单按钮')
+            return
+          }
+
+          const QUICK_ID = 'domain-bridge-quick-menu'
+
+          /* 三横线图标（与 hub 的"体系"图标区分开：那个是柱子，这个是菜单） */
+          function QuickIcon() {
+            const stroke = { stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', fill: 'none' }
+            return react.createElement(
+              'svg',
+              { width: 16, height: 16, viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+              react.createElement('path', { d: 'M3.2 4.4h9.6', ...stroke }),
+              react.createElement('path', { d: 'M3.2 8h9.6', ...stroke }),
+              react.createElement('path', { d: 'M3.2 11.6h9.6', ...stroke }),
+            )
+          }
+
+          function QuickButton(props) {
+            const sid = props && props.sessionId ? String(props.sessionId) : ''
+            return react.createElement(
+              'button',
+              {
+                type: 'button',
+                'data-db-quick-menu': '1',
+                'aria-label': '体系快捷菜单',
+                'aria-haspopup': 'dialog',
+                title: '体系快捷菜单：开岗 / 认领 / 换届 / 退役 / 初始化',
+                onClick: (event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const res = openMenu('', sid)
+                  if (!res || res.ok !== true) {
+                    console.warn('[dsh-domain-bridge][quick-menu] 没能打开：', res && res.reason)
+                  }
+                },
+                style: {
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 28,
+                  height: 28,
+                  padding: 0,
+                  background: 'none',
+                  border: 0,
+                  borderRadius: 6,
+                  color: 'inherit',
+                  cursor: 'pointer',
+                  opacity: 0.72,
+                },
+              },
+              react.createElement(QuickIcon),
+            )
+          }
+
+          try {
+            qctx.effect(
+              () =>
+                qslots.inject('conversation.input.left', () =>
+                  qslots.register({ name: 'conversation.input.left', id: QUICK_ID, order: 5 }, QuickButton),
+                ),
+              'domain-bridge: quick menu button',
+            )
+            console.log('[dsh-domain-bridge] 快捷菜单按钮已挂到 conversation.input.left')
+          } catch (error) {
+            console.warn('[dsh-domain-bridge] 快捷菜单按钮挂载失败：', error)
           }
         })
       },

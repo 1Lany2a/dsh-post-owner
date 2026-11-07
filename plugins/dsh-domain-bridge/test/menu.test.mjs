@@ -454,4 +454,134 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(wizard.defaultLayer.layer === 'domain', '默认层级按账本层级走（这里是岗位层）')
 }
 
+// 14. v1.4（2026-11-07）快捷菜单一级目录 + `action` 字段 + `/post` 分支补齐
+//   钉死四件事，都是这一版**新增的契约**：
+//     ① `command` 为空 ⇒ 返回一级目录（不能是 unknown-command）；
+//     ② 每行都有布尔 `action`，能区分"只读信息"和"真能点的动作"；
+//     ③ 一级目录每行带 `enter:true`（点它＝进下一级，不是执行）；
+//     ④ 以前回 unknown-command 的 `/post` 现在也有菜单面（全只读，因为岗位名还不存在）。
+//
+//   背景：这套快捷菜单（一级目录 + 底部按钮）原先只在主干的未提交工作区里，
+//   内核解耦分支上一直没有 ⇒ 隔离实例里"没有快捷菜单"。这条用例是并进来时补的护栏。
+{
+  const quickStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-menu-quick-'))
+  const seed = (posts) => {
+    const book = { schemaVersion: 2, updatedAt: new Date().toISOString(), seq: {}, posts: {} }
+    for (const [key, row] of Object.entries(posts)) {
+      const [project, name] = key.split(':')
+      book.posts[key] = {
+        postId: key,
+        name,
+        layer: name === 'system' ? 'system' : name === 'main' ? 'project' : 'domain',
+        project,
+        ownerSessionId: row.ownerSessionId ?? null,
+        since: '2026-11-01T00:00:00.000Z',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        createdBy: 'session-seed',
+        revision: 1,
+        lastOperationId: null,
+        pendingHandoff: null,
+        meta: {},
+        history: [],
+        terminatedAt: null,
+        terminatedBy: null,
+        terminateNote: null,
+      }
+    }
+    fs.writeFileSync(path.join(quickStateDir, 'posts.json'), JSON.stringify(book, null, 2) + '\n', 'utf8')
+    return { config: { domainsFile, stateDir: quickStateDir }, commandDefs: [] }
+  }
+
+  const quickDeps = seed({
+    'demo:main': { ownerSessionId: sessionId },
+    'demo:free': {}, // 空岗
+    'demo:taken': { ownerSessionId: 'session-other0002' },
+  })
+
+  try {
+    // ① 一级目录
+    const rootMenu = buildMenuOptions(ctx, quickDeps, { command: '', sessionId, cwd })
+    ok(rootMenu.ok === true, `14-1 空 command 必须返回一级目录，不能是 unknown-command（实际 ${rootMenu.error || 'ok'}）`)
+    ok(rootMenu.level === 'root', '14-2 一级目录要带 level:root（客户端靠它区分目录与参数菜单）')
+    ok(rootMenu.options.length >= 5, `14-3 一级目录至少列出 5 条有菜单分支的命令（实际 ${rootMenu.options.length}）`)
+    ok(
+      rootMenu.options.every((o) => o.enter === true && o.action === true && o.id),
+      '14-4 一级目录每行都要 enter:true + action:true + 非空 id（id 是命令名，点它＝进下一级）',
+    )
+    ok(
+      rootMenu.options.every((o) => o.group && typeof o.group.label === 'string'),
+      '14-5 一级目录每行都要有分组标题',
+    )
+    ok(
+      rootMenu.options.every((o) => Number.isInteger(o.count) && o.count >= 0),
+      '14-6 一级目录每行都要带 count（客户端拿它显示"几项"）',
+    )
+    const rootIds = rootMenu.options.map((o) => o.id)
+    ok(
+      rootIds.includes('post') && rootIds.includes('deretire') && rootIds.includes('release'),
+      `14-7 有菜单分支的命令都要出现在目录里（实际 ${rootIds.join('/')}）`,
+    )
+    // 目录**不许**藏 unterminated 的幽灵项：每条 id 必须真能进下一级（不是拍脑袋写死的清单）
+    const notActuallyBuilt = rootIds.filter((id) => {
+      const probe = buildMenuOptions(ctx, quickDeps, { command: id, sessionId, cwd })
+      return !probe || probe.ok !== true
+    })
+    ok(notActuallyBuilt.length === 0, `14-8 目录里的每条命令都必须真有菜单分支（这些没有：${notActuallyBuilt.join('/') || '无'}）`)
+
+    // ② action 字段：只读行必须 action:false（不能被当成可点）
+    const releaseNone = buildMenuOptions(ctx, quickDeps, { command: 'release', sessionId: 'session-nobody0002', cwd })
+    ok(
+      releaseNone.options.length === 1 && releaseNone.options[0].action === false,
+      '14-9 「没有可交出的岗位」是纯提示行 ⇒ action 必须 false（不能让人以为点得动）',
+    )
+    const retireMenu = buildMenuOptions(ctx, quickDeps, { command: 'retire', sessionId, cwd })
+    ok(
+      retireMenu.options[0].id === '' && retireMenu.options[0].action === true,
+      '14-10 「退役当前会话」id 空但**有动作** ⇒ action 必须 true（这正是加这个字段的原因）',
+    )
+    const initMenu = buildMenuOptions(ctx, quickDeps, { command: 'initialize', sessionId, cwd })
+    ok(
+      initMenu.options.filter((o) => o.id === '').every((o) => o.action === true),
+      '14-11 「补全骨架」是裸命令（id 空）但真有动作 ⇒ action 必须 true',
+    )
+
+    // ③ 空岗提示行：三种场景都必须 action:false（跳过它们，游标不该停在死行上）
+    for (const command of ['newpost', 'unpost', 'deretire']) {
+      const menu = buildMenuOptions(ctx, quickDeps, { command, sessionId, cwd })
+      const hint = menu.options.find((o) => o.id === '')
+      if (hint) ok(hint.action === false, `14-12 ${command} 的提示行必须是 action:false（实际 ${hint.action}）`)
+    }
+
+    // ④ `/post` 分支：不再 unknown-command，且**全只读**（岗位名还不存在，塞可执行 id 就是死入口）
+    const postMenu = buildMenuOptions(ctx, quickDeps, { command: 'post', sessionId, cwd })
+    ok(postMenu.ok === true, '14-13 /post 现在必须有菜单分支（以前 unknown-command）')
+    ok(postMenu.options.length > 0, '14-14 /post 至少给一条"怎么用"的说明行')
+    ok(
+      postMenu.options.every((o) => o.action === false && o.id === ''),
+      '14-15 /post 每一行都必须 action:false 且 id 空：菜单给不出岗位名，给个能点的 id 只会点了必错',
+    )
+    ok(
+      postMenu.options.some((o) => String(o.label).includes('demo')),
+      '14-16 /post 要把账本里已有的项目列出来（省得打字前先查一遍）',
+    )
+  } finally {
+    fs.rmSync(quickStateDir, { recursive: true, force: true })
+  }
+
+  // 账本读不懂时不能把整个菜单炸掉：一级目录与 /post 都要能出来
+  const brokenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-menu-broken-'))
+  fs.writeFileSync(path.join(brokenDir, 'posts.json'), '{not json', 'utf8')
+  const brokenDeps = { config: { domainsFile, stateDir: brokenDir }, commandDefs: [] }
+  try {
+    const brokenRoot = buildMenuOptions(ctx, brokenDeps, { command: '', sessionId, cwd })
+    ok(brokenRoot.ok === true && Array.isArray(brokenRoot.options), '14-17 账本坏了，一级目录也要能出来（菜单不该跟着崩）')
+    const brokenPost = buildMenuOptions(ctx, brokenDeps, { command: 'post', sessionId, cwd })
+    ok(brokenPost.ok === true, '14-18 账本坏了，/post 也要回 ok 的空态，而不是抛错')
+    const brokenNewpost = buildMenuOptions(ctx, brokenDeps, { command: 'newpost', sessionId, cwd })
+    ok(brokenNewpost.ok === true, '14-19 账本坏了，/newpost 也要回 ok 的空态')
+  } finally {
+    fs.rmSync(brokenDir, { recursive: true, force: true })
+  }
+}
+
 console.log(`[menu] 用例 ${passed} 条全部通过`)

@@ -351,7 +351,11 @@ async function claimViaPrimitive(deps, { name, project }, agent) {
 /** 1.0：从 posts.json 读某会话**当前持有**的活跃岗位（旧账 ownedDomains 已不适用）。 */
 function ownedPostsInBook(deps, sessionId) {
   try {
-    const stateDir = (deps.config && deps.config.stateDir) || ''
+    // ⚠️ 必须过 `stateRoot()`：部署配置里 `stateDir` 通常是**空串**（默认值由 `stateRoot` 补成
+    // `<home>/state`）。原语写盘走的是 stateRoot 解析后的目录，这里若拿裸 config.stateDir，
+    // 空串会让本函数直接 return [] ⇒ 账本明明有行、命令却说"你没有岗位"。
+    // 这是本轮真机模拟抓到的缺陷（开岗成功、/unpost 却说"账本里没有岗位"）。
+    const stateDir = stateRoot(deps && deps.config ? deps.config.stateDir : '')
     if (!stateDir) return []
     const file = path.join(stateDir, 'posts.json')
     if (!fs.existsSync(file)) return []
@@ -375,7 +379,9 @@ function findActivePostByKey(deps, key) {
   try {
     const raw = String(key || '').trim()
     if (!raw) return null
-    const stateDir = (deps.config && deps.config.stateDir) || ''
+    // ⚠️ 同 ownedPostsInBook：必须过 `stateRoot()`，否则部署配置里 stateDir 为空串时
+    // 这里会把"账本里有这个岗"误判成"没有"，命令层随即回绝（真机已踩）。
+    const stateDir = stateRoot(deps && deps.config ? deps.config.stateDir : '')
     if (!stateDir) return null
     const file = path.join(stateDir, 'posts.json')
     if (!fs.existsSync(file)) return null

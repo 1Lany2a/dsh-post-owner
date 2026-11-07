@@ -393,6 +393,55 @@ await kase('D2', '/retire 不再写旧账 domains.json（旧账剥离：第四�
   assert.equal(fs.readFileSync(domainsFile, 'utf8'), before, '退役不许再写旧账：domains.json 必须一个字节都不变')
 })
 
+await kase('D3', 'config.stateDir 为空串时，命令层读账本必须过 stateRoot（否则误判「账本里没有岗位」）', async () => {
+  // 真机模拟抓到的缺陷（2026-11-07）：
+  //   部署配置里 `stateDir` 通常是**空串**，实际目录由 `stateRoot()` 补成 `<home>/state`。
+  //   原语写盘走 stateRoot 解析后的目录，命令层却有函数拿裸 `config.stateDir` 拼路径 ⇒
+  //   空串时直接 return null/[] ⇒ 账本明明有行，命令回「账本里没有岗位」。
+  //   真机表现：/post 开岗成功、账本里就有那一行，紧接着 /unpost 却说"没有这个岗位"。
+  //
+  // 判据：**不传 stateDir**（留空串），账本放到 DSH_DOMAIN_BRIDGE_HOME 默认的 state 目录。
+  //   修复前：/newpost、/unpost 都会说"账本里没有岗位"；
+  //   修复后：它们必须认出这个岗（这里是"已经有负责人"这条更靠后的判据）。
+  const homeState = path.join(process.env.DSH_DOMAIN_BRIDGE_HOME, 'state')
+  fs.mkdirSync(homeState, { recursive: true })
+  seed(homeState, {
+    // 操作者先得是主会话（否则会先撞权限闸，测不到"读账本"这条判据）
+    'p:system': {
+      postId: 'p:system',
+      ...postShape({ name: 'system', layer: 'system', project: 'p', ownerSessionId: 'session-d3-actor', since: '2026-11-01T00:00:00.000Z' }),
+    },
+    'p:asr': {
+      postId: 'p:asr',
+      ...postShape({ ownerSessionId: 'session-d3-owner', since: '2026-11-01T00:00:00.000Z' }),
+    },
+  })
+  const ctx = { tools: { register() {} } }
+  // ⚠️ 故意不给 stateDir（部署配置的真实形态就是空串/缺键）
+  const config = { domainsFile: path.join(homeState, 'domains.json') }
+  const primitives = buildPostOwnerTools(ctx, config)
+  const defs = buildCommandDefs(ctx, { config, defs: {}, primitives })
+  const inv = invFor(homeState)
+
+  const newpostOut = textOf(await defs.find((d) => d.name === 'newpost').handler(inv('p:asr', 'session-d3-actor')))
+  assert.ok(
+    !newpostOut.includes('账本里没有岗位'),
+    `/newpost 不许在 stateDir 为空串时误判"账本里没有岗位"\n回执：${newpostOut.slice(0, 300)}`,
+  )
+
+  // /unpost 是这条缺陷**最直接的证据**：它必须先按 key 找到那一行（resolvePostIdByKey）、
+  // 再交给 terminate。修复前这里回「账本里没有岗位」；修复后必须认出它、并如实说"还有负责人"。
+  const unpostOut = textOf(await defs.find((d) => d.name === 'unpost').handler(inv('p:asr', 'session-d3-actor')))
+  assert.ok(
+    !unpostOut.includes('账本里没有岗位'),
+    `/unpost 不许在 stateDir 为空串时误判"账本里没有岗位"\n回执：${unpostOut.slice(0, 300)}`,
+  )
+  assert.ok(
+    unpostOut.includes('负责人') || unpostOut.includes('post-staffed'),
+    `/unpost 应当认出这个岗**有负责人**（说明它真的读到了账本那一行）\n回执：${unpostOut.slice(0, 300)}`,
+  )
+})
+
 if (process.env.KEEP_TMP !== '1') {
   try {
     fs.rmSync(ROOT, { recursive: true, force: true })
