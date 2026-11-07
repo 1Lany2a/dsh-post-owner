@@ -225,8 +225,16 @@ try {
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean)
-        .map((l) => l.split('|')[0].trim().replace(/^plugins\/dsh-domain-bridge\/lib\/core\//, ''))
-        // git 的汇总行（"14 files changed, ..."）没有 '|'，要排除掉
+        .map((l) => l.split('|')[0].trim())
+        // ⚠️ git 会把**过长的公共前缀缩成 `.../`**（`.../dsh-domain-bridge/lib/core/x.js`）。
+        // 以前只 replace 完整前缀 `plugins/dsh-domain-bridge/lib/core/`，于是缩写过的行一条都剥不掉
+        // ⇒ 白名单里明明有的文件被判成"白名单外"。这个坑在多改几个文件后必然踩到
+        // （git 按路径长度决定缩不缩写），所以不再假设前缀长什么样，直接从 `lib/core/` 之后切。
+        .map((n) => {
+          const at = n.indexOf('lib/core/')
+          return at >= 0 ? n.slice(at + 'lib/core/'.length) : n
+        })
+        // git 的汇总行（"15 files changed, ..."）没有 '|'，靠扩展名兜底滤掉
         .filter((n) => /\.[a-z]+$/.test(n))
       const illegal = touched.filter(
         (n) => !KNOWN_REMOVED_CORE.has(n) && !KNOWN_EDITED_CORE.has(n) && !KNOWN_NEW_CORE[n],

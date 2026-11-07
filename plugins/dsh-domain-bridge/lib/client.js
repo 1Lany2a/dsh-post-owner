@@ -28,11 +28,25 @@ window.__ModuleLoader__.load({
   factory(require) {
     const PREFIX = '/api/dsh-domain-bridge'
 
+    /**
+     * 快捷菜单覆盖的命令（v1.3 2026-11-07：4 条 → 8 条）。
+     *
+     * 为什么以前只有四条：那是最早一批"需要多级选择"的命令。但 `/release` `/newpost`
+     * `/unpost` `/deretire` 后来都有了后端菜单分支（buildMenuOptions 里能算出真实选项），
+     * 前端却一直没挂上去 ⇒ 这四条只能手打，点击式入口里等于不存在。
+     *
+     * **`/post` 刻意不在这一列**：它要一个"还不存在的岗位名"，菜单无从选择。
+     * 它走"直接执行"（hub 带 input 调 /run），硬塞进菜单只会让每次点击都回用法错误。
+     */
     const SPECS = [
       { name: 'register' },
       { name: 'initialize' },
       { name: 'handoff' },
       { name: 'retire' },
+      { name: 'release' },
+      { name: 'newpost' },
+      { name: 'unpost' },
+      { name: 'deretire' },
     ]
 
     async function post(path, payload) {

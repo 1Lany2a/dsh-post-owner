@@ -97,12 +97,84 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 
 // 2b. v0.8.5（菜单 A）：所有行都要带分组标题，且除「新岗位」那条提示外都是可直接执行的动作
 {
-  // 1.0：只剩这五条命令有菜单面（post / newpost / unpost / deretire 走「直接执行」，不弹菜单）。
-  for (const command of ['register', 'initialize', 'handoff', 'retire', 'release']) {
+  // v1.3（2026-11-07 快捷菜单适配）：菜单面从五条扩到**八条**。
+  // 新补的三条（newpost / unpost / deretire）形状都是"拿一个已存在的岗位键当唯一参数"，
+  // 所以菜单能完整覆盖：每行 id 就是岗位键，/run 原样拼成 `/<命令> <岗位键>`。
+  // **/post 仍然不在这一列**：它要一个"还不存在的岗位名"，菜单无从选择（见 menu.js 的同名注释）。
+  for (const command of ['register', 'initialize', 'handoff', 'retire', 'release', 'newpost', 'unpost', 'deretire']) {
     const out = buildMenuOptions(ctx, deps, { command, sessionId, cwd })
     ok(out.ok === true, `${command} 菜单应成功`)
     ok(out.options.length > 0, `${command} 菜单不能为空`)
     ok(out.options.every((o) => o.group && typeof o.group.label === 'string'), `${command} 每一行都要有分组标题`)
+  }
+}
+
+// 2c. v1.3：三条新菜单面的**判据**必须与命令层一致（列出来的每一行都得真能执行）
+{
+  // 建一本独立账本，用完删掉——不许污染上面那份夹具。
+  const setupBook = (rows) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-menu2c-'))
+    const book = { schemaVersion: 2, updatedAt: new Date().toISOString(), seq: {}, posts: {} }
+    rows.forEach((row, index) => {
+      const id = `${row.project}:p${index + 1}`
+      book.posts[id] = {
+        postId: id,
+        name: row.name,
+        layer: 'domain',
+        project: row.project,
+        ownerSessionId: row.ownerSessionId || null,
+        since: null,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        createdBy: 'session-seed',
+        revision: 0,
+        lastOperationId: null,
+        pendingHandoff: null,
+        meta: {},
+        history: [],
+        terminatedAt: null,
+        terminatedBy: null,
+        terminateNote: null,
+      }
+    })
+    fs.writeFileSync(path.join(dir, 'posts.json'), JSON.stringify(book, null, 2) + '\n', 'utf8')
+    return { dir, deps2: { config: { domainsFile, stateDir: dir }, commandDefs: [] } }
+  }
+
+  const mixed = setupBook([
+    { project: 'demo', name: 'docs' }, // 空岗
+    { project: 'demo', name: 'ui', ownerSessionId: 'session-other0001' }, // 有人在任
+  ])
+  try {
+    const np = buildMenuOptions(ctx, mixed.deps2, { command: 'newpost', sessionId, cwd })
+    ok(np.ok === true, '2c-1 newpost 菜单应成功')
+    ok(np.options.some((o) => o.id === 'demo:docs'), '2c-2 newpost 要列出空岗 demo:docs')
+    ok(!np.options.some((o) => o.id === 'demo:ui'), '2c-3 newpost 不许列出有人持有的岗位')
+    ok(np.options.every((o) => o.group && typeof o.group.label === 'string'), '2c-4 newpost 每行都要有分组标题')
+
+    const up = buildMenuOptions(ctx, mixed.deps2, { command: 'unpost', sessionId, cwd })
+    ok(up.options.some((o) => o.id === 'demo:docs'), '2c-5 unpost 要列出空岗')
+    ok(!up.options.some((o) => o.id === 'demo:ui'), '2c-6 unpost 不许列出有人持有的岗位')
+    ok(up.options.every((o) => o.confirmation), '2c-7 unpost 每一行都必须带确认（不可逆动作）')
+
+    const dr = buildMenuOptions(ctx, mixed.deps2, { command: 'deretire', sessionId, cwd })
+    ok(dr.options.some((o) => o.id === 'demo:ui'), '2c-8 deretire 要列出别人持有的岗位')
+    ok(!dr.options.some((o) => o.id === 'demo:docs'), '2c-9 deretire 不许列出空岗（没人可退）')
+    ok(dr.options.every((o) => o.confirmation), '2c-10 deretire 每一行都必须带确认')
+  } finally {
+    fs.rmSync(mixed.dir, { recursive: true, force: true })
+  }
+
+  // 全空时三条都要给"没有可做的"提示行，而不是给一排点不动的假选项。
+  const empty = setupBook([])
+  try {
+    for (const command of ['newpost', 'unpost', 'deretire']) {
+      const out = buildMenuOptions(ctx, empty.deps2, { command, sessionId, cwd })
+      ok(out.ok === true, `2c-11 ${command} 空账本时菜单仍应成功`)
+      ok(out.options.length === 1, `2c-12 ${command} 空账本时只给一行提示（实际 ${out.options.length}）`)
+      ok(out.options[0].id === '', `2c-13 ${command} 提示行 id 必须为空（否则会被当成可执行项）`)
+    }
+  } finally {
+    fs.rmSync(empty.dir, { recursive: true, force: true })
   }
 }
 

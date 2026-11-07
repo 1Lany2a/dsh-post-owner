@@ -29,6 +29,8 @@ import { buildStateSnapshot } from './state.js'
 import { buildUiOpenPayload } from '../../core/ui-open.js'
 import { warn } from './tools.js'
 import { commandRetireGate } from '../../core/retire.js'
+import { activePosts, readBook } from '../../core/posts.js'
+import { stateRoot } from '../../core/shared.js'
 
 const ROUTE_PREFIX = '/api/dsh-domain-bridge'
 
@@ -125,6 +127,32 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   const identity = duties.identity
   const domains = duties.domains
   const byKey = duties.byKey
+
+  /**
+   * 账本里的**活跃岗位**（含空岗）。
+   *
+   * 为什么不能复用上面的 `duties`：`dutiesOf()` 是"谁在任"的表，**空岗天然不在里面**
+   * （没人持有的岗位没有 sessionId 可挂）。而 /newpost /unpost 的整个意义就是"对空岗做事"，
+   * 所以这两处必须直接读账本。读不懂就当没有（并 warn），绝不让菜单崩。
+   */
+  const activePostRows = (() => {
+    try {
+      const read = readBook(stateRoot(deps && deps.config ? deps.config.stateDir : ''))
+      if (!read || read.ok !== true || !read.book) return []
+      return activePosts(read.book).map((post) => ({
+        postId: post.postId,
+        key: `${post.project}:${post.name}`,
+        project: post.project,
+        name: post.name,
+        layer: post.layer,
+        sessionId: post.ownerSessionId || null,
+      }))
+    } catch (error) {
+      warn(`menu: 读活跃岗位失败（${error?.message || String(error)}）⇒ 空岗类菜单按"没有空岗"呈现`)
+      return []
+    }
+  })()
+  const vacantPosts = activePostRows.filter((row) => !row.sessionId)
 
   const group = (name, label) => ({ name, label })
   const option = (id, label, detail, extra = {}) => ({ id, label, ...(detail ? { detail } : {}), ...extra })
@@ -312,6 +340,102 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
             confirmLabel: '确认只交出这个岗位',
             cancelLabel: '取消',
             acknowledgeLabel: '我知道会话会继续在岗',
+          },
+        }),
+      ),
+    }
+  }
+
+  // ── v1.3（2026-11-07 快捷菜单适配）：下面三条以前**没有菜单面**。
+  //    指令面九条、菜单面只有五条 ⇒ `/newpost` `/unpost` `/deretire` 只能手打命令，
+  //    点击式入口里根本不存在。菜单是"同一条命令的第二个入口"，缺一条就等于用户必须背一条命令的拼写。
+  //
+  //    ⚠️ 三条的形状都是**"拿一个已存在的岗位键当唯一参数"**，所以菜单能完美覆盖：
+  //    每行的 `id` 就是岗位键，`/run` 会原样拼成 `/<命令> <岗位键>`。
+  //    **`/post` 刻意不在这里**：它要一个"还不存在的岗位名"，菜单无从选择；
+  //    给它编一排假选项只会让点击后的回执全是用法错误。它保持"直接执行"（hub 带 input 调 /run）。
+  if (command === 'newpost') {
+    const vacant = vacantPosts
+    if (!vacant.length) {
+      return {
+        ok: true,
+        options: [
+          option('', '现在没有空岗可接', '先 /post 开一个空岗，再用这条新建会话去认领它（建会话本身不记账，认领才记账）', {
+            group: group('vacant', '空岗 · 只读'),
+          }),
+        ],
+      }
+    }
+    return {
+      ok: true,
+      options: vacant.map((row) =>
+        option(row.key, `建会话并认领 ${row.key}`, '新建一条会话、把开工任务排给它，再由这条命令以你的身份代它认领这个空岗', {
+          group: group('vacant', '空岗 · 需要一条新会话'),
+          confirmation: {
+            title: `确认新开一条会话去接 ${row.key}？`,
+            description: '会新建会话并把开工任务排进去，然后代它认领这个空岗。建会话失败则什么都不动（不会留下半个状态）。',
+            confirmLabel: '确认新建并认领',
+            cancelLabel: '取消',
+            acknowledgeLabel: '我知道会多一条会话',
+          },
+        }),
+      ),
+    }
+  }
+
+  if (command === 'unpost') {
+    const vacant = vacantPosts
+    if (!vacant.length) {
+      return {
+        ok: true,
+        options: [
+          option('', '现在没有空岗可终结', '终结只对**空岗**生效；有负责人的岗位要先让它 release 成空岗', {
+            group: group('vacant', '空岗 · 只读'),
+          }),
+        ],
+      }
+    }
+    return {
+      ok: true,
+      options: vacant.map((row) =>
+        option(row.key, `终结空岗 ${row.key}`, '写墓碑：名字退出活跃集合，postId 永不复用，历史保留', {
+          group: group('vacant', '终结 · 不可撤销'),
+          confirmation: {
+            title: `确认终结 ${row.key}？`,
+            description: '终结＝墓碑。postId 不会被复用；同名要新建必须显式确认。体系主岗一律不许终结（原语层拦截）。',
+            confirmLabel: '确认终结',
+            cancelLabel: '取消',
+            acknowledgeLabel: '我知道这是不可逆的墓碑',
+          },
+        }),
+      ),
+    }
+  }
+
+  if (command === 'deretire') {
+    const mineId = String(sessionId ?? '')
+    const others = activePostRows.filter((row) => row && row.sessionId && String(row.sessionId) !== mineId)
+    if (!others.length) {
+      return {
+        ok: true,
+        options: [
+          option('', '现在没有可代退役的岗位', '代退役只对「别人持有的岗位」生效；你自己的走 /retire', {
+            group: group('others', '代退役 · 只读'),
+          }),
+        ],
+      }
+    }
+    return {
+      ok: true,
+      options: others.map((row) =>
+        option(row.key, `代退役 ${row.key}`, `现任：${shortId(row.sessionId)}；会代它交出岗位并写退役判据`, {
+          group: group('others', '代退役 · 需要覆盖权限'),
+          confirmation: {
+            title: `确认代 ${shortId(row.sessionId)} 退役 ${row.key}？`,
+            description: '代操作靠权限判定（体系主 / 同项目项目主），**没有 force**。无权限会被原语拒绝，届时不会改动任何东西。',
+            confirmLabel: '确认代退役',
+            cancelLabel: '取消',
+            acknowledgeLabel: '我知道这会影响另一个会话的任职',
           },
         }),
       ),
