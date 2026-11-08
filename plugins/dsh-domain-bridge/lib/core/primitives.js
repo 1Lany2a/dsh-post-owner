@@ -795,6 +795,29 @@ export function beginHandoff(stateDir, args = {}) {
       if (currentOwner === to) {
         return reject(CODES.SESSION_ALREADY_ASSIGNED, `目标会话 ${to} 已经是该岗位负责人`, { postId: post.postId, detail: { reason: 'same-owner' } })
       }
+      // ── 2026-11-08（用户口径）：**接任会话必须是干净的**，fail fast 在开窗口这一层就拒。
+      //
+      // 为什么交接要求目标无岗：交接传递的是**岗位及其之上的工作状态**，"接住这个岗位"这件事
+      // 只有在一个还没被别的岗位占住的会话上才成立。目标已经占着别的岗时，它再接手就成了
+      // 一个会话两个岗（公理二），或者意味着"把 A 岗的职责嫁接到 B 岗的会话上"——
+      // 两种结果都会让"这个会话现在在干什么"变得说不清。新建会话再交接正是出于这条。
+      //
+      // `handoffPost` 里一直有这条检查（换人时拒 `session-busy`），但 `beginHandoff` 没有：
+      // 于是窗口能开、卡会投给那个会话并唤醒它、界面显示"交接进行中"，
+      // 直到最后 swap 才报失败 —— 用户 2026-11-08 明确说这会造成交接混乱。
+      // 同一份数据两处口径不一致，就是漏洞本身；这里补上，判据与 handoffPost **逐字相同**。
+      const busyTarget = heldPostOf(book, to)
+      if (busyTarget.post) {
+        return reject(
+          CODES.SESSION_ALREADY_ASSIGNED,
+          `目标会话 ${to} 已经占着岗位 ${busyTarget.post.postId}；交接要求接任会话**没有岗位**（交接传递的是岗位本身），请新建一条会话再接`,
+          {
+            postId: post.postId,
+            revision: busyTarget.post.revision,
+            detail: { reason: 'session-busy', heldPostId: busyTarget.post.postId },
+          },
+        )
+      }
       const authority = authorityOf(book, actor)
       if (!coversPost(authority, post)) {
         return reject(CODES.AUTHORITY_DENIED, '发起交接窗口需要覆盖该岗位的权限（system / 同项目 project）', {

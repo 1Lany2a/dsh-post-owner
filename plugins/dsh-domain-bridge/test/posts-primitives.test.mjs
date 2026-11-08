@@ -408,7 +408,7 @@ try {
       eq(unchanged, true, 'C20 拒绝零写盘')
     }
 
-    // C21 交给一个已经占着别的岗的会话
+    // C21 交给一个已经占着别的岗的会话（换人这一步）
     const other = openPost(dir, { project: 'p', name: 'other', actorSessionId: MAIN, operationId: OPS('h-other') })
     claimPost(dir, { postId: other.postId, actorSessionId: 'session-w3', operationId: OPS('h-other-claim') })
     {
@@ -417,6 +417,32 @@ try {
       eq(result.code, R.CODES.SESSION_ALREADY_ASSIGNED, 'C22 拒绝码 SESSION_ALREADY_ASSIGNED')
       eq(result.detail.heldPostId, other.postId, 'C23 回执指出它占着哪个岗')
       eq(unchanged, true, 'C24 拒绝零写盘')
+    }
+
+    // C22b 同一个目标，**开窗口这一步也必须拒**（2026-11-08 用户口径）：
+    //   交接传递的是岗位及其之上的工作状态 ⇒ 接任会话必须是干净的。
+    //   以前只有 handoffPost 查这件事，beginHandoff 不查 ⇒ 窗口能开、卡会投给那个会话并唤醒它、
+    //   界面显示"交接进行中"，直到最后 swap 才报失败。用户原话：这会导致交接混乱。
+    {
+      const { result, unchanged } = zeroWrite(root, () =>
+        beginHandoff(dir, { postId: post.postId, toSessionId: 'session-w3', actorSessionId: MAIN, ttlMs: 60000, operationId: OPS('h-begin-busy') }),
+      )
+      eq(result.ok, false, 'C22b 开窗口时目标已有岗 ⇒ 拒绝（fail fast，不等到 swap）')
+      eq(result.code, R.CODES.SESSION_ALREADY_ASSIGNED, 'C22c 拒绝码与 handoffPost 逐字相同')
+      eq(result.detail.reason, 'session-busy', 'C22d 理由 session-busy')
+      eq(result.detail.heldPostId, other.postId, 'C22e 回执指出它占着哪个岗')
+      eq(unchanged, true, 'C22f 拒绝零写盘（窗口没被打开）')
+    }
+    // C22g 反向：干净目标的窗口照常能开（别把这条约束做成过度收紧）
+    //   ⚠️ 必须用**另一个岗位**做对照：在 `post` 上开窗口会把后面的 C25/C27 全部堵成
+    //   HANDOFF_PENDING（一个岗位同时只允许一个有效窗口）——那会让这三条用例假红。
+    {
+      const freePost = openPost(dir, { project: 'p', name: 'free', actorSessionId: MAIN, operationId: OPS('h-free') })
+      claimPost(dir, { postId: freePost.postId, actorSessionId: 'session-w8', operationId: OPS('h-free-claim') })
+      const clean = beginHandoff(dir, { postId: freePost.postId, toSessionId: 'session-clean-1', actorSessionId: MAIN, ttlMs: 60000, operationId: OPS('h-begin-clean') })
+      eq(clean.ok, true, 'C22g 目标没有岗位 ⇒ 窗口照常打开')
+      const after = readBook(root)
+      eq(after.posts[freePost.postId].pendingHandoff.to, 'session-clean-1', 'C22h 窗口目标正确')
     }
 
     // C25 前任自己交接（self-handoff）：不需要额外 authority

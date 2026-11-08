@@ -202,7 +202,13 @@ try {
       'tools-v2.js', 'wizard.js',
     ])
     // 收口波**必须**改动的纯内核文件：只许改"去掉三条宿主转发"这一件事。
-    const KNOWN_EDITED_CORE = new Set(['shared.js'])
+    //
+    // `primitives.js`（2026-11-08 用户口径）：交接要求**接任会话没有岗位**——交接传递的是
+    // 岗位及其之上的工作状态，目标已经有岗时再接手就是一个会话两个岗（违反公理二），
+    // 或意味着把 A 岗职责嫁接到 B 岗的会话上。`handoffPost` 一直拒 `session-busy`，
+    // `beginHandoff` 却没查 ⇒ 窗口能开、卡会投出去并唤醒目标、界面显示"交接进行中"，
+    // 直到最后 swap 才失败。这属于**业务规则补漏**，不是"为某个宿主开的后门"。
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true
