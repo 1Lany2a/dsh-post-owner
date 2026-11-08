@@ -1,0 +1,14 @@
+# GUI 资产（space/）不做行尾转换
+#
+# 为什么：这三份页面是「活副本 = 仓库副本 = 运行时副本」逐字节相等的产物
+# （见 space/00-本目录规矩.md）。仓库根没有 .gitattributes、全局 core.autocrlf=true，
+# 于是 git 会把 LF 存成 CRLF 再检出回来，三份就不再逐字节相等——
+# 而「三份相等」正是同步正确性的唯一判据（2026-11-08 实测踩到）。
+#
+# 所以这里显式声明：space/ 下的页面与样式**不做任何行尾转换**，原样存、原样出。
+# 代价：仓库里存的是与磁盘完全相同的字节（hub.html 是 LF、network.html 是 CRLF，
+# 两者并存，这是历史事实，不去统一——统一会让整个文件显示为「全改」）。
+plugins/dsh-domain-bridge/space/*.html -text
+plugins/dsh-domain-bridge/space/*.css -text
+plugins/dsh-domain-bridge/space/README.md -text
+plugins/dsh-domain-bridge/space/00-本目录规矩.md -text

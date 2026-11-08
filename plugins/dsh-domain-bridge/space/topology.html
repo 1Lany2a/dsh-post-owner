@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>体系-项目-域三维拓扑图 · 会话协作空间</title>
+<title>体系拓扑图 · 会话协作空间</title>
 <style>
 /* ============================================================
    会话协作空间 · 统一视觉基线
@@ -21,46 +21,46 @@
 body::after{content:"";position:fixed;inset:0;z-index:11;pointer-events:none;opacity:var(--noise-op,.05);
   background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>")}
 html[data-theme="dark"]{
-  --bg:#161a1c;--panel:#0a0b0b;--card:rgba(38,43,41,.97);
+  --bg:#0b0b0c;--panel:#08080a;--card:rgba(26,26,29,.97);
   --shadow-card:0 1px 1px rgba(0,0,0,.6),0 3px 6px -2px rgba(0,0,0,.55),0 22px 44px -24px rgba(0,0,0,1);
   --shadow-head:0 1px 0 rgba(0,0,0,.30);
-  --conn:rgba(214,228,222,.26);--tick-key:rgba(216,224,219,.50);
-  --well:rgba(20,24,23,.62);--well-hover:rgba(28,33,32,.72);
-  --slot:rgba(60,68,64,.985);--slot-main:rgba(69,78,73,.99);
-  --slot-line:rgba(216,226,222,.14);--ico:rgba(223,232,229,.64);--dash:rgba(216,226,222,.26);
-  --hair:rgba(216,226,222,.11);--hair2:rgba(216,226,222,.075);
-  --line:#242b28;--line2:#303834;
-  --fg:#d7dfe0;--dim:#879396;--dim2:#6e7c81;
-  --engrave:rgba(215,223,224,.52);--tick:rgba(216,224,219,.17);--tick-major:rgba(216,224,219,.34);
-  --accent:#6ea79a;--accent-soft:rgba(110,167,154,.07);--accent-line:rgba(110,167,154,.30);--on:#6ea79a;
-  --paused:#c9a227;--paused-line:rgba(201,162,39,.32);--paused-soft:rgba(201,162,39,.12);
-  --off:#6b7a86;--retired:#7d858a;
+  --conn:rgba(226,226,229,.26);--tick-key:rgba(228,228,230,.50);
+  --well:rgba(18,18,20,.62);--well-hover:rgba(28,28,31,.72);
+  --slot:rgba(40,40,44,.985);--slot-main:rgba(50,50,55,.99);
+  --slot-line:rgba(226,226,229,.14);--ico:rgba(228,228,231,.64);--dash:rgba(226,226,229,.26);
+  --hair:rgba(226,226,229,.11);--hair2:rgba(226,226,229,.075);
+  --line:#1e1e21;--line2:#2b2b30;
+  --fg:#e3e3e5;--dim:#9b9b9e;--dim2:#6a6a6e;
+  --engrave:rgba(226,226,229,.52);--tick:rgba(228,228,230,.17);--tick-major:rgba(228,228,230,.34);
+  --accent:#cfd0d3;--accent-soft:rgba(207,208,211,.07);--accent-line:rgba(207,208,211,.30);--on:#cfd0d3;
+  --paused:#9a958c;--paused-line:rgba(154,149,140,.32);--paused-soft:rgba(154,149,140,.12);
+  --off:#73777c;--retired:#6e7175;
   --r-card:6px;--r-well:4px;
   --shadow:0 22px 48px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.045);
-  --panel-bg:rgba(8,10,10,.88);--panel-inset:none;--lip:rgba(255,255,255,.075);
-  --glass:rgba(10,13,12,.64);
-  --fg-strong:#f3f8f8;--trace:rgba(233,240,236,.48);--track:.16em;--lh:1.5;--noise-op:.05;
+  --panel-bg:rgba(8,8,9,.88);--panel-inset:none;--lip:rgba(255,255,255,.075);
+  --glass:rgba(10,10,11,.64);
+  --fg-strong:#f5f5f6;--trace:rgba(236,236,238,.48);--track:.16em;--lh:1.5;--noise-op:.05;
 }
 html[data-theme="light"]{
-  --bg:#faf6ee;--panel:#f4eedf;--card:rgba(250,245,235,.99);
-  --shadow-card:0 1px 1px rgba(92,76,54,.10),0 3px 6px -2px rgba(92,76,54,.12),0 22px 40px -20px rgba(92,76,54,.5);
-  --shadow-head:0 1px 0 rgba(92,76,54,.12);
-  --conn:rgba(66,56,44,.26);--tick-key:rgba(43,38,32,.45);
-  --well:rgba(246,239,226,.75);--well-hover:rgba(240,231,215,.88);
-  --slot:rgba(255,253,249,.99);--slot-main:rgba(255,254,251,1);
-  --slot-line:rgba(72,60,45,.17);--ico:rgba(43,38,32,.58);--dash:rgba(72,60,45,.24);
-  --hair:rgba(72,60,45,.13);--hair2:rgba(72,60,45,.09);
-  --line:#ded4bf;--line2:#cec3aa;
-  --fg:#2b2620;--dim:#6f6658;--dim2:#857b6c;
-  --engrave:rgba(43,38,32,.42);--tick:rgba(43,38,32,.16);--tick-major:rgba(43,38,32,.30);
-  --accent:#4e7461;--accent-soft:rgba(78,116,97,.07);--accent-line:rgba(78,116,97,.28);--on:#4e7461;
-  --paused:#a3811c;--paused-line:rgba(163,129,28,.28);--paused-soft:rgba(163,129,28,.10);
-  --off:#5c7787;--retired:#8a8078;
+  --bg:#f6f6f7;--panel:#eeeeef;--card:rgba(255,255,255,.99);
+  --shadow-card:0 1px 1px rgba(60,60,70,.10),0 3px 6px -2px rgba(60,60,70,.12),0 22px 40px -20px rgba(60,60,70,.5);
+  --shadow-head:0 1px 0 rgba(60,60,70,.12);
+  --conn:rgba(70,70,78,.26);--tick-key:rgba(40,40,46,.45);
+  --well:rgba(240,240,242,.75);--well-hover:rgba(232,232,235,.88);
+  --slot:rgba(255,255,255,.99);--slot-main:rgba(255,255,255,1);
+  --slot-line:rgba(70,70,78,.17);--ico:rgba(40,40,46,.58);--dash:rgba(70,70,78,.24);
+  --hair:rgba(70,70,78,.13);--hair2:rgba(70,70,78,.09);
+  --line:#e2e2e5;--line2:#d0d0d4;
+  --fg:#1d1d20;--dim:#6a6a70;--dim2:#8b8b92;
+  --engrave:rgba(40,40,46,.42);--tick:rgba(40,40,46,.16);--tick-major:rgba(40,40,46,.30);
+  --accent:#3c3c42;--accent-soft:rgba(60,60,66,.07);--accent-line:rgba(60,60,66,.28);--on:#3c3c42;
+  --paused:#6f6b66;--paused-line:rgba(111,107,102,.28);--paused-soft:rgba(111,107,102,.10);
+  --off:#6b7178;--retired:#7a7671;
   --r-card:9px;--r-well:6px;
-  --shadow:0 14px 30px rgba(90,72,45,.13),inset 0 1px 0 rgba(255,255,255,.7);
-  --panel-bg:rgba(238,230,213,.92);--panel-inset:none;--lip:rgba(255,255,255,.75);
-  --glass:rgba(250,246,238,.62);
-  --fg-strong:#1a1611;--trace:rgba(58,48,36,.34);--track:.11em;--lh:1.6;--noise-op:.08;
+  --shadow:0 14px 30px rgba(60,60,70,.13),inset 0 1px 0 rgba(255,255,255,.7);
+  --panel-bg:rgba(246,246,247,.92);--panel-inset:none;--lip:rgba(255,255,255,.75);
+  --glass:rgba(248,248,249,.62);
+  --fg-strong:#131316;--trace:rgba(56,56,64,.34);--track:.11em;--lh:1.6;--noise-op:.08;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden}
@@ -111,6 +111,26 @@ input{font:inherit;color:inherit}
 .ghost:hover{color:var(--fg);border-color:var(--line2);box-shadow:var(--shadow-btn-hover);transform:translateY(-1px)}
 .ghost .ico{font-family:var(--mono);font-size:11px;color:var(--ico);letter-spacing:-.02em}
 .ghost[aria-pressed="true"]{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
+/* 纯图标按钮（2026-11-04 用户要求：刷新/明暗这类不占文字宽度，提示走悬浮）。
+   .sr-only 保留可读文字给读屏器：图标按钮不能对辅助技术变成无名按钮。 */
+.ghost.ico-only{width:30px;padding:0;justify-content:center}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+/* ══ 悬浮提示：与「体系总览」同一套（2026-11-04 第八修）══════════════════════
+   用户报「会话协作空间的鼠标悬浮提示没有和会话状态统一」。根因是两套实现：
+     · 体系总览（hub.html）：JS 固定层 .tipbox，fixed 定位、跟随元素、自动避开视口边缘；
+     · 两个视图页：纯 CSS ::after 伪元素，absolute 定位、贴按钮右下、会被父容器裁切。
+   两者字号/内边距/阴影/位置全都不一样。现在视图页也换成 hub 那套 .tipbox + JS 定位，
+   样式与行为逐字对齐，改一处两个页面一起变。
+   （纯 CSS 那版的问题不止"不统一"：absolute 定位在 overflow:hidden 的顶栏里会被裁掉。） */
+.tipbox{
+  position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;
+  padding:5px 8px;background:var(--card);border:1px solid var(--line2);
+  border-radius:5px;box-shadow:var(--shadow-card);pointer-events:none;white-space:nowrap;
+}
+.tipbox[hidden]{display:none}
+.tipbox b{font-size:11.5px;font-weight:500;color:var(--fg);letter-spacing:.02em}
+.tipbox code{font-family:var(--mono);font-size:9.5px;color:var(--dim)}
 
 /* ---------- 舞台 ---------- */
 .stage{position:relative;flex:1;min-height:0;overflow:hidden;--col-w:320px;--dock-x:12px}
@@ -136,7 +156,7 @@ input{font:inherit;color:inherit}
 /* 筛选·图例：右上，从顶往下展开 */
 .panel.left{top:12px;bottom:auto;z-index:13;height:auto}
 /* 详情：右下，从底往上展开（锚底，所以长高就是往上长） */
-.panel.right{top:auto;bottom:34px;height:auto}
+.panel.right{top:auto;bottom:0;height:auto}
 /* 切口不靠遮掩：面板高度只停在「卡片底边」上（dockLayout 里的 snapH），
    所以最后一张卡是完整的、自带四条边与圆角，既不会被切开，也不需要淡化或收口条。
    面板底角取卡片半径，裁切不会削掉卡片的角。 */
@@ -162,13 +182,14 @@ input{font:inherit;color:inherit}
   background:var(--card);border:1px solid var(--hair);border-top-color:var(--lip);
   border-radius:calc(var(--r-well) + 1px);box-shadow:var(--shadow-card);
   padding:8px 9px;
+  flex:0 0 auto;              /* 卡片保持自然高度：面板变矮由滚动视口裁，不压卡片 */
 }
 .panel.left .pbody > .search{
   display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;
   background:var(--well);border:1px solid var(--slot-line);border-top-color:var(--slot-line);
   border-radius:calc(var(--r-well) + 1px);box-shadow:inset 0 1px 2px rgba(0,0,0,.28);
 }
-html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px rgba(92,76,54,.16)}
+html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px rgba(60,60,70,.16)}
 .pbody{scrollbar-width:none}
 .pbody::-webkit-scrollbar{width:0;height:0;background:transparent}
 .pbody::-webkit-scrollbar-track{background:transparent;border:0}
@@ -184,6 +205,16 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 
 /* 分组标题 */
 .grp{display:flex;flex-direction:column;gap:5px}
+/* 层间距滑杆：只影响层与层之间的屏幕净空 */
+.gaprow{display:flex;align-items:center;gap:6px}
+.gaprow input[type=range]{flex:1;min-width:0;height:16px;accent-color:var(--accent);cursor:pointer}
+.gapauto{
+  flex:none;font:inherit;font-size:10px;line-height:1;padding:3px 7px;border-radius:calc(var(--r-well) - 1px);
+  border:1px solid var(--hair);color:var(--dim);background:var(--slot);cursor:pointer;
+}
+.gapauto:hover{color:var(--fg);border-color:var(--line2)}
+.gapauto[aria-pressed="true"]{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
+.gapnote{margin-top:4px;font-size:9.5px;line-height:1.5;color:var(--dim2)}
 .grp > .glabel{font-size:9.5px;letter-spacing:var(--track);color:var(--dim2);display:flex;justify-content:space-between;gap:6px}
 .chips{display:flex;flex-wrap:wrap;gap:4px}
 .chip{
@@ -245,11 +276,20 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   font-family:var(--mono);font-size:10px;color:var(--dim2);z-index:12;white-space:nowrap;overflow:hidden;
 }
 .status .sep{color:var(--line2)}
-.status .hint{overflow:hidden;text-overflow:ellipsis;color:var(--dim2)}
-.status .live{margin-left:auto;display:flex;gap:10px;align-items:center}
+/* 让位顺序（2026-11-04 用户报「底部参数显示不全」）：
+   以前 .hint 不参与弹性分配、.live 用 margin-left:auto 顶到右边，
+   窄容器下先被切掉的是**最右边的数据行**（生成时间/页面版本），人恰好最想看它。
+   现在反过来：.hint 吃掉所有剩余空间并省略号收尾，.live 永不收缩 ⇒ 参数永远完整。
+   半宽下 hint 整条隐藏（见 @media 680），此时再把左边的相机读数也变成可省略，
+   否则「节点/关系 + 方位/俯仰」自己就占满一行，数据行照样被顶出边界。 */
+.status .hint{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dim2)}
+.status > span:not(.live):not(.sep){flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.status .sep{flex:0 0 auto}
+.status .live{flex:0 0 auto;display:flex;gap:10px;align-items:center;
+  overflow:visible}
 .status .live b{color:var(--dim);font-weight:500}
 .status .warn{color:var(--paused)}
-.status .err{color:#d06a5a}
+.status .err{color:#c0705f}
 
 /* 空态 / 提示条 */
 .toast{
@@ -273,6 +313,18 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   .top{gap:7px;padding:0 8px}
   .panel.left.hidden-sm,.panel.right.hidden-sm{display:none}
   .status .hint{display:none}
+  /* 半宽时数据行（生成时间 · 页面版本）必须保住：它是人认「是不是当前状态」的唯一凭据。
+     所以把左边「节点/关系/渲染」这条让成可省略，优先切它。 */
+  #stCount{flex:0 1 auto;min-width:52px}
+  #stCam{flex:0 1 auto;min-width:0}
+}
+/* 嵌在 DSH 右栏时真宽只有 ~355px：左边两条读数挤成碎条也读不出来（实测被压到 12/14px），
+   不如直接让位，只留「数据时间 · 页面版本」——那是人判断「这份是不是当前状态」的唯一凭据。
+   这是「宁可少显示，也不显示一排读不出来的省略号」。 */
+@media (max-width:460px){
+  #stCount,#stCam{display:none}
+  .status .sep{display:none}
+  .status .live{margin-left:0}
 }
 @media (max-width:860px){.stage{--dock-x:8px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
@@ -293,8 +345,14 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 .dhead .dclose{margin-left:auto;width:22px;height:20px;border:0;border-radius:4px;background:none;
   color:var(--ico);font-size:15px;line-height:1;cursor:pointer}
 .dhead .dclose:hover{color:var(--fg);background:var(--well-hover)}
-.panel.right.v9 .pbody{flex:1 1 auto;min-height:0;overflow:auto;padding:0 2px 2px 0;scrollbar-width:thin}
-</style>
+.panel.right.v9 .pbody{flex:1 1 auto;min-height:0;overflow:auto;padding:0 2px 2px 0;scrollbar-width:none}
+/* 窄面板顶栏：面板开关在窄屏自动收起，位置让给「层轴视角」（全屏按钮 2026-11-04 按用户要求删掉；
+   注意：删的是按钮，**不是** resize 里的重排逻辑 —— 拖分割线/改窗口尺寸仍要重解布局） */
+@media (max-width:620px){
+  #btnFilter,#btnDetail{display:none}
+  .brand b{font-size:11.5px}
+  .brand span{display:none}
+}</style>
 <script>
 (function () {
   try {
@@ -315,19 +373,20 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   <header class="top">
     <div class="brand">
       <b>会话协作空间</b>
-      <span>体系-项目-域三维拓扑图</span>
+      <span>体系拓扑图</span>
     </div>
     <nav class="tabs" aria-label="视图切换">
-      <a id="lnkHub" href="hub.html" title="返回会话管理入口"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
-      <a href="topology.html" aria-current="page" title="体系-项目-域三维拓扑图"><span class="ico" aria-hidden="true">◈</span><span class="tname">拓扑</span></a>
-      <a href="network.html" title="机制-功能-文件三维网络"><span class="ico" aria-hidden="true">◍</span><span class="tname">网络</span></a>
+      <a id="lnkHub" href="hub.html" data-tip="返回体系总览（会话状态入口）"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
+      <a href="topology.html" aria-current="page" data-tip="体系拓扑图（体系-项目-岗位-会话，分层堆叠）"><span class="ico" aria-hidden="true">◈</span><span class="tname">体系拓扑</span></a>
+      <a href="network.html" data-tip="文件三维图（机制-功能-文件）"><span class="ico" aria-hidden="true">◍</span><span class="tname">文件三维</span></a>
     </nav>
-    <div class="scale" aria-hidden="true" title="主尺：4 / 20 / 40 三级刻度"></div>
-    <button class="ghost" id="btnFilter" aria-pressed="true" title="显示/隐藏筛选与图例">筛选 · 图例</button>
-    <button class="ghost" id="btnDetail" aria-pressed="false" title="显示/隐藏详情面板">详情</button>
-    <button class="ghost" id="btnTheme" title="切换明暗主题（快捷键 T）"><span class="ico" aria-hidden="true">◐</span><span id="themeName">暗</span></button>
-    <button class="ghost" id="btnReset" title="重置视角（快捷键 R）"><span class="ico" aria-hidden="true">↺</span>重置</button>
-    <button class="ghost" id="btnAxis" title="层轴视角：沿 Y 轴往下看，四层压成四条水平带（快捷键 V）"><span class="ico" aria-hidden="true">▤</span>层轴视角</button>
+    <div class="scale" aria-hidden="true" data-tip="主尺：4 / 20 / 40 三级刻度"></div>
+    <button class="ghost" id="btnFilter" aria-pressed="true" data-tip="显示/隐藏筛选与图例">筛选 · 图例</button>
+    <button class="ghost" id="btnDetail" aria-pressed="false" data-tip="显示/隐藏详情面板">详情</button>
+    <!-- 明暗切换：2026-11-04 按用户要求改成纯图标（+ data-tip 中文提示），不再占「暗/亮」两个字的宽度 -->
+    <button class="ghost ico-only" id="btnTheme" data-tip="切换明暗主题（快捷键 T）" aria-label="切换明暗主题"><span class="ico" aria-hidden="true">◐</span><span id="themeName" class="sr-only">暗</span></button>
+    <button class="ghost" id="btnReset" data-tip="重置视角（快捷键 R）"><span class="ico" aria-hidden="true">↺</span>重置</button>
+    <button class="ghost" id="btnAxis" data-tip="层轴视角：沿 Y 轴往下看，四层压成四条水平带（快捷键 V）"><span class="ico" aria-hidden="true">▤</span>层轴视角</button>
     
   </header>
 
@@ -339,9 +398,21 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
       <div class="pbody">
         <label class="search" for="q">
           <span aria-hidden="true" style="color:var(--dim2);font-family:var(--mono);font-size:10px">/</span>
-          <input id="q" type="search" placeholder="搜索 体系 / 项目 / 域 / 会话 / 使命" autocomplete="off" spellcheck="false">
+          <input id="q" type="search" placeholder="搜索 体系 / 项目 / 岗位 / 会话 / 使命" autocomplete="off" spellcheck="false">
           <kbd>/</kbd>
         </label>
+
+        <div class="grp" id="gapGrp">
+          <div class="glabel"><span>层间距</span><span id="gapVal">自动</span></div>
+          <div class="gaprow">
+            <!-- 滑杆**中点＝自动档**（用户 2026-11-04 定）：自动档 130%，所以区间取
+                 10~250、中点正好 130。往左拖＝变窄，往右拖＝变宽，中点即归位。 -->
+            <input id="gapRange" type="range" min="10" max="250" step="5" value="130"
+                   aria-label="层间空当占层内节点间距的百分比（中点＝自动 130%）">
+            <button type="button" id="gapAuto" class="gapauto" data-tip="回到自动档（中点，层内节点间距的 130%）">自动</button>
+          </div>
+          <div class="gapnote" id="gapNote">中点＝自动（层内节点间距的 130%）。左窄右宽，拖动可覆盖；点「自动」回到中点。</div>
+        </div>
 
         <div class="grp">
           <div class="glabel"><span>实体</span><span id="cAll">0</span></div>
@@ -372,14 +443,15 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
     </aside>
 
     <aside class="panel right v9 hidden" id="pRight" aria-label="详情卡片">
-      <div class="dhead"><span class="dkind" id="detailKind">未选中</span><button type="button" class="dclose" id="btnDetailClose" title="收起详情（Esc）" aria-label="收起详情">×</button></div>
+      <div class="dhead"><span class="dkind" id="detailKind">未选中</span><button type="button" class="dclose" id="btnDetailClose" data-tip="收起详情（Esc）" aria-label="收起详情">×</button></div>
       <div class="pbody" id="detailBody">
         <p class="dempty">点画布上的任意实体查看真实字段。<br>这里只显示 <span class="mono" style="font-family:var(--mono)">space.json · viewA</span> 里存在的字段，不补、不猜。</p>
       </div>
     </aside>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <div class="axis-note" id="axisNote"><b>内</b> 体系/项目 · <b>中</b> 会话/域 · <b>外</b> 退役/使命</div>
+<div id="tip" class="tipbox" role="tooltip" hidden><b></b><code></code></div>
+    <div class="axis-note" id="axisNote"><b>内</b> 体系/项目 · <b>中</b> 会话/岗位 · <b>外</b> 退役/使命</div>
 
     <div class="status" role="status">
       <span id="stCount">节点 0 · 关系 0 · 渲染 0.0 ms</span>
@@ -430,7 +502,7 @@ const fmtTime = (iso) => {
 };
 const shortId = (id) => (id ? String(id).replace(/^session-/, 'sess-').slice(0, 12) : '—');
 const hexA = (hex, a) => {
-  const h = String(hex || '#879396').replace('#', '');
+  const h = String(hex || '#8b8b92').replace('#', '');
   const n = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   const ch = (i) => parseInt(n.slice(i, i + 2), 16) || 0;
   return `rgba(${ch(0)},${ch(2)},${ch(4)},${a})`;
@@ -439,24 +511,25 @@ const hexA = (hex, a) => {
 const TMETA = {
   system: { label: '体系', r: 3.3, shape: 'ring' },
   project: { label: '项目', r: 2.5, shape: 'circle' },
-  domain: { label: '域', r: 2.0, shape: 'diamond' },
+  domain: { label: '岗位', r: 2.0, shape: 'diamond' },
   'system-session': { label: '体系主会话', r: 1.8, shape: 'circle' },
   'project-session': { label: '项目主会话', r: 1.7, shape: 'circle' },
-  'domain-session': { label: '域会话', r: 1.6, shape: 'circle' },
+  'domain-session': { label: '负责人', r: 1.6, shape: 'circle' },
   'retired-session': { label: '已退役', r: 1.4, shape: 'ghost' },
   mission: { label: '使命', r: 1.25, shape: 'square' },
+  'project-group': { label: '项目分组', r: 2.2, shape: 'ring' },
 };
 /* 停用口径与 hub 左侧「退役」同源（结构化字段，不读 note 文本）：
    history 派生的 retired-session 节点，若它的 sessionId 同时还能在会话节点里找到
    ⇒ 该会话仍上册，只是 session 级暂停（可用 /resume 抬起），**不是**退役
    ⇒ 把这个重复节点剔出节点集：不进「已退役」簇、不计入退役数、不重复画一次。
-   真正的退役＝注册已撤 / 域已释放的终局留痕（/retire 就是这么做的）。 */
+   真正的退役＝注册已撤 / 岗位已释放的终局留痕（/retire 就是这么做的）。 */
 const RAW_NODES = A ? A.nodes : [];
 const SESSION_NODE_TYPES = new Set(['system-session', 'project-session', 'domain-session']);
 const LIVE_SIDS = (() => {
   const set = new Set();
   for (const n of RAW_NODES) {
-    /* 只认会话节点（体系主 / 项目主 / 域会话）——mission 节点也带 sessionId，
+    /* 只认会话节点（体系主 / 项目主 / 负责人）——mission 节点也带 sessionId，
        但那是「由谁执行」，不代表那个会话还在册，不能当在册证据。 */
     if (n && SESSION_NODE_TYPES.has(n.type) && n.props && n.props.sessionId) set.add(String(n.props.sessionId));
   }
@@ -466,87 +539,638 @@ const NODES = RAW_NODES.filter((n) => !(n && n.type === 'retired-session' && n.p
 const NODE_IDS = new Set(NODES.map((n) => n.id));
 const EDGES = (A ? A.edges : []).filter((e) => e && NODE_IDS.has(e.from) && NODE_IDS.has(e.to));
 const byId = new Map(NODES.map((n) => [n.id, n]));
+/* 跨视图关联条数（space.json · crossLinks，entityId→网络视图的机制/文件）。
+   注意：它是「本实体 ↔ 机制/文件」的跨视图映射，端点不在本场景里，不能画成场景内的线；
+   所以只在近看档做个小徽标（◍n），不造第二份关系数据。 */
+const CROSS_N = new Map();
+for (const l of ((S && S.crossLinks) || [])) CROSS_N.set(l.entityId, (CROSS_N.get(l.entityId) || 0) + 1);
 const VER_LABEL = { api: '字段', code: '代码', doc: '文档', derived: '推导', pending: '待核' };
 const VER_SHORT = { api: '字段', code: '代码', doc: '文档', derived: '文本推导', pending: '证据待核' };
 const EDGE_LABEL = {
   chaired_by: '由…主持', has_system_session: '体系主会话', has_project_session: '项目主会话',
-  owned_by_declaration: '在任声明', serves: '域会话服务', belongs_to_project: '归属项目',
+  owned_by_declaration: '在任声明', serves: '负责人服务', belongs_to_project: '归属项目',
   nested_in_group: '目录分组（推导）', governs: '体系管辖', succeeded_by: '继任关系（推导）',
-  executed_by: '使命由…执行', covers_domain: '使命覆盖域',
+  executed_by: '使命由…执行', covers_domain: '使命覆盖岗位',
 };
 
-/* ---- 四层分层布局：体系 → 项目 → 域 → 会话，沿世界 Y 上下堆叠（L1 在最上） ---- */
-const LH = 230;
+/* ============================================================
+   布局：一张参数表 + 全部推导（改这里，别在别处写魔法数）
+   旧实现三处互相打架：LH=230 写死层高、每层包围盒写死 ±150/±70、项目层固定 3 排
+   —— 于是「层间距过大 / 簇间空隙不可控 / 簇内挤」同时存在。现在：
+   ① LAYOUT 一张表（节点半径、格位、呼吸间隙、缩放、LOD）；
+   ② 层内按「数量 × 视口宽高比」搜行列，格位固定 ⇒ 最小间隙恒定；
+   ③ 层高＝相邻两层投影厚度的一半之和 + 呼吸间隙（不再是常量）；
+   ④ 行列与初始机位一起搜：目标是「初始一屏看得最清」（k 最大）而不是拍脑袋定 3 排。
+   ============================================================ */
+const PITCH_HOME = 0.9599;          // 初始俯仰（3/4 视角）；层高按它折算成屏幕厚度
+const SIN_P = Math.sin(PITCH_HOME);
+const COS_P = Math.cos(PITCH_HOME);
+const TAN_P = SIN_P / COS_P;
+const LAYOUT = {
+  node: {
+    worldR: {
+      system: 8.6, project: 6.5, domain: 5.2,
+      'system-session': 4.7, 'project-session': 4.4, 'domain-session': 4.2,
+      'retired-session': 3.6, mission: 3.2,
+    },
+    pxMin: 6,       // 远看最小 6px（新验收口径：看得清的最小半径）
+    pxMax: 26,      // 近看允许放大到这个尺寸（旧版卡在 14，等于「放大到底也不变大」）
+  },
+  cell: { w: 88, d: 56 },           // 层内格位＝相邻两点中心距（最小间隙恒定）
+  gap: { family: 22, band: 8 },     // 同层不同族之间多让一点；层板留白
+  layer: { breathPx: 30, kRef: 1, minWorld: 48 },
+  screen: { labelBase: 9.5, labelKRef: 1.2, labelScaleMin: 0.95, labelScaleMax: 1.6 },
+  zoom: { fitPadX: 0.06, fitPadY: 0.16, outK: 1.02, minInK: 5 },
+  lod: { far: 1.35, near: 2.2 },
+  band: { gapScale: 1 / 3, gapMinPx: 12, fill: 0.93, fillW: 0.97, labelCap: 16, pitchMax: 1.6, gapCapPx: 60, gapRatio: 0.35, marginMax: 0.08 },   // 目标占可用高 92% / 可用宽 94%；far 档最多 16 条标签
+  jitterY: 3,                       // 只在 Y 上抖几单位，防止共面闪烁
+};
+/* 层带辨识度开关（?band=tint|wash|shelf|spine），默认 wash：tint 只留极淡底色；wash 底色加强
+   （暗 0.034/亮 0.054）；shelf=wash+中脊线（会压字，弃）；spine=shelf+前左角刻度（增益太小，弃）。只做底色、不描边。 */
+const BAND_STYLE = new URLSearchParams(location.search).get('band') || 'wash';
+/* 自动档的层间距＝层内竖向格距的多少倍（世界单位口径，与 LAYOUT.cell.d 同量纲）。
+   **130%（2026-11-04 第七修，用户明确指定）**：350% 那版四层之间空得过分，
+   用户对照后认定「正常的自动间距应该和现在的 130% 一样」。
+   注意这是「层内竖向格距」的倍数，不是像素 —— 像素会随机位失真。
+   与本页不同，文件三维图（network.html）的自动档是 115%，两页各自独立。 */
+const GAP_RATIO_AUTO = 1.3;
+/* 层间距人工覆盖：存的是**层内格距的倍数**（不是像素）。来源优先级：URL ?gapr= > localStorage > null(自动)。
+   为什么不是像素（2026-11-04 用户两轮反馈后的定论）：像素只在「整图装进画布」那一刻成立，
+   一放大就失真，于是出现「层间距看着 200px、滑块写着 70px」。倍数与层内格距同量纲，
+   放大缩小时一起缩放，比例恒定 —— 永远不会自相矛盾。
+   旧 key `space-layer-gap`（像素）不再读取：读它反而会把老值按倍数解释成 1~180 倍，
+   直接弃用比迁移更安全（用户只需再拖一次）。 */
+let GAP_RATIO = (function () {
+  try {
+    const q = new URLSearchParams(location.search).get('gapr');
+    if (q != null && q !== '') {
+      const v = Number(q);
+      if (Number.isFinite(v)) return v > 0 ? v : null;
+    }
+  } catch (e) {}
+  try {
+    const s = localStorage.getItem('space-layer-gap-ratio');
+    if (s != null && s !== '') {
+      const v = Number(s);
+      if (Number.isFinite(v)) return v > 0 ? v : null;
+    }
+  } catch (e) {}
+  return null;
+})();
 const LV = { system: 1, project: 2, domain: 3, 'system-session': 4, 'project-session': 4, 'domain-session': 4 };
 const layerOf = (n) => (n.type === 'retired-session' || n.type === 'mission' ? 4 : LV[n.type] || 4);
-const layerY = (lv) => (2.5 - lv) * LH;
 const hash01 = (s) => {
   let h = 2166136261;
   for (let i = 0; i < String(s).length; i++) { h ^= String(s).charCodeAt(i); h = Math.imul(h, 16777619); }
   return ((h >>> 0) % 1000) / 1000;
 };
 const LAYERS = [
-  { no: 1, key: 'system', label: '体系', y: layerY(1) },
-  { no: 2, key: 'project', label: '项目', y: layerY(2) },
-  { no: 3, key: 'domain', label: '域', y: layerY(3) },
-  { no: 4, key: 'session', label: '会话', y: layerY(4) },
-].map((L) => ({ ...L, count: 0, x1: -150, x2: 150, z1: -70, z2: 70 }));
+  { no: 1, key: 'system', label: '体系' },
+  { no: 2, key: 'project', label: '项目' },
+  { no: 3, key: 'domain', label: '岗位' },
+  { no: 4, key: 'session', label: '会话' },
+].map((L) => ({ ...L, y: 0, count: 0, x1: 0, x2: 0, z1: 0, z2: 0 }));
+const RETIRED = { id: 'cluster:retired', no: 4, label: '已退役', count: 0, pos: [0, 0, 0], ids: [], expanded: false };
 
-/* 层内摆位：体系 1 个居中；项目三排、域一排、会话按在线/离线两排，退役单独一簇 */
-const RETIRED = { id: 'cluster:retired', no: 4, label: '已退役', count: 0, pos: [250, layerY(4), 40], ids: [], expanded: false };
-(() => {
-  const byLevel = { 1: [], 2: [], 3: [], 4: [] };
-  for (const n of NODES) {
-    n.layerNo = layerOf(n);
-    byLevel[n.layerNo].push(n);
+/* 同族归位：项目按 nested_in_group 的父项目聚类、岗位按项目归位、会话与使命按 sessionId 归位。
+   「同层节点之间没有联系」先在布局层解决一半：有关系的先挨在一起，再画线。 */
+const NEST_PARENT = new Map();
+for (const e of EDGES) if (e.type === 'nested_in_group') NEST_PARENT.set(e.from, e.to);   // 边是 child → parent
+const projectKey = (n) => NEST_PARENT.get(n.id) || 'self:' + n.id;
+const sessionKey = (n) => (n.props && n.props.sessionId) || n.id;
+const domainKey = (n) => (n.props && n.props.project) || '';
+
+const byLevel = { 1: [], 2: [], 3: [], 4: [] };
+for (const n of NODES) {
+  n.layerNo = layerOf(n);
+  n.worldR = LAYOUT.node.worldR[n.type] || LAYOUT.node.worldR.project;
+  byLevel[n.layerNo].push(n);
+}
+const RETIRED_NODES = byLevel[4].filter((n) => n.type === 'retired-session');
+byLevel[4] = byLevel[4].filter((n) => n.type !== 'retired-session');
+const packItems = {
+  2: byLevel[2].slice().sort((a, b) => (projectKey(a) + '\u0000' + a.name).localeCompare(projectKey(b) + '\u0000' + b.name)),
+  3: byLevel[3].slice().sort((a, b) => (domainKey(a) + '\u0000' + a.name).localeCompare(domainKey(b) + '\u0000' + b.name)),
+  4: byLevel[4].slice().sort((a, b) => (sessionKey(a) + '\u0000' + a.type + '\u0000' + a.name).localeCompare(sessionKey(b) + '\u0000' + b.type + '\u0000' + b.name)),
+};
+const keyOf = { 2: projectKey, 3: domainKey, 4: sessionKey };
+
+/* 行列不用拍脑袋：按「数量 + 视口宽高比」逐个候选比较（把深度按俯仰折算成屏幕高度） */
+function chooseCols(n, asp) {
+  const c = LAYOUT.cell;
+  let best = null;
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const aspect = (cols * c.w) / (rows * c.d * SIN_P);
+    const waste = (cols * rows - n) / Math.max(1, n);
+    const cost = Math.abs(Math.log(aspect / asp)) + waste * 0.9;
+    if (!best || cost < best.cost) best = { cols, rows, cost };
   }
-  for (const n of byLevel[1]) n.pos = [0, layerY(1), 0];
-  const ps = byLevel[2].slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  const rows = 3;
-  const cols = Math.ceil(ps.length / rows);
-  ps.forEach((n, i) => {
-    const row = Math.floor(i / cols);
-    const col = i % cols;
-    const inRow = row === rows - 1 ? ps.length - cols * (rows - 1) : cols;
-    n.pos = [(col - (inRow - 1) / 2) * 88, layerY(2) + (hash01(n.id) - 0.5) * 3, (row - 1) * 78];
+  return best;
+}
+function packLayer(items, kf, asp, forcedCols) {
+  const cell = LAYOUT.cell;
+  if (!items.length) return { list: [], w: 0, d: 0, cols: 0, rows: 0 };
+  const pick = forcedCols
+    ? { cols: Math.min(forcedCols, items.length), rows: Math.ceil(items.length / Math.min(forcedCols, items.length)) }
+    : chooseCols(items.length, asp);
+  const { cols, rows } = pick;
+  const list = [];
+  let maxW = 0;
+  for (let r = 0; r < rows; r++) {
+    const row = items.slice(r * cols, (r + 1) * cols);
+    const xs = [];
+    let x = 0;
+    for (let i = 0; i < row.length; i++) {
+      if (i > 0) x += cell.w + (kf(row[i]) !== kf(row[i - 1]) ? LAYOUT.gap.family : 0);
+      xs.push(x);
+    }
+    const rowW = xs[xs.length - 1] || 0;
+    if (rowW > maxW) maxW = rowW;
+    for (let i = 0; i < row.length; i++) list.push({ n: row[i], x: xs[i] - rowW / 2, z: 0, row: r });
+  }
+  const d = (rows - 1) * cell.d;
+  for (const it of list) it.z = it.row * cell.d - d / 2;
+  return { list, w: maxW, d, cols, rows };
+}
+function layoutAt(cols2, cols4, asp, cols3) {
+  const packs = {
+    1: { list: byLevel[1].length ? [{ n: byLevel[1][0], x: 0, z: 0, row: 0 }] : [], w: 0, d: 0, cols: 1, rows: 1 },
+    2: packLayer(packItems[2], keyOf[2], asp, cols2),
+    3: packLayer(packItems[3], keyOf[3], asp, cols3 || 0),
+    4: packLayer(packItems[4], keyOf[4], asp, cols4),
+  };
+  const metas = [1, 2, 3, 4].map((no) => {
+    const p = packs[no];
+    const maxR = Math.max(0, ...byLevel[no].map((n) => n.worldR));
+    return { no, pack: p, depth: p.d, maxR, halfW: p.w / 2 + maxR + LAYOUT.gap.band, halfD: p.d / 2 + maxR + LAYOUT.gap.band };
   });
-  const ds = byLevel[3];
-  ds.forEach((n, i) => { n.pos = [(i - (ds.length - 1) / 2) * 132, layerY(3), 0]; });
-  const live = byLevel[4].filter((n) => n.type !== 'retired-session');
-  const old = byLevel[4].filter((n) => n.type === 'retired-session');
-  const missions = live.filter((n) => n.type === 'mission');
-  const sess = live.filter((n) => n.type !== 'mission');
-  const place = (arr, x0, w, z0) => arr.forEach((n, i) => {
-    const row = i % 2;
-    const col = Math.floor(i / 2);
-    const inRow = row === 0 ? Math.ceil(arr.length / 2) : Math.floor(arr.length / 2);
-    n.pos = [x0 + (col - (inRow - 1) / 2) * w, layerY(4) + (hash01(n.id) - 0.5) * 3, z0 + (row ? -46 : 46)];
-  });
-  place(sess, 0, 76, 0);
-  place(missions, -260, 60, 0);
-  if (old.length) {
-    RETIRED.ids = old.map((n) => n.id);
-    RETIRED.count = old.length;
-    for (const n of old) n.pos = RETIRED.pos;
+  const gaps = [];
+  for (let i = 0; i < 3; i++) {
+    const A = metas[i];
+    const B = metas[i + 1];
+    /* 层高＝两层各自投影厚度（depth*sin 俯仰）的一半 + 节点半径 + 呼吸间隙；
+       换成世界 Y 要再除 cos 俯仰 —— 所以同一套参数在屏幕上是等距的。 */
+    gaps.push(Math.max(LAYOUT.layer.minWorld,
+      ((A.depth + B.depth) / 2) * TAN_P + (A.maxR + B.maxR) / COS_P + LAYOUT.layer.breathPx / (LAYOUT.layer.kRef * COS_P)));
   }
-  for (const L of LAYERS) {
-    const list = NODES.filter((n) => n.layerNo === L.no && n.type !== 'retired-session' && n.type !== 'mission');
-    L.count = list.length;
-    const xs = list.map((n) => n.pos[0]);
-    const zs = list.map((n) => n.pos[2]);
-    L.x1 = Math.min(-120, ...xs) - 44;
-    L.x2 = Math.max(120, ...xs) + 44;
-    L.z1 = Math.min(-60, ...zs) - 40;
-    L.z2 = Math.max(60, ...zs) + 40;
+  const totalGap = gaps.reduce((a, b) => a + b, 0);
+  const ys = [totalGap / 2];
+  for (const g of gaps) ys.push(ys[ys.length - 1] - g);
+  const worldW = 2 * Math.max(...metas.map((m) => m.halfW)) + (RETIRED_NODES.length ? 150 : 0);
+  const worldD = 2 * Math.max(...metas.map((m) => m.halfD));
+  const ySpan = ys[0] - ys[3] + 2 * Math.max(...metas.map((m) => m.maxR));
+  const screenH = ySpan * COS_P + worldD * SIN_P;
+  return { packs, metas, gaps, ys, worldW, worldD, screenH };
+}
+/* ============================================================
+   布局引擎 v2（窄屏优先，宽屏不许退化）
+   旧问题：fit 只按宽度算 ⇒ 竖向空白全浪费；层距是世界常量 ⇒ 窄面板里层距"看起来"巨大、节点被压小。
+   现在反过来：先用「可用宽 × 可用高」定出四层带的等分高度，再由每层要占的带高反推行数与层距。
+   ① k 由宽度定（k = 可用宽×0.94 / 世界宽），但每层的投影厚度必须塞进「带高」；
+   ② 层中心距 = 带高 / (k·cos俯仰) ⇒ 屏幕上四层严格四等分，L4 贴底；
+   ③ 窄屏把 23 个项目按 nested_in_group 折叠成组（组节点带 ×n 徽标，点一下摊开）。
+   ============================================================ */
+const PROJECT_GROUPS = (() => {
+  const map = new Map();
+  for (const n of byLevel[2]) {
+    const parent = NEST_PARENT.get(n.id);
+    const key = parent || n.id;
+    if (!map.has(key)) map.set(key, { key, members: [] });
+    map.get(key).members.push(n);
   }
-  if (RETIRED.count) LAYERS[3].x2 = Math.max(LAYERS[3].x2, RETIRED.pos[0] + 56);
+  const out = [];
+  for (const g of map.values()) {
+    const head = g.members.find((n) => n.id === g.key) || g.members[0];
+    out.push({
+      id: 'grp:' + g.key, type: 'project-group', name: head.name, layerNo: 2,
+      worldR: LAYOUT.node.worldR.project * (g.members.length > 1 ? 1.45 : 1),
+      count: g.members.length, members: g.members,
+      props: { count: g.members.length, members: g.members.map((n) => n.name) },
+      evidence: [], verified: 'derived',
+      hint: '项目分组（按 nested_in_group 折叠）：点一下摊开看组内项目，再点「重置」收回',
+      pos: [0, 0, 0],
+    });
+  }
+  return out;
 })();
+const GROUP_BY_ID = new Map(PROJECT_GROUPS.map((g) => [g.id, g]));
+const GROUP_OF = new Map();
+for (const g of PROJECT_GROUPS) for (const m of g.members) GROUP_OF.set(m.id, g);
+const lookupNode = (id) => byId.get(id) || GROUP_BY_ID.get(id) || null;
 
+let LAYOUT_MODE = 'compact';
+let ENGINE = null;
+const engineItems = (mode) => ({
+  1: byLevel[1],
+  2: mode === 'compact' ? PROJECT_GROUPS : byLevel[2],
+  3: byLevel[3],
+  4: mode === 'compact' ? byLevel[4].filter((n) => n.type !== 'mission') : byLevel[4],
+});
+/* 指定行数打包：cols = ceil(n/rows)；同族换行多让一点 */
+function packRows(items, rows, keyFn, cell) {
+  const n = items.length;
+  if (!n) return { list: [], w: 0, d: 0, cols: 0, rows: 0 };
+  rows = Math.max(1, Math.min(rows, n));
+  const cols = Math.ceil(n / rows);
+  const list = [];
+  let maxW = 0;
+  for (let r = 0; r < rows; r++) {
+    const row = items.slice(r * cols, (r + 1) * cols);
+    let x = 0;
+    const xs = [];
+    for (let i = 0; i < row.length; i++) {
+      if (i > 0) x += cell.w + (keyFn(row[i]) !== keyFn(row[i - 1]) ? LAYOUT.gap.family : 0);
+      xs.push(x);
+    }
+    const rowW = xs[xs.length - 1] || 0;
+    if (rowW > maxW) maxW = rowW;
+    for (let i = 0; i < row.length; i++) list.push({ n: row[i], x: xs[i] - rowW / 2, z: 0, row: r });
+  }
+  const d = (rows - 1) * cell.d;
+  for (const it of list) it.z = it.row * cell.d - d / 2;
+  return { list, w: maxW, d, cols, rows };
+}
+function engineTry(mode, rows, cell) {
+  const items = engineItems(mode);
+  const packs = {
+    1: items[1].length ? { list: [{ n: items[1][0], x: 0, z: 0, row: 0 }], w: 0, d: 0, cols: 1, rows: 1 } : { list: [], w: 0, d: 0, cols: 1, rows: 1 },
+    2: packRows(items[2], rows[2], projectKey, cell),
+    3: packRows(items[3], rows[3], domainKey, cell),
+    4: packRows(items[4], rows[4], sessionKey, cell),
+  };
+  const maxR = {};
+  for (const no of [1, 2, 3, 4]) maxR[no] = Math.max(0, ...items[no].map((n) => n.worldR));
+  const halfW = [];
+  const halfD = [];
+  for (const no of [1, 2, 3, 4]) {
+    halfW[no - 1] = packs[no].w / 2 + maxR[no] + LAYOUT.gap.band;
+    halfD[no - 1] = packs[no].d / 2 + maxR[no] + LAYOUT.gap.band;
+  }
+  const worldW = 2 * Math.max(...halfW) + (RETIRED_NODES.length ? 96 : 0);
+  return { packs, maxR, halfW, halfD, worldW, items, rows };
+}
+function engineBox(packs) {
+  let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
+  const take = (p) => { if (!p) return; if (p.x < x1) x1 = p.x; if (p.x > x2) x2 = p.x; if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y; };
+  for (const no of [1, 2, 3, 4]) {
+    const L = LAYERS[no - 1];
+    for (const cx of [L.x1, L.x2]) for (const cz of [L.z1, L.z2]) take(screenAt(cx, L.y, cz, no));
+    if (packs && packs[no]) for (const it of packs[no].list) take(screenAt(it.n.pos[0], it.n.pos[1], it.n.pos[2], no));
+  }
+  if (RETIRED_NODES.length) take(screenAt(RETIRED.pos[0], RETIRED.pos[1], RETIRED.pos[2], 4));
+  return { x1, x2, y1, y2, w: x2 - x1, h: y2 - y1 };
+}
+function centerScene() {
+  let y1 = Infinity, y2 = -Infinity;
+  for (const p of proj.values()) { if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y; }
+  if (!isFinite(y1) || !isFinite(y2)) return;
+  const target = Math.max(0, (H - 30 - (y2 - y1)) / 2);
+  cam.panY += target - y1;
+  HOME.panY = cam.panY;
+  markDirty();
+}/* 行数 × k 的粗搜（14:01 达标基线的解算口径） */
+function engineSolve(mode) {
+  const freeW = Math.max(200, W - rightInset());
+  const availH = Math.max(160, H - 30 - 40);
+  const bandH = (availH * LAYOUT.band.fill) / 4;
+  const items = engineItems(mode);
+  const cell = LAYOUT.cell;
+  let best = null;
+  for (let r2 = 1; r2 <= Math.min(items[2].length, 12); r2++) {
+    for (let r3 = 1; r3 <= Math.min(items[3].length, 6); r3++) {
+      for (let r4 = 1; r4 <= Math.min(items[4].length, 12); r4++) {
+        const t = engineTry(mode, { 2: r2, 3: r3, 4: r4 }, cell);
+        const k = (freeW * (1 - LAYOUT.zoom.fitPadX)) / Math.max(1, t.worldW);
+        let ok = true;
+        for (const no of [1, 2, 3, 4]) {
+          const h = (t.packs[no].d * SIN_P + 2 * t.maxR[no]) * k;
+          if (h > bandH * 0.99) { ok = false; break; }
+        }
+        if (!ok) continue;
+        if (!best || k > best.k) best = { k, t, bandH, freeW, availH, rows: { 2: r2, 3: r3, 4: r4 } };
+      }
+    }
+  }
+  if (!best) {
+    const t = engineTry(mode, { 2: 1, 3: 1, 4: 1 }, cell);
+    best = { k: (freeW * 0.7) / Math.max(1, t.worldW), t, bandH, freeW, availH, rows: { 2: 1, 3: 1, 4: 1 } };
+  }
+  return best;
+}
+function chooseMode() {
+  const full = engineSolve('full');
+  if (full && full.k >= 0.95) return 'full';
+  return 'compact';
+}
+/* 14:01 达标基线：层带均分、双轴 fit（k/覆盖已验收） */
+function applyEngine(mode) {
+  const S = engineSolve(mode);
+  LAYOUT_MODE = mode;
+  const { k, t } = S;
+  const freeWpx = Math.max(200, W - rightInset());
+  const Hc = Math.max(160, H - 30);
+  const availHpx = Math.max(160, H - 30 - 40);
+  const fillW = freeWpx * LAYOUT.band.fillW;
+  const fillH = availHpx * LAYOUT.band.fill;
+  const hPx = {};
+  for (const no of [1, 2, 3, 4]) hPx[no] = (t.packs[no].d * SIN_P + 2 * t.maxR[no]) * k;
+  let gapPx = Math.max(Math.max(hPx[1], hPx[2], hPx[3], hPx[4]) * 1.02, (fillH - (hPx[1] + hPx[4]) / 2) / 3);
+  const hidden = new Set();
+  if (mode === 'compact') {
+    for (const n of byLevel[2]) hidden.add(n.id);
+    for (const n of byLevel[4]) if (n.type === 'mission') hidden.add(n.id);
+  }
+  for (const n of NODES) {
+    n._hidden = hidden.has(n.id);
+    if (n._hidden && mode === 'compact' && n.layerNo === 2) {
+      const g = GROUP_OF.get(n.id);
+      if (g) n.pos = g.pos;
+    }
+  }
+  const items = engineItems(mode);
+  let kk = k;
+  const build = (k1, gp) => {
+    const gapW = gp / (k1 * COS_P);
+    const ys = [1.5 * gapW, 0.5 * gapW, -0.5 * gapW, -1.5 * gapW];
+    for (const no of [1, 2, 3, 4]) {
+      for (const it of t.packs[no].list) it.n.pos = [it.x, ys[no - 1] + (hash01(it.n.id) - 0.5) * LAYOUT.jitterY, it.z];
+      const band = LAYERS[no - 1];
+      band.y = ys[no - 1];
+      band.x1 = -t.halfW[no - 1]; band.x2 = t.halfW[no - 1];
+      band.z1 = -t.halfD[no - 1]; band.z2 = t.halfD[no - 1];
+      band.count = items[no].filter((n) => n.type !== 'mission').length;
+    }
+    const top = LAYERS[3];
+    if (RETIRED_NODES.length) {
+      RETIRED.count = RETIRED_NODES.length;
+      RETIRED.pos = [top.x2 - 26, top.y, top.z2 - 10];
+      for (const n of RETIRED_NODES) n.pos = RETIRED.pos.slice();
+    }
+    cam.dist = Math.max(60, cam.focal / Math.max(0.05, k1));
+    distGoal = cam.dist;
+    return gapW;
+  };
+  let gapW = build(kk, gapPx);
+  const solveK = () => {
+    let lo = 0.35, hi = Math.max(0.6, cam.focal / 420);
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      build(mid, gapPx);
+      if (engineBox(t.packs).w < fillW) lo = mid; else hi = mid;
+    }
+    kk = (lo + hi) / 2;
+    build(kk, gapPx);
+  };
+  const solveGap = () => {
+    let lo = 0, hi = Math.max(60, fillH);
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) / 2;
+      build(kk, mid);
+      if (engineBox(t.packs).h < fillH) lo = mid; else hi = mid;
+    }
+    gapPx = (lo + hi) / 2;
+    gapW = build(kk, gapPx);
+  };
+  solveK();
+  solveGap();
+  solveK();
+  solveGap();
+  {
+    /* ══ 层间距：世界单位闭式解（2026-11-04 第四次重写，这次不再有迭代）══════════════
+       为什么前几版反复出问题 —— 一句话：**层 y 曾经依赖「当前机位」**。
+       只要 y 依赖 f（机位/缩放/让位缩放），就必须在机位变化后重解；而重解又改包围盒、
+       改 fitCur、改机位……于是要么出现正反馈(层间距越解越大的「极大间距」)，要么出现
+       「第一次进体系没解对、转一下视角才对」这类时机 bug。**这是设计错误，不是参数错误。**
+
+       现在把「层间比例」定义在**世界空间**，它天然与机位无关：
+         记 θ=|俯仰|，cy=cos(HOME.yaw)，sy=sin(HOME.yaw)，cp=cosθ，sp=sinθ
+         屏幕纵向分量  V(x,y,z) = y·cp − (x·sy + z·cy)·sp
+         层内沿 z 走一格的世界格距  pitchW = cell.d · |cos(HOME.yaw)| · sp
+       第 no 层的**行中心**（该层所有节点在同一 y 上，各自 z1 不同）：
+         Vrow = y·cp − meanZ1[no]·sp
+       要求「上行中心 − 下行中心 = ratio · pitchW」，直接解出闭式：
+         Δy = ( ratio·pitchW − (meanZ1[下] − meanZ1[上])·sp ) / cp
+       关键性质：**Δy 里没有 f、没有 dist、没有 fitCur**。所以
+         · 缩放/旋转/让位/面板开合，层 y 一个都不用动（不重解 ⇒ 不可能有环）；
+         · 任何时机重跑这个函数，结果逐位相同（幂等 ⇒ 「第一次」和「第二次」不会有差别）；
+         · 屏幕上 gap/pitch 恒等于 ratio（两者同乘一个 f），比值天然守恒。
+       整摞摆完后再**一次性**按世界总高把 cam.dist 定到「刚好装进可用高」——
+       因为世界几何已定，px 高 ∝ 1/dist，一次除法就够，不需要循环逼近。 */
+    const gapRatioOf = () => (GAP_RATIO != null && GAP_RATIO > 0)
+      ? clamp(GAP_RATIO, 0.1, 2.5)        // 人工设定：下限 0.1（再小层间会压在一起），上限对齐滑杆 250%
+      : GAP_RATIO_AUTO;                   // 自动档：350% 层内格距（用户 2026-11-04 指定）
+    const ratio = gapRatioOf();
+    /* 层内竖向格距（世界）。用 HOME.yaw 而不是 cam.yaw：布局只该由数据决定，
+       不该由「人现在转到哪」决定（否则转视角层间距就变样，又是同一个 bug 的另一种长相）。 */
+    const GAP_PITCH_W = LAYOUT.cell.d * Math.abs(Math.cos(HOME.yaw)) * SIN_P;
+    /* 每层节点的 z1 均值（z1 = x·sy + z·cy，即「沿视向的深度分量」）与世界半径。
+       只跟数据有关，一次性算好（t.packs 此时已是最终排布）。
+       z1 均值决定这一层的**行中心**在世界纵向上的高度：V = y·cp − meanZ1·sp。 */
+    const Z1MEAN = {}, RW = {};
+    {
+      const cy0 = Math.cos(HOME.yaw), sy0 = Math.sin(HOME.yaw);
+      for (const no of [1, 2, 3, 4]) {
+        let sum = 0, n = 0;
+        for (const it of t.packs[no].list) { sum += it.x * sy0 + it.z * cy0; n++; }
+        Z1MEAN[no] = n ? sum / n : 0;
+        RW[no] = t.maxR[no] || 0;
+      }
+    }
+    /* 按 ratio 求四层的世界 y（纯函数：无副作用、无全局读取、无迭代）。
+       **顶层锚在 y=0**，不继承 build() 里那个 gapPx/gapW 的估算值 ——
+       那是第一版的内间距猜测（engineSolve 的两轮二分），排版最后会被这里整个覆盖；
+       如果拿它当锚点，最终几何就仍带着「上一轮解算的残留」，冷启动与热重排会对不上，
+       用户看到的就是「第一次进去层间距极大、后面又正常」。锚定 0 之后：
+         ys 只由「数据 + ratio」决定 ⇒ 冷启动 / 切换 / 缩放 / 重排 全部逐位相同。
+       画面居中由 cam.panY（centerScene）负责，不靠绝对 y。
+
+       推导（见 measureGaps 的口径说明）：
+         gapV = Δy·cp + (meanZ1[下] − meanZ1[上])·sp
+         令 gapV = ratio·pitchW  ⇒  Δy = (ratio·pitchW − (meanZ1[下]−meanZ1[上])·sp) / cp
+       **不含节点半径** —— 半径是「屏幕像素恒定」的量（pxMin~pxMax 夹住），
+       把它塞进世界公式会引入对 f 的依赖，而 f 依赖 dist ⇒ 又回到「布局依赖机位」的老坑。 */
+    /* 按 ratio 求四层的世界 y（纯函数：无副作用、无全局读取、无迭代）。
+       ══ 2026-11-04 第八修：整摞以 **y=0 居中**（用户要求「原点是中间层的最中央」）══
+       以前顶层锚在 y=0，于是世界原点正好落在 L1 层（体系层）上 —— 而旋转/俯仰是绕世界原点做的，
+       人眼看到的就是「一直在绕着体系那个节点转」。现在把整摞的重心摆到 y=0：
+       四层取中间两层的中心（ys[1] 与 ys[2] 的中点）为 0，于是原点落在
+       「项目层与岗位层之间」，也就是整摞的正中央。
+       这是**纯平移**，不改变任何层间距（相邻 y 差完全不变），所以比例口径不受影响。
+
+       推导（见 measureGaps 的口径说明）：
+         gapV = Δy·cp + (meanZ1[下] − meanZ1[上])·sp
+         令 gapV = ratio·pitchW  ⇒  Δy = (ratio·pitchW − (meanZ1[下]−meanZ1[上])·sp) / cp
+       **不含节点半径** —— 半径是「屏幕像素恒定」的量（pxMin~pxMax 夹住），
+       把它塞进世界公式会引入对 f 的依赖，而 f 依赖 dist ⇒ 又回到「布局依赖机位」的老坑。 */
+    const stackYsOf = (rt) => {
+      const out = [0];
+      for (let no = 2; no <= 4; no++) {
+        const dy = (rt * GAP_PITCH_W - (Z1MEAN[no] - Z1MEAN[no - 1]) * SIN_P) / COS_P;
+        out.push(out[no - 2] - dy);
+      }
+      /* 重心归零：中间两层的中心对准 y=0（偶数层时「中间」是中间那道缝） */
+      const mid = (out[Math.floor((out.length - 1) / 2)] + out[Math.ceil((out.length - 1) / 2)]) / 2;
+      return out.map((v) => v - mid);
+    };
+    /* 把给定 y 落到节点/层带上（只动 y，x/z 一概不碰） */
+    const applyYs = (arr) => {
+      for (const no of [1, 2, 3, 4]) {
+        for (const it of t.packs[no].list) it.n.pos = [it.x, arr[no - 1] + (hash01(it.n.id) - 0.5) * LAYOUT.jitterY, it.z];
+        LAYERS[no - 1].y = arr[no - 1];
+      }
+      const top = LAYERS[3];
+      if (RETIRED_NODES.length) {
+        RETIRED.count = RETIRED_NODES.length;
+        RETIRED.pos = [top.x2 - 26, top.y, top.z2 - 10];
+        for (const n of RETIRED_NODES) n.pos = RETIRED.pos.slice();
+      }
+    };
+    /* 实测（只读投影，不改一个 y）：
+       · **px 读数用「行质心」的屏幕纵距** —— 它随视角/缩放/让位一起变，这才是人眼看到的那个数。
+         为什么不用「节点上下沿之差」：沿里含**屏幕像素恒定的半径**（pxMin~pxMax 夹住），
+         那个半径不随缩放变，会把世界间隔的缩放效果抵消掉一部分，读数就不跟随了。
+         质心没有这个问题：它只跟节点的投影位置有关，转视角/缩放都实打实改变它。
+       · **比值用世界纵向 u 空间**：gapV ÷ pitchW，按构造恒等于设定值，
+         与机位、缩放、让位全都无关 ⇒ 可以当硬性回归断言。
+       两者各司其职：比值是「设定对不对」，px 是「现在看着多宽」。 */
+    const measureGaps = () => {
+      const measured = [null], ratioPerPair = [null];
+      const dbg = (window.__gapDbg = {});
+      const rowCenter = (no) => {
+        const y = LAYERS[no - 1].y;
+        const v = y * COS_P - Z1MEAN[no] * SIN_P;      // 世界纵向（与机位无关）
+        let sy = 0, n = 0, fsum = 0;
+        for (const it of t.packs[no].list) {
+          const p = project([it.x, y + (hash01(it.n.id) - 0.5) * LAYOUT.jitterY, it.z]);
+          if (!p) continue;
+          sy += p.y; fsum += p.f; n++;
+        }
+        return { v, sy: n ? sy / n : null, f: n ? fsum / n : (kScale() || 1), n };
+      };
+      for (let no = 2; no <= 4; no++) {
+        const up = rowCenter(no - 1), low = rowCenter(no);
+        const gapV = up.v - low.v;                       // 上行的 V 更大（更高）
+        measured[no] = (up.sy != null && low.sy != null) ? Math.round(low.sy - up.sy) : null;
+        ratioPerPair[no] = +(gapV / GAP_PITCH_W).toFixed(2);
+        dbg[no] = {
+          gapV: Math.round(gapV * 10) / 10, pitchW: Math.round(GAP_PITCH_W * 10) / 10,
+          pxCentroid: measured[no], ratio: ratioPerPair[no],
+          dy: Math.round(LAYERS[no - 2].y - LAYERS[no - 1].y),
+          fUp: +up.f.toFixed(3), fLow: +low.f.toFixed(3), nodes: up.n + '/' + low.n,
+        };
+      }
+      window.__gapMeasured = measured;
+      window.__gapRatioPerPair = ratioPerPair;
+      return measured;
+    };
+    /* 摆一次到位：算 y → 落位 → 量读数。
+       ══ 2026-11-04 第七修：这里**不再动 cam.dist**（用户报「拖滑块画面快速闪烁，
+          像视角快速放大缩小、镜头在快速冲近冲远」就是这一段干的）══
+       旧做法的补偿逻辑：层被推高 → 投影总高超出可用高 → 把 cam.dist 乘 over 退远。
+       在滑块连续拖动时，每拖一格都退一次机位 ⇒ dist 一路变（实测 20 步里 533→798），
+       而 dist 一变，**透视就变**（近大远小、层间距 px 全跟着变），人眼看到的就是镜头在冲近冲远。
+       现在改成：距离恒定，超出的部分用 zoomCur 承担 —— 它只是把画面等比缩小，
+       透视关系一点不动，所以拖动时是「整张图匀速缩放」，没有镜头推进感。
+       注意 zoomCur 也归「用户缩放」所有：这里只**缩小到刚好装下**（取 min），
+       绝不放大（用户自己放大过的部分要保留），并且按世界高比例一次算准（px ∝ zoom）。 */
+    const layoutGap = (rt) => {
+      const ys = stackYsOf(rt);
+      applyYs(ys);
+      window.__gapWorld = ys.map((v) => Math.round(v));
+      window.__gapDy = Math.round(ys[0] - ys[1]);
+      window.__ys = ys.slice();
+      window.__gapRatio = rt;
+      measureGaps();
+      return ys;
+    };
+    /* 「整摞装得下」：只缩 zoomCur，不动机位（见上）。
+       返回是否动过 —— 调用方据此决定要不要把 zoomGoal 也带上。 */
+    const fitZoomToBox = () => {
+      const box = engineBox(t.packs);
+      if (!(box.h > 1) || !(fillH > 1)) return false;
+      const over = box.h / fillH;
+      if (over <= 1.0) return false;
+      /* 世界几何已定，px 高 ∝ zoom ⇒ 一次除法即准；
+         仍夹在 ZOOM_MIN_MUL 之上，免得极端比例把画面缩成看不见。 */
+      const next = Math.max(ZOOM_MIN_MUL, zoomGoal / over);
+      if (!(next < zoomGoal - 1e-4)) return false;
+      zoomGoal = next;
+      zoomCur = Math.min(zoomCur, next);   // 立刻生效，拖动滑杆时不要有"先大后小"的滞后
+      markDirty();
+      return true;
+    };
+    layoutGap(ratio);
+    fitZoomToBox();
+    /* 只**读**的复测：人一转视角，同一个世界间隔占的 px 就变了，滑块上的 px 必须跟着变才诚实
+       （文件三维图就是这样；本页之前只在 dist 变化时复测，所以「px 不随视角变」）。
+       它一个 y 都不改 ⇒ 不可能构成反馈环。 */
+    window.__remeasureGaps = () => { measureGaps(); return window.__gapMeasured; };
+    /* 人工改比例：重摆层 y + 「缩放到装得下」。**不碰 k / pan / cam.dist / applyEngine**。
+       注：这里也不重置 zoomCur —— 用户拖滑杆时只该看到层间距变化，
+       不该因为每格都重置缩放而变成"整张图忽大忽小"（那又是一种闪烁）。 */
+    window.__solveGapOnly = (ratioWanted) => {
+      const rt = clamp(Number(ratioWanted) > 0 ? Number(ratioWanted) : GAP_RATIO_AUTO, 0.1, 2.5);
+      layoutGap(rt);
+      fitZoomToBox();
+      measureGaps();
+      return window.__gapMeasured;
+    };
+  }
+  let b = engineBox(t.packs);
+  cam.panY += Math.max(0, (Hc - b.h) / 2) - b.y1;
+  HOME.dist = cam.dist; HOME.panX = 0; HOME.panY = cam.panY;
+  cam.panX = 0;
+  b = engineBox(t.packs);
+  ZOOM.min = Math.max(60, cam.focal / LAYOUT.zoom.minInK);
+  ZOOM.max = cam.dist * 1.02;
+  if (typeof syncGapUI === 'function') syncGapUI();
+  ENGINE = {
+    mode, k: kk, dist: cam.dist, pitch: LAYOUT.cell.d,
+    gap: gapPx, gapCap: LAYOUT.band.gapCapPx,
+    rows: S.rows, worldW: t.worldW, packs: t.packs, freeW: freeWpx, availH: Hc,
+    covX: +(b.w / freeWpx).toFixed(3), covY: +(b.h / Hc).toFixed(3), H: +b.h.toFixed(1),
+  };
+  markDirty();
+  return ENGINE;
+}
 /* ---------------- 相机 / 投影 ---------------- */
 const canvas = $('view');
 const ctx = canvas.getContext('2d', { alpha: false });
 const cam = { yaw: 0.2269, pitch: -0.9599, dist: 1240, panX: 0, panY: -26, focal: 1000 };
 const HOME = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, panX: cam.panX, panY: cam.panY, focal: cam.focal };
+/* 缩放上下限：不再写死 320/2400，由「场景摆得下」与「最小节点看得清」两头反推（applyFitView 里算） */
+/* 缩放上下限：0＝尚未由 applyFitView 计算（boot 时一定会算）；不是「写死 2400」，
+   运行时 max 恒等于 fitDist × 1.02、min 恒等于 focal / 最小可读 k。 */
+const ZOOM = { min: 0, max: 0 };
+function sceneBounds() {
+  let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity, z1 = Infinity, z2 = -Infinity;
+  const take = (x, y, z) => {
+    if (x < x1) x1 = x; if (x > x2) x2 = x;
+    if (y < y1) y1 = y; if (y > y2) y2 = y;
+    if (z < z1) z1 = z; if (z > z2) z2 = z;
+  };
+  for (const n of NODES) take(n.pos[0], n.pos[1], n.pos[2]);
+  for (const L of LAYERS) { take(L.x1, L.y, L.z1); take(L.x2, L.y, L.z2); }
+  if (RETIRED.count) take(RETIRED.pos[0], RETIRED.pos[1], RETIRED.pos[2]);
+  return { x1, x2, y1, y2, z1, z2 };
+}
+/* 初始机位＝把整个场景装进画布（fit）；缩放上界＝这个 dist，下界＝最小节点可读的 dist */
+function applyFitView() {
+  const b = sceneBounds();
+  const wW = Math.max(1, b.x2 - b.x1);
+  const wH = Math.max(1, (b.y2 - b.y1) * COS_P + (b.z2 - b.z1) * SIN_P);
+  /* 可用区域＝画布减去右侧面板那一列（与 measureFit 的口径一致，避免「先 fit 再被缩」） */
+  const availW = Math.max(240, W - rightInset());
+  const k = Math.min(
+    (availW * (1 - LAYOUT.zoom.fitPadX)) / wW,
+    ((H - 30 - 34) * (1 - LAYOUT.zoom.fitPadY)) / wH);
+  const d = Math.max(80, cam.focal / Math.max(0.05, k));
+  cam.dist = d; distGoal = d; HOME.dist = d;
+  ZOOM.min = Math.max(60, cam.focal / LAYOUT.zoom.minInK);
+  ZOOM.max = d * LAYOUT.zoom.outK;
+  return { fitDist: d, zoomMin: ZOOM.min, zoomMax: ZOOM.max, k: +k.toFixed(3) };
+}
 let axisMode = false;
 // 正交投影开关：本页没有正交通道，永远 false（自检会断言，别再引入正交渲染）
 let ortho = false;
@@ -574,14 +1198,14 @@ function restoreFromAxis(tag) {
   anim = null;
   distGoal = cam.dist;
   axisMode = false;
-  dirty = true;
+  markDirty();
   if (tag) logOnce(tag);
 }
 function finishAnim() {
   if (!anim) return;
   if (anim.to) { cam.yaw = anim.to.yaw; cam.pitch = anim.to.pitch; cam.dist = anim.to.dist; }
   anim = null;
-  dirty = true;
+  markDirty();
 }
 function logOnce(tag) {
   window.__errors = window.__errors || [];
@@ -619,7 +1243,48 @@ function selfCheckCameraAnimated() {
   });
 }
 
-let W = 1, H = 1, DPR = 1, dirty = true;
+let W = 1, H = 1, DPR = 1;
+let dirty = true;
+/* ══ 按需渲染（2026-11-04 第六修：用户反馈「GUI 很重」）════════════════════════
+   病根不是「画得多」，是「醒着不动」：loop 以前**无条件** requestAnimationFrame，
+   实测静止状态 61 帧/秒、其中 draw() 恒为 0 次 —— 一帧有效工作都没有，
+   却让合成器与整个 DSH 窗口永远进不了 idle。两个视图页叠加，就是用户感到的「重」。
+   现在改成「有事才画、画完就睡」：任何会使画面变化的入口调 markDirty()（置脏 + 请求一帧），
+   帧末若无事可做（不脏、无动画、无缓动、读数没变）就**不再排下一帧**，彻底休眠。
+   ⚠ 新加任何「改画面但不走 loop 缓存」的入口时，务必给它补一个 markDirty()，
+     否则会出现「点了没反应、动一下鼠标才刷新」——这是按需渲染唯一的坑。 */
+let rafId = 0;
+function kick() {
+  if (rafId) return;
+  rafId = requestAnimationFrame(loop);
+}
+function markDirty() { dirty = true; kick(); }
+// 初始化完成前 ResizeObserver 会先触发一次，那一次不许 draw()（配色 tokens 还没读进来）
+let ready = false;
+/* 布局重算的**唯一**时机（除 boot）：画布真的换了尺寸。
+   用户 2026-11-03 定的口径＝「只冻重置，视口变化仍重算」：点重置不再重算布局（层间距不变），
+   但拖分割线 / 窗口缩放 / 进出全屏时尺寸真变了必须重排，否则窄面板下四层会糊成一团。
+   防抖 180ms：拖分割线时 ResizeObserver 连续触发，engineSolve 是三层枚举 + 两次二分，
+   每帧跑会卡；停下来再算一次就够。 */
+let solveW = 0, solveH = 0, solveTimer = 0;
+function maybeResolve() {
+  if (!ready) return;
+  if (W === solveW && H === solveH) return;
+  if (solveTimer) return;                 // 已经排上了就不再排（否则每帧重置计时器，永远等不到）
+  solveTimer = setTimeout(() => {
+    solveTimer = 0;
+    if (W === solveW && H === solveH) return;
+    solveW = W; solveH = H;
+    applyEngine(chooseMode());
+    sceneW = measureScene();
+    syncPanels();
+    measureFit();
+    fitCur = fitTarget();
+    fitW = W;
+    distGoal = cam.dist;
+    markDirty();
+  }, 180);
+}
 const proj = new Map();
 function resize() {
   const r = canvas.getBoundingClientRect();
@@ -629,7 +1294,11 @@ function resize() {
   canvas.width = Math.round(W * DPR);
   canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  dirty = true;
+  markDirty();
+  /* 为什么必须同步补一帧：改 canvas.width/height 会**立即清空位图**，重绘却要等下一次 rAF。
+     拖动中间分割线时首尾两个尺寸同时变 ⇒ ResizeObserver 连续触发 ⇒ 反复出现"清空完还没画"的黑帧
+     （用户 2026-10-26 截到的黑屏就是这个）。draw() 很便宜（~1ms），同步画一次就把这一帧填上。 */
+  if (ready) { maybeResolve(); draw(); }   // 尺寸真的变了才重排布局；面板开合不改画布尺寸，所以不触发
 }
 new ResizeObserver(resize).observe(canvas);
 resize();
@@ -642,6 +1311,7 @@ function readTokens() {
     accent: g('--accent'), accentLine: g('--accent-line'), paused: g('--paused'), off: g('--off'), conn: g('--conn'),
     tick: g('--tick'), tickMajor: g('--tick-major'), slot: g('--slot'), slotMain: g('--slot-main'),
     well: g('--well'), fgStrong: g('--fg-strong'), panel: g('--panel'),
+    light: document.documentElement.getAttribute('data-theme') === 'light',
   };
 }
 // 面板是右侧浮层：画面中心让到剩余区域，剩余宽度不够时整体等比缩到装得下（都不瞬移）
@@ -649,8 +1319,36 @@ let biasCur = 0;        // 水平让位（px，每帧缓动）
 let fitCur = 1;         // 让位缩放（等价于改视角，不改机位、不进 camSnap）
 let fitGoal = 1;        // 让位缩放的目标值（只在面板开合/视口变化时重算）
 let fitW = 0;           // 上次计算 fit 时的画布宽度
-let distGoal = 0;       // 滚轮缩放的平滑目标（0 = 跟随 cam.dist）
+let distGoal = 0;       // 相机距离的平滑目标（只给「聚焦节点」这类改机位的动作用）
+/* ══ 缩放＝**二维画面缩放**，不是把相机往前开（2026-11-04 第七修，用户明确要求）══════════
+   用户原话：「我希望的滚轮局部放大，不是调节摄像头机位远近，而是直接以鼠标位置为中心放大画面」。
+   旧实现改 cam.dist：① 透视随之连续变化，四层相对大小与层间距 px 全都在变，
+   拖滑杆/滚轮时看起来像「镜头快速冲近冲远」（用户报的闪烁）；② 范围被 ZOOM.min/max 掐死，
+   滚两下就到头（用户报的「范围过小」）；③ 还会和「层间距 px 读数」互相干扰。
+   现在改成：cam.dist 恒定，只动 zoomCur 这个**纯屏幕缩放系数**（乘进 project 的 f），
+   整张图等比放大、透视一点不变 —— 这才是「放大画面」，而不是「走近看」。 */
+const ZOOM_MAX_MUL = 12;        // 最多放大 12 倍（相对适配视图）
+const ZOOM_MIN_MUL = 0.18;      // 最多缩小到 18%
+const ZOOM_STEP = 0.12;         // 滚轮一格 ≈ 12%（旧版 5.5%，滚半天没反应）
+let zoomCur = 1;                // 当前画面缩放（1＝适配视图）
+let zoomGoal = 1;               // 目标值（平滑逼近，不瞬跳）
+// 缩放的屏幕锚点：相对投影原点（W/2 + biasCur, H/2）的偏移（px）。
+// 屏幕点 S = C + pan + zoom·v ⇒ 让锚点不动需 pan' = a·(1−r) + r·pan（r 为本帧缩放比）。
+// 这样光标下那一点逐帧钉死，是「以鼠标位置为中心放大」的全部实现。
+let zoomAnchor = null;
 let sceneW = 0;         // 上一帧量到的画面宽度（已除掉 fitCur）
+let sceneH = 0;         // 上一帧量到的画面高度（同上）
+let scenePxW = 0, scenePxH = 0;   // 投影后的像素宽高（fit 判「本来就装得下」用这个）
+/* 上一次复测读数时的「机位 + 视口」签名：只有它变了才重量 px（纯读，不改任何 y）。
+   上一版的病根就是在 loop 里**改 y**（重解布局）→ 包围盒变 → k 变 → 再改，正反馈。
+   这里必须包含 yaw/pitch/fitCur，否则「转一下视角 px 不跟着变」——用户明确报过这一条。 */
+let lastMeasureSig = '';
+/* LOD：k＝「每个世界单位占多少屏幕像素」（含让位缩放）。远看聚合、中距看标签、近看细节。
+   旧版只有一句 fitCur<0.8 就丢会话标签，离得近也不会长出新东西；这里升级成三档。 */
+/* LOD：k＝「每个世界单位占多少屏幕像素」（含让位缩放与用户缩放）。
+   必须把 zoomCur 算进去，否则放大 12 倍后仍判「远看」、一直不给标签。 */
+function kScale() { return (cam.focal / Math.max(1, cam.dist)) * fitCur * zoomCur; }
+function lodTier() { const k = kScale(); return k < LAYOUT.lod.far ? 'far' : k < LAYOUT.lod.near ? 'mid' : 'near'; }
 const isOpen = (el) => Boolean(el) && !el.classList.contains('hidden') && !el.classList.contains('collapsed');
 function rightInset() {
   const pr = $('pRight'), pl = $('pLeft');
@@ -666,23 +1364,79 @@ function biasTarget() { const ins = rightInset(); return ins ? -Math.min(ins, W 
    上一版的滚轮抖动就是这个反馈环。 */
 function measureFit() {
   const ins = rightInset();
-  fitGoal = (ins > 0 && sceneW) ? Math.max(0.4, Math.min(1, (W - ins - 26) / (sceneW + 30))) : 1;
+  if (!(ins > 0) || !scenePxW) { fitGoal = 1; return; }
+  /* 双轴取 min，而且用「已投影出来的像素」判断：引擎已经按可用区排好时这里就该是 1，
+     否则会被再缩一次（旧版只按世界宽算，面板一开就白缩 5%，正是窄面板吃亏的根源）。 */
+  const wRatio = (W - ins - 24) / (scenePxW + 16);
+  const hRatio = (H - 30 - 8) / (scenePxH + 12);
+  fitGoal = Math.max(0.4, Math.min(1, wRatio, hRatio));
 }
 function fitTarget() { return fitGoal; }
-/* 量「画出来的」宽度：节点 + 层板四角（层板比节点宽得多，只量节点会低估） */
+/* 量「画出来的」宽高：节点 + 层板四角（层板比节点宽得多，只量节点会低估） */
 function measureScene() {
-  let mn = Infinity, mx = -Infinity;
-  const take = (p) => { if (!p) return; if (p.x < mn) mn = p.x; if (p.x > mx) mx = p.x; };
+  let mn = Infinity, mx = -Infinity, mn2 = Infinity, mx2 = -Infinity;
+  const take = (p) => {
+    if (!p) return;
+    if (p.x < mn) mn = p.x; if (p.x > mx) mx = p.x;
+    if (p.y < mn2) mn2 = p.y; if (p.y > mx2) mx2 = p.y;
+  };
   for (const p of proj.values()) take(p);
   const bands = (typeof LAYERS !== 'undefined' && (typeof layoutMode === 'undefined' || layoutMode === 'cnn')) ? LAYERS : [];
   for (let i = 0; i < bands.length; i++) {
     const L = bands[i];
     for (const cx of [L.x1, L.x2]) for (const cz of [L.z1, L.z2]) take(screenAt(cx, L.y, cz, L.no || i + 1));
   }
-  if (!isFinite(mn) || !fitCur) return sceneW;
-  return (mx - mn) / fitCur;
+  if (!isFinite(mn)) return sceneW;
+  scenePxW = mx - mn;
+  scenePxH = mx2 - mn2;
+  if (!fitCur) return sceneW;
+  sceneH = scenePxH / fitCur;
+  return scenePxW / fitCur;
 }
 function biasX() { return biasCur; }
+/* ══ 旋转/俯仰的原点＝**按下时鼠标所在的那个屏幕点**（2026-11-05 第三版，用户定案）══════
+   演进过程（三次都记着，别再走回头路）：
+     ① 绕世界原点         → 原点落在体系层那个节点上，看着像"永远绕着体系转"；
+     ② 绕画面中点         → 想看的东西仍会被转出画面（用户实测反馈）；
+     ③ **绕按下点（本版）** → 按住哪里就以哪里为轴，想看的东西不会跑。
+   用户原话：「将鼠标拖动视角时的第一次点击位置作为原点」。
+   实现要点：
+     · 按下时把屏幕点反解成世界点，**连同它当时的屏幕坐标**一起存下来（一次，不重算）；
+     · 每 move 转过角度后，把这个世界点重新投影、补 pan 让它回到**原来那个屏幕位置**；
+     · 补偿只在 pointermove 里做（每次 move 一次），**loop 里绝不逐帧补** ——
+       上一版在 loop 里逐帧补，每帧 markDirty ⇒ 按住就 60fps 全量重绘 ⇒ 掉帧。
+   反解需要定深度：屏幕一点对应一条射线。取 **zc = cam.dist**（场景中心所在深度），
+   于是支点落在"按下点方向、场景中深度"处；按住画面中心且平移为零时它恰好是世界原点。 */
+function orbitPivotAt(sx, sy) {
+  if (axisMode) return null;                     // 层轴视角是另一套几何，不参与
+  const f0 = cam.focal * fitCur * zoomCur;
+  if (!(f0 > 0) || !(cam.dist > 0)) return null;
+  const zc = cam.dist;                           // 深度取场景中心
+  /* 屏幕式子：screenX = W/2 + x1·f + panX + biasCur,  screenY = H/2 − y1·f + panY
+     令它等于按下的 (sx, sy)：
+       x1 = (sx − W/2 − biasCur − panX) / f0 · zc
+       y1 = (H/2 + panY − sy) / f0 · zc
+     biasCur 在这里**必须**算进去：面板展开时画面整体让位，同一个屏幕坐标对应的世界点会变。 */
+  const x1 = ((sx - W / 2 - biasCur - cam.panX) / f0) * zc;
+  const y1 = ((H / 2 + cam.panY - sy) / f0) * zc;
+  const cp = Math.cos(-cam.pitch), sp = Math.sin(-cam.pitch);
+  const cyw = Math.cos(cam.yaw), syw = Math.sin(cam.yaw);
+  const z2 = cam.dist - zc;                      // = 0
+  /* 逆旋转：y1 = y·cp − z1·sp, z2 = y·sp + z1·cp  ⇒  y = y1·cp + z2·sp, z1 = −y1·sp + z2·cp */
+  const y = y1 * cp + z2 * sp;
+  const z1 = -y1 * sp + z2 * cp;
+  /* 再逆一层：x1 = x·cy − z·sy, z1 = x·sy + z·cy  ⇒  x = x1·cy + z1·sy, z = −x1·sy + z1·cy */
+  return [x1 * cyw + z1 * syw, y, -x1 * syw + z1 * cyw];
+}
+/* 旋转后把支点钉回**它按下时所在的屏幕位置**：只补一次 pan，**不进 loop、不逐帧跑**。
+   参数 a ＝ { p: 世界点, sx, sy: 按下时的屏幕坐标 }，由 pointerdown 一次算好。 */
+function anchorOrbit(a) {
+  if (!a || !a.p) return;
+  const q = project(a.p);
+  if (!q) return;
+  cam.panX += a.sx - q.x;
+  cam.panY += a.sy - q.y;
+}
 function project(p) {
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
   // 俯仰符号约定：负＝从上往下看（状态条显示负数才是俯视）。内部按 -pitch 旋转。
@@ -697,8 +1451,9 @@ function project(p) {
   if (zc <= 8) return null;
   // 弱透视：四块层板看起来一样大，像工程分层图
   // 真透视：f 随深度连续变化。层轴视角也走这一条，页面里没有正交分支。
-  // fitCur 只是让位时的整体缩放（等价改视角），不改机位、不进 camSnap。
-  const f = (cam.focal / zc) * fitCur;
+  // fitCur＝让位缩放（面板开合时整体缩，不改机位、不进 camSnap）；
+  // zoomCur＝用户滚轮缩放（纯屏幕系数，不改 cam.dist ⇒ 透视关系恒定，放大的是"画面"不是"走近"）。
+  const f = (cam.focal / zc) * fitCur * zoomCur;
   return { x: W / 2 + x1 * f + cam.panX + biasX(), y: H / 2 - y1 * f + cam.panY, z: zc, f };
 }
 
@@ -716,6 +1471,7 @@ const isDeclared = (n) => Boolean(n.props && (
   (n.type === 'project' && Array.isArray(n.props.sources) && n.props.sources.includes('declaration'))
 ));
 function visible(n) {
+  if (n._hidden) return false;
   const q = ($('q').value || '').trim().toLowerCase();
   if (q) {
     const hay = [n.name, n.type, n.id, n.hint, JSON.stringify(n.props || {})].filter(Boolean).join(' ').toLowerCase();
@@ -752,7 +1508,7 @@ function edgeStyle(verified) {
 }
 /* 地面网格 + 四角立柱：把「这是从上往下看的一摞层」画死。
    没有这两样时，俯视/仰视在视觉上两义（人眼会翻），就会出现「看着像仰视」「远小近大反了」的错觉。 */
-const GROUND_DROP = 120;
+const GROUND_DROP = Math.max(56, Math.round((LAYERS[0].y - LAYERS[3].y) * 0.22));
 function groundLevel() { return (LAYERS.length ? LAYERS[LAYERS.length - 1].y : 0) - GROUND_DROP; }
 /* 深色空白处的「精密仪器 + 作图痕迹」：主尺（4/20/40 三级刻度 + 零位）、
    四角界标、稀疏十字准星、一条带端标的量距线、一段很淡的圆弧痕迹。
@@ -840,7 +1596,7 @@ function depthRel(px) {
   return mid > 0 && px && px.f ? px.f / mid : 1;
 }
 function drawBands() {
-  const tint = { 1: '#6ea79a', 2: '#c9a227', 3: '#b0813f', 4: '#7f93b8' };
+  const tint = { 1: '#aab0b7', 2: '#a09a8d', 3: '#7d838b', 4: '#6f757d' };
   for (const L of LAYERS) {
     const corners = [[L.x1, L.y, L.z1], [L.x2, L.y, L.z1], [L.x2, L.y, L.z2], [L.x1, L.y, L.z2]]
       .map((q) => screenAt(q[0], q[1], q[2], L.no));
@@ -849,32 +1605,65 @@ function drawBands() {
     ctx.beginPath();
     corners.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
     ctx.closePath();
-    ctx.fillStyle = hexA(tint[L.no], 0.04);
+    const washK = BAND_STYLE === 'tint' ? 1 : (C.light ? 1.7 : 2.4);   // 亮色纸面上压到 0.054，避免看起来像脏污
+    ctx.fillStyle = hexA(tint[L.no], (L.no === 1 ? (C.light ? 0.05 : 0.03) : (C.light ? 0.032 : 0.014)) * washK);
     ctx.fill();
-    ctx.strokeStyle = L.no === 1 ? C.accentLine : C.hair;
-    ctx.globalAlpha = 0.55;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    // 层基线：中间一条实线，让四条带一眼能分开
-    const b1 = screenAt(L.x1 + 30, L.y, 0, L.no);
-    const b2 = screenAt(L.x2 - 30, L.y, 0, L.no);
-    if (b1 && b2) {
-      ctx.globalAlpha = 0.45;
-      ctx.strokeStyle = hexA(tint[L.no], 0.9);
-      ctx.beginPath(); ctx.moveTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
+    /* 不描整圈：四条层的矩形一旦整圈描边，边线会横穿上下相邻层的节点，
+       看起来像「破面」。这里只留前沿一条线 + 四角短刻，层的边界靠底色和层标表达。 */
+    const fe1 = screenAt(L.x1 + 6, L.y, L.z2, L.no);
+    const fe2 = screenAt(L.x2 - 6, L.y, L.z2, L.no);
+    if (fe1 && fe2) {
+      /* 只有体系那一层用实线（它只有 1 个节点，不会撞到别人）；其余层用极淡虚线当「层痕」，
+         实线会横穿上下相邻层的节点，看着像破面。 */
+      ctx.globalAlpha = L.no === 1 ? 0.5 : 0.07;
+      ctx.strokeStyle = L.no === 1 ? C.accent : hexA(tint[L.no], 0.9);
+      ctx.lineWidth = 1.1;
+      if (L.no !== 1) ctx.setLineDash([4, 10]);
+      ctx.beginPath(); ctx.moveTo(fe1.x, fe1.y); ctx.lineTo(fe2.x, fe2.y); ctx.stroke();
+      ctx.setLineDash([]);
     }
-    // 层标：贴在层的左外侧（右对齐）
-    const anchor = screenAt(L.x1, L.y, 0, L.no);
+    // 层标：贴在层的前左角下方（落在层与层之间的空档里，且登记占位，节点标签会绕开它）
+    const anchor = screenAt(L.x1, L.y, L.z2, L.no);
     if (anchor) {
       ctx.globalAlpha = 0.95;
       ctx.fillStyle = L.no === 1 ? C.accent : C.dim;
       ctx.font = '600 11.5px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
       ctx.textBaseline = 'middle';
-      const lx = anchor.x - 9;
-      const atRight = lx > 130;
+      const text = `L${L.no} ${L.label} ${L.count}${L.no === 4 && RETIRED.count ? `（退役 ${RETIRED.count}）` : ''}`;
+      const tw = ctx.measureText(text).width;
+      const ly = anchor.y + 11;
+      const lx = anchor.x - 6;
+      const atRight = lx - tw > 6;
       ctx.textAlign = atRight ? 'right' : 'left';
-      const extra = L.no === 4 && RETIRED.count ? `（退役 ${RETIRED.count}）` : '';
-      ctx.fillText(`L${L.no} ${L.label} ${L.count}${extra}`, atRight ? lx : 8, anchor.y);
+      const tx = atRight ? lx : 8;
+      ctx.fillText(text, tx, ly);
+      const x1 = atRight ? lx - tw - 2 : tx - 2;
+      labelBoxes.push({ x1, y1: ly - 8, x2: x1 + tw + 4, y2: ly + 8 });
+    }
+    /* 层界可选实验（?band=shelf|spine）：中脊线／前左角刻度，都是低对比、不与节点抢视觉 */
+    if (BAND_STYLE === 'shelf' || BAND_STYLE === 'spine') {
+      const s1 = screenAt(L.x1 + 10, L.y, 0, L.no);
+      const s2 = screenAt(L.x2 - 10, L.y, 0, L.no);
+      if (s1 && s2) {
+        ctx.globalAlpha = 0.22;
+        ctx.strokeStyle = hexA(tint[L.no], 0.9);
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.stroke();
+      }
+    }
+    if (BAND_STYLE === 'spine') {
+      const c0 = screenAt(L.x1, L.y, L.z2, L.no);
+      if (c0) {
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = L.no === 1 ? C.accent : hexA(tint[L.no], 0.9);
+        ctx.lineWidth = 1;
+        for (let k = -1; k <= 1; k++) {
+          ctx.beginPath();
+          ctx.moveTo(c0.x - 6, c0.y + k * 6 + 0.5);
+          ctx.lineTo(c0.x + 6, c0.y + k * 6 + 0.5);
+          ctx.stroke();
+        }
+      }
     }
     ctx.restore();
   }
@@ -893,22 +1682,50 @@ function drawBands() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   ctx.fillStyle = C.fgStrong;
   ctx.font = '600 11.5px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
-  ctx.fillText(axisMode ? '层轴视角 · 沿 Y 看｜L1 体系 / L2 项目 / L3 域 / L4 会话' : '分层 · 自上而下 L1 体系 → L2 项目 → L3 域 → L4 会话', cx0, 14);
+  ctx.fillText(axisMode ? '层轴视角 · 沿 Y 看｜L1 体系 / L2 项目 / L3 岗位 / L4 会话' : '分层 · 自上而下 L1 体系 → L2 项目 → L3 岗位 → L4 会话', cx0, 14);
   ctx.fillStyle = C.dim2;
   ctx.font = '9.5px ui-monospace, Consolas, monospace';
-  ctx.fillText(`体系 ${LAYERS[0].count} · 项目 ${LAYERS[1].count} · 域 ${LAYERS[2].count} · 会话 ${LAYERS[3].count}${RETIRED.count ? ` · 退役 ${RETIRED.count}` : ''}`, cx0, 30);
+  ctx.fillText(`体系 ${LAYERS[0].count} · 项目 ${LAYERS[1].count} · 岗位 ${LAYERS[2].count} · 会话 ${LAYERS[3].count}${RETIRED.count ? ` · 退役 ${RETIRED.count}` : ''}`, cx0, 30);
   ctx.restore();
 }
 function nodeTint(n) {
-  if (n.type === 'system') return '#6ea79a';
-  if (n.type === 'domain') return '#b0813f';
-  if (n.type === 'project') return isUnregistered(n) ? C.dim2 : '#c9a227';
+  if (n.type === 'system') return '#aab0b7';
+  if (n.type === 'domain') return '#7d838b';
+  if (n.type === 'project') return isUnregistered(n) ? C.dim2 : '#a09a8d';
   if (n.type === 'retired-session' || n.type === 'mission') return C.dim2;
-  return isOnline(n) ? '#6ea79a' : '#7f93b8';
+  return isOnline(n) ? '#aab0b7' : '#6f757d';
+}
+function drawGroupNode(n, px, dimmed, selected) {
+  const r = Math.max(6, Math.min(LAYOUT.node.pxMax, n.worldR * px.f));
+  const x = px.x, y = px.y;
+  ctx.save();
+  ctx.globalAlpha = dimmed ? 0.14 : 1;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = hexA('#a09a8d', 0.12); ctx.fill();
+  ctx.strokeStyle = selected ? C.accent : '#a09a8d';
+  ctx.lineWidth = selected ? 2 : 1.4;
+  if (n.count > 1) ctx.setLineDash([3, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (n.count > 1) {
+    const txt = '×' + n.count;
+    ctx.beginPath(); ctx.roundRect(x + r * 0.5, y - r - 6, 9 + txt.length * 6, 12, 4);
+    ctx.fillStyle = hexA(C.accent, 0.16); ctx.fill();
+    ctx.strokeStyle = hexA(C.accent, 0.42); ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = C.accent;
+    ctx.font = '600 9px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(txt, x + r * 0.5 + (9 + txt.length * 6) / 2, y - r);
+  }
+  ctx.restore();
+  return r;
 }
 function drawNode(n, px, dimmed, selected) {
+  if (n.type === 'project-group') return drawGroupNode(n, px, dimmed, selected);
   const meta = TMETA[n.type] || TMETA.project;
-  const r = Math.max(3, Math.min(14, meta.r * px.f * 2.6));
+  /* 节点大小＝世界半径 × 该点投影比；pxMax 让「继续放大」真的变大（旧版卡在 14px，
+     所以滚到最近也只是把间距拉开、节点本身不再长，看起来就是「放大倍率到顶了」）。 */
+  const r = Math.max(LAYOUT.node.pxMin, Math.min(LAYOUT.node.pxMax, (n.worldR || LAYOUT.node.worldR.project) * px.f));
   const x = px.x, y = px.y;
   const retired = isRetired(n);
   const hollow = isUnregistered(n) || retired || n.type === 'mission';
@@ -965,6 +1782,26 @@ function drawNode(n, px, dimmed, selected) {
     ctx.fillText(txt, x + r * 0.6 + bw / 2, y - r + 0.5);
     ctx.globalAlpha = dimmed ? 0.14 : 1;
   }
+  /* 近看档：把「本实体 ↔ 机制/文件」的跨视图关联条数标出来（数据来自 crossLinks，不额外造关系） */
+  if (lodTier() === 'near') {
+    const cn = CROSS_N.get(n.id) || 0;
+    if (cn) {
+      const txt = '◍' + cn;
+      ctx.save();
+      ctx.font = '600 8.5px ui-monospace, Consolas, monospace';
+      const bw = ctx.measureText(txt).width + 8;
+      ctx.beginPath();
+      ctx.roundRect(x + r + 4, y - r - 12, bw, 12, 4);
+      ctx.fillStyle = hexA(C.accent, 0.16);
+      ctx.fill();
+      if (!dimmed) { ctx.strokeStyle = hexA(C.accent, 0.42); ctx.lineWidth = 1; ctx.stroke(); }
+      ctx.fillStyle = C.accent;
+      ctx.globalAlpha = dimmed ? 0.15 : 0.92;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, x + r + 4 + bw / 2, y - r - 6);
+      ctx.restore();
+    }
+  }
   if (isDeclared(n) && (n.type === 'domain' || n.type === 'project')) {
     const d = Math.max(2.2, r * 0.42);
     ctx.beginPath();
@@ -975,77 +1812,106 @@ function drawNode(n, px, dimmed, selected) {
   ctx.restore();
   return r;
 }
+/* 标签优先级：far 档只给前 N 条，避免 560px 里糊成一片 */
+function labelPriority(n) {
+  if (n.type === 'system') return 1000;
+  if (n.type === 'project-group') return 820 + n.count * 4;
+  if (n.type === 'domain') return 700;
+  if (n.type === 'project') return 600;
+  if (String(n.type).endsWith('session')) return 480 + (isOnline(n) ? 120 : 0);
+  if (n.type === 'mission') return 120;
+  return 60;
+}
+let labelRank = new Map();
 function textLabel(n, px, r, dimmed) {
   const force = n.id === selectedId || n.id === hoverId;
   if (dimmed && !force) return;
-  let show = force || n.type === 'system' || n.type === 'project' || n.type === 'domain' || String(n.type).endsWith('session') || n.type === 'mission';
-  // 让位缩小（fitCur 小）时先丢会话标签：点/悬停仍会出，别把画面糊成一片
-  if (!force && fitCur < 0.8 && String(n.type).endsWith('session')) show = false;
+  const tier = lodTier();
+  if (tier === 'far' && !force && (labelRank.get(n.id) || 0) >= LAYOUT.band.labelCap) return;
+  const sessish = String(n.type).endsWith('session');
+  /* LOD 三档：远＝只留骨架标签（体系/项目/岗位）；中＝会话与使命也出；近＝再长副标题与关联徽标 */
+  let show = force || n.type === 'system' || n.type === 'project' || n.type === 'project-group' || n.type === 'domain';
+  if (!show && tier !== 'far') show = sessish || (tier === 'near' && n.type === 'mission');
   if (!show) return;
-  const label = n.name;
+  const label = n.type === 'project-group' && n.count > 1 ? n.name + ' ×' + n.count : n.name;
+  const scale = Math.max(LAYOUT.screen.labelScaleMin, Math.min(LAYOUT.screen.labelScaleMax, kScale() / LAYOUT.screen.labelKRef));
   ctx.save();
-  const drel = Math.max(0.82, Math.min(1.22, depthRel(px)));
-  ctx.font = (n.type === 'system' ? '600 ' + (12 * drel).toFixed(1) + 'px' : (9.5 * drel).toFixed(1) + 'px') + ' -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
+  const drel = Math.max(0.82, Math.min(1.22, depthRel(px))) * scale;
+  const fs = (n.type === 'system' ? 12 : LAYOUT.screen.labelBase) * drel;
+  const lh = Math.max(12, fs + 4);
+  ctx.font = (n.type === 'system' ? '600 ' : '') + fs.toFixed(1) + 'px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
   const w = ctx.measureText(label).width;
   const bx = px.x - w / 2 - 2;
   const cands = n.type === 'system'
-    ? [{ y1: px.y - r - 15 }, { y1: px.y + r + 3 }]
-    : [{ y1: px.y + r + 3 }, { y1: px.y - r - 15 }];
+    ? [{ y1: px.y - r - lh - 2 }, { y1: px.y + r + 3 }]
+    : [{ y1: px.y + r + 3 }, { y1: px.y - r - lh - 2 }];
   let by = null;
   for (const c of cands) {
-    const b = { x1: bx, y1: c.y1, x2: bx + w + 4, y2: c.y1 + 13 };
+    const b = { x1: bx, y1: c.y1, x2: bx + w + 4, y2: c.y1 + lh };
     if (labelFree(b)) { by = c.y1; labelBoxes.push(b); break; }
   }
-  if (by === null) {
-    if (!force) { ctx.restore(); return; }
-    by = px.y + r + 3;
-  }
+  if (by === null) { ctx.restore(); return; }   // 放不下就不画（hover/选中也一样）⇒ 标签重叠恒为 0
   ctx.globalAlpha = dimmed ? 0.2 : 0.96;
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   ctx.lineWidth = 3; ctx.strokeStyle = C.bg;
   ctx.strokeText(label, px.x, by);
   ctx.fillStyle = n.id === selectedId ? C.accent : n.type === 'system' ? C.fgStrong : n.type === 'project' ? C.dim : C.dim2;
   ctx.fillText(label, px.x, by);
-  if ((n.type === 'project' || n.type === 'domain') && cam.dist < 420) {
+  if ((n.type === 'project' || n.type === 'domain') && tier === 'near') {
     const sub = n.type === 'project' ? (isUnregistered(n) ? '未接入空槽' : n.props.adoption || '') : (n.props.key || '');
     ctx.font = '9px ui-monospace, Consolas, monospace';
     const tw = ctx.measureText(sub).width;
-    const b2 = { x1: px.x - tw / 2 - 2, y1: by + 13, x2: px.x + tw / 2 + 2, y2: by + 26 };
+    const b2 = { x1: px.x - tw / 2 - 2, y1: by + lh, x2: px.x + tw / 2 + 2, y2: by + lh + lh };
     if (labelFree(b2)) {
       labelBoxes.push(b2);
       ctx.fillStyle = C.dim2;
-      ctx.strokeText(sub, px.x, by + 13);
-      ctx.fillText(sub, px.x, by + 13);
+      ctx.strokeText(sub, px.x, by + lh);
+      ctx.fillText(sub, px.x, by + lh);
     }
   }
   ctx.restore();
 }
 function drawEdges() {
   const sel = selectedId;
+  const hot = selectedId || hoverId;      // 悬停与选中都高亮它的全部关联
+  const tier = lodTier();
   const DECL = new Set(['owned_by_declaration']);
   const DERIVED = new Set(['nested_in_group', 'succeeded_by']);
   for (const e of EDGES) {
     if (!edgeVisible(e)) continue;
-    const a = proj.get(e.from), b = proj.get(e.to);
+    const aid = LAYOUT_MODE === 'compact' && GROUP_OF.has(e.from) ? GROUP_OF.get(e.from).id : e.from;
+    const bid = LAYOUT_MODE === 'compact' && GROUP_OF.has(e.to) ? GROUP_OF.get(e.to).id : e.to;
+    const a = proj.get(aid), b = proj.get(bid);
+    if (aid === bid) continue;
     if (!a || !b) continue;
+    const fromN = byId.get(e.from), toN = byId.get(e.to);
+    /* 同层关系（嵌套分组 / 继任 / 使命执行）：远看时不出，免得和层级线糊在一起；
+       中距起用细虚线单独一档画，选中/悬停时亮起来 —— 这就是「同层节点之间也有联系」。 */
+    const sameLayer = fromN && toN && layerOf(fromN) === layerOf(toN);
+    if (sameLayer && tier === 'far') continue;
     const orange = DECL.has(e.type) || DERIVED.has(e.type) || e.verified === 'derived';
-    const active = sel && (e.from === sel || e.to === sel);
-    const nearSel = sel && !active && (neighbor(e.from) && e.from !== sel ? false : false);
+    const active = hot && (e.from === hot || e.to === hot);
     ctx.save();
-    ctx.globalAlpha = sel ? (active ? 0.95 : 0.06) : orange ? 0.34 : 0.42;
-    ctx.strokeStyle = active ? C.accent : orange ? '#c97a4a' : '#7f93b8';
-    ctx.lineWidth = active ? 1.8 : DECL.has(e.type) ? 1.15 : 0.95;
-    ctx.setLineDash(active ? [] : orange ? [2, 3] : []);
+    if (sameLayer) {
+      ctx.globalAlpha = active ? 0.9 : hot ? 0.05 : 0.2;
+      ctx.strokeStyle = active ? C.accent : C.dim2;
+      ctx.lineWidth = active ? 1.6 : 0.9;
+      ctx.setLineDash(active ? [] : [2, 4]);
+    } else {
+      ctx.globalAlpha = hot ? (active ? 0.95 : 0.06) : orange ? 0.34 : 0.42;
+      ctx.strokeStyle = active ? C.accent : orange ? '#9a9086' : '#6f757d';
+      ctx.lineWidth = active ? 1.8 : DECL.has(e.type) ? 1.15 : 0.95;
+      ctx.setLineDash(active ? [] : orange ? [2, 3] : []);
+    }
     const dx = b.x - a.x, dy = b.y - a.y;
     const len = Math.hypot(dx, dy) || 1;
-    const span = Math.abs(layerOf(byId.get(e.from) || {}) - layerOf(byId.get(e.to) || {}));
-    const mag = Math.min(22, Math.max(7, len * 0.05 + span * 6));
+    const span = Math.abs(layerOf(fromN || {}) - layerOf(toN || {}));
+    const mag = sameLayer ? Math.min(14, Math.max(5, len * 0.04)) : Math.min(22, Math.max(7, len * 0.05 + span * 6));
     const dir = (e.id.charCodeAt(3) % 2 === 0) ? 1 : -1;
     const cx = (a.x + b.x) / 2 - (dy / len) * mag * dir;
     const cy = (a.y + b.y) / 2 + (dx / len) * mag * dir;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(cx, cy, b.x, b.y); ctx.stroke();
     ctx.restore();
-    void nearSel;
   }
 }
 function drawRetired() {
@@ -1083,23 +1949,33 @@ function draw() {
   drawBands();
   RETIRED._p = typeOn.has('retired-session') ? screenAt(RETIRED.pos[0], RETIRED.pos[1], RETIRED.pos[2], 4) : null;
   const vis = new Set();
-  for (const n of NODES) if (visible(n)) vis.add(n.id);
-  for (const n of NODES) {
+  const drawList = LAYOUT_MODE === 'compact'
+    ? [...PROJECT_GROUPS, ...NODES.filter((n) => n.layerNo !== 2)]
+    : NODES;
+  for (const n of drawList) if (n.type === 'project-group' || visible(n)) vis.add(n.id);
+  for (const n of drawList) {
     if (!vis.has(n.id)) continue;
     const p = screenAt(n.pos[0], n.pos[1], n.pos[2], n.layerNo || 4);
     if (p) proj.set(n.id, p);
   }
+  labelRank = new Map();
+  [...proj.keys()]
+    .map((id) => lookupNode(id))
+    .filter(Boolean)
+    .sort((a, b) => labelPriority(b) - labelPriority(a))
+    .forEach((n, i) => labelRank.set(n.id, i));
   drawEdges();
   const order = [...proj.entries()].sort((a, b) => b[1].z - a[1].z);
   for (const [id, p] of order) {
-    const n = byId.get(id);
+    const n = lookupNode(id);
+    if (!n) continue;
     const dimmed = Boolean(selectedId && id !== selectedId && !neighbor(id));
     const r = drawNode(n, p, dimmed, id === selectedId);
     textLabel(n, p, r, dimmed);
     n._r = r;
   }
   if (selectedId && proj.has(selectedId)) {
-    const p = proj.get(selectedId), n = byId.get(selectedId);
+    const p = proj.get(selectedId), n = lookupNode(selectedId);
     const rr = (n._r || 6) + 9;
     ctx.save();
     ctx.shadowColor = C.accent; ctx.shadowBlur = 16;
@@ -1149,7 +2025,7 @@ function setTheme(t) {
   document.documentElement.setAttribute('data-theme', t);
   $('themeName').textContent = t === 'dark' ? '暗' : '亮';
   try { localStorage.setItem('space-theme', t); } catch (e) {}
-  readTokens(); dirty = true;
+  readTokens(); markDirty();
 }
 function initTheme() {
   let t = new URLSearchParams(location.search).get('theme');
@@ -1159,7 +2035,7 @@ function initTheme() {
 function toast(msg, bad) {
   const box = $('toast');
   box.textContent = msg;
-  box.style.color = bad ? '#d06a5a' : '';
+  box.style.color = bad ? '#c0705f' : '';
   box.classList.add('show');
   clearTimeout(toast._t);
   toast._t = setTimeout(() => box.classList.remove('show'), 2600);
@@ -1180,12 +2056,94 @@ async function copyText(text) {
 function chip(label, pressed, fn, count, title) {
   const b = el('button', 'chip');
   b.type = 'button';
-  b.title = title || '';
+  /* ⚠ 用 data-tip 而不是 title：title 是浏览器原生提示（浅灰框、样式不受控），
+     会和本页的 .tipbox 同时出现、并且盖在它上面。用户 2026-11-05 截图里的
+     「类型 system-session」就是这里赋 title 造成的。全站只用 data-tip。 */
+  if (title) b.setAttribute('data-tip', title);
   b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
   b.appendChild(document.createTextNode(label));
   if (count !== undefined) b.appendChild(el('span', 'cnt', count));
   b.addEventListener('click', () => { fn(b); syncMeta(); });
   return b;
+}
+/* 层间距滑杆：值＝屏幕像素净空。0＝自动（按层内格距推算）。 */
+/* 层间距滑杆。**滑杆值＝层间净空占层内竖向格距的百分比**（50~400%，100%＝一样松）。
+   为什么不直接给像素：像素只在拟合机位下成立，一放大就自相矛盾（用户两轮反馈的就是这个）。
+   百分比与缩放无关，且它在图上对应的观感是稳定的 —— 「层间空当 ≈ 层内节点间距的 1.x 倍」。
+   旁边的像素读数来自 window.__gapMeasured（真量出来的），所以「显示什么＝看到什么」。 */
+const GAP_PCT_MIN = 10, GAP_PCT_MAX = 250;   // 与滑杆 min/max 一致，中点＝自动 130%
+function syncGapUI() {
+  const range = $('gapRange'), val = $('gapVal'), autoBtn = $('gapAuto'), note = $('gapNote');
+  if (!range || !val) return;
+  const isAuto = GAP_RATIO == null;
+  const ratio = (GAP_RATIO != null && GAP_RATIO > 0) ? GAP_RATIO : GAP_RATIO_AUTO;
+  const pct = Math.round(ratio * 100);
+  range.value = String(clamp(pct, GAP_PCT_MIN, GAP_PCT_MAX));
+  /* ══ 删掉 px 读数（2026-11-04 第八修）══════════════════════════════════
+     用户原话：「这个 px 我不知道有什么用」。它是随视角/缩放变化的派生量，
+     既不可操作、又会在拖动旋转时一直跳，被当成 bug 报了两次。
+     现在只显示**设定值百分比**：它稳定、可对照、也是滑杆真正控制的东西。 */
+  val.textContent = (isAuto ? '自动 · ' : '') + pct + '%';
+  if (autoBtn) autoBtn.setAttribute('aria-pressed', String(isAuto));
+  if (note) {
+    note.textContent = isAuto
+      ? '中点＝自动（层内节点间距的 ' + pct + '%）。左窄右宽；点「自动」回到中点。'
+      : '层间空当 = 层内节点间距的 ' + pct + '%。点「自动」回到中点。';
+  }
+}
+/* ══ 悬浮提示（与 hub.html 逐字同一套）══════════════════════════════════════
+   为什么不用纯 CSS ::after：① 和「体系总览」的提示样式/位置不一致（用户报的就是这个）；
+   ② absolute 定位会被 overflow:hidden 的顶栏裁掉。
+   这里用 fixed 固定层，跟随元素、自动避开视口四边，与 hub 的行为完全一致。 */
+const tipEl = $('tip');
+function showTip(src){
+  const label = src.dataset.tip;
+  const cmd = src.dataset.cmd || src.dataset.cmd2;
+  if (!label || !tipEl) return;
+  tipEl.querySelector('b').textContent = label;
+  tipEl.querySelector('code').textContent = cmd || '';
+  tipEl.hidden = false;
+  const r = src.getBoundingClientRect();
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+  /* 贴合规则与 hub 一致：优先放左边，放不下就放右边，再夹进视口 */
+  let left = r.left - tw - 9;
+  if (left < 6) left = Math.min(r.right + 9, window.innerWidth - tw - 6);
+  let top = r.top + r.height / 2 - th / 2;
+  top = Math.max(6, Math.min(top, window.innerHeight - th - 6));
+  tipEl.style.left = left + 'px';
+  tipEl.style.top = top + 'px';
+}
+function hideTip(){ if (tipEl) tipEl.hidden = true; }
+/* 委托到 body：data-tip 的元素可能被重建（芯片、按钮），逐个绑会漏 */
+document.addEventListener('pointerover', (e) => {
+  const src = e.target.closest && e.target.closest('[data-tip]');
+  if (src) showTip(src);
+});
+document.addEventListener('pointerout', (e) => {
+  const src = e.target.closest && e.target.closest('[data-tip]');
+  if (src && !src.contains(e.relatedTarget)) hideTip();
+});
+document.addEventListener('focusin', (e) => {
+  const src = e.target.closest && e.target.closest('[data-tip]');
+  if (src) showTip(src);
+});
+document.addEventListener('focusout', hideTip);
+window.addEventListener('scroll', hideTip, { passive: true });
+function bindGapUI() {
+  const range = $('gapRange'), autoBtn = $('gapAuto');
+  if (range) {
+    /* 拖动：百分比 ⇒ 倍数。input 事件里立即生效（重排一层，几毫秒） */
+    range.addEventListener('input', () => {
+      const pct = Number(range.value);
+      window.__space && window.__space.setLayerGap(pct / 100);
+    });
+  }
+  if (autoBtn) {
+    autoBtn.addEventListener('click', () => {
+      window.__space && window.__space.setLayerGap(null);
+    });
+  }
+  syncGapUI();
 }
 function buildChips() {
   const tWrap = $('typeChips');
@@ -1223,18 +2181,20 @@ function buildChips() {
   const sw = (style) => { const i = el('i', 'swatch'); if (style) i.setAttribute('style', style); return i; };
   row(sw('border-color:var(--accent);background:var(--slot-main)'), '体系（环）');
   row(sw(), '项目（实心；未注册＝虚线空槽）');
-  row(sw('border-radius:2px;transform:rotate(45deg)'), '域（菱形；左上小菱形＝在任声明）');
+  row(sw('border-radius:2px;transform:rotate(45deg)'), '岗位（菱形；左上小菱形＝在任声明）');
   row(sw('opacity:.6;border-style:dashed'), '已退役（＝历史留痕里已不在册的终局；仍在上册的算「暂停」，不进这一簇）');
   row(sw('border-radius:1px;background:transparent'), '使命（小方片）');
   row(el('i', 'ln solid'), '关系：字段/代码（api/code）');
   row(el('i', 'ln dash'), '关系：文本推导（derived）');
   row(el('i', 'ln dotted'), '关系：仅文档（doc）');
+  row(el('i', 'ln dash'), '同层关系：嵌套分组 / 继任（虚线；选中或悬停时亮起）');
+  row(sw('border-color:var(--accent);background:var(--accent-soft)'), '近看徽标 ◍n ＝ 该实体关联的机制/文件数（跨视图）');
 }
 function syncMeta() {
   let v = 0;
   for (const n of NODES) if (visible(n)) v++;
   $('filterMeta').textContent = `${v}/${NODES.length}`;
-  dirty = true;
+  markDirty();
 }
 function kv(dl, k, val) {
   dl.appendChild(el('dt', null, k));
@@ -1343,7 +2303,8 @@ function renderDetail(n) {
     b.appendChild(el('span', 'arrow', dir === 'out' ? '出' : '入'));
     b.appendChild(el('span', 'nm', other.name));
     b.appendChild(el('span', 'arrow', EDGE_LABEL[e.type] || e.type));
-    b.title = '证据 ' + e.evidence + '（' + (VER_SHORT[e.verified] || e.verified) + '）';
+    /* data-tip 而不是 title：title 是原生提示，样式不受控且会盖住 .tipbox（见 chip() 注释） */
+    b.setAttribute('data-tip', '证据 ' + e.evidence + '（' + (VER_SHORT[e.verified] || e.verified) + '）');
     b.addEventListener('click', () => { select(other.id); focusNode(other.id); });
     rc._bd.appendChild(b);
   };
@@ -1361,7 +2322,7 @@ function renderDetail(n) {
     a.href = abs('network') + '?focus=' + encodeURIComponent(n.id);
     a.appendChild(el('span', 'arrow', '◍'));
     a.appendChild(el('span', 'nm', '在网络视图查看 ' + links.length + ' 个关联机制 / 文件'));
-    a.title = '打开网络视图并按本实体定位（其余节点收起）';
+    a.setAttribute('data-tip', '打开网络视图并按本实体定位（其余节点收起）');
     cc._bd.appendChild(a);
     cc._bd.appendChild(dNote(links.slice(0, 4).map((l) => names.get(l.nodeId) || l.nodeId).join('、') + (links.length > 4 ? ' …' : '')));
   } else cc._bd.appendChild(dNote('没有可靠映射：不跳转、不猜。'));
@@ -1376,7 +2337,7 @@ const DETAIL_EMPTY_HTML = $('detailBody').innerHTML;   // 首屏那套说明，�
 function select(id) {
   if (window.parent !== window) { try { parent.postMessage({ type: 'space-select', id: id || null }, '*'); } catch (e) {} }
   selectedId = id || null;
-  dirty = true;
+  markDirty();
   const n = id ? byId.get(id) : null;
   if (!n) {
     slide($('pRight'), false);
@@ -1399,17 +2360,42 @@ function focusNode(id) {
   anim = {
     t0: performance.now(), dur: 460,
     from: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist },
-    to: { yaw: cam.yaw, pitch: cam.pitch, dist: 560 },
+    to: { yaw: cam.yaw, pitch: cam.pitch, dist: Math.max(ZOOM.min * 1.15, HOME.dist * 0.55) },
   };
 }
+/* 重置＝只复位机位，不再重算布局（用户 2026-11-03 定）。
+   以前这里有一句 applyEngine(LAYOUT_MODE)：它按「当前可用区」重新求解行数/层间距/k，
+   于是面板一开一合、分割线一拖，再点重置，四层的间距就换了样——用户看到的就是
+   「每点一次重置，层间距就变」。布局现在只在两个时机重算：
+     ① boot（首帧定位）；② 画布真的换尺寸（resize 里的 maybeResolve 防抖）。
+   面板开合只影响 fit 让位与可视区，不再动层间距。 */
 function resetCam() {
   axisMode = false;
   preAxis = null;
+  const from = camSnap();          // 先记下当前机位，再从它动画回 HOME
   cam.panX = HOME.panX; cam.panY = HOME.panY; cam.focal = HOME.focal;
-  anim = { t0: performance.now(), dur: 420, from: camSnap(), to: { yaw: HOME.yaw, pitch: HOME.pitch, dist: HOME.dist } };
+  /* 画面缩放也要归位（zoomCur 是纯屏幕系数，不归位会出现「机位回到 HOME、但画面还放大着」）。
+     直接置 1、不缓动：机位本身有 420ms 过渡，缩放再叠一层缓动会显得拖沓。 */
+  zoomCur = 1; zoomGoal = 1; zoomAnchor = null;
+  distGoal = cam.dist;
+  anim = { t0: performance.now(), dur: 420, from, to: { yaw: HOME.yaw, pitch: HOME.pitch, dist: HOME.dist } };
+  /* ⚠ 必须唤醒：改完 anim 只是**排上了**一段动画，而按需渲染的 loop 已经休眠
+     （上一轮把无条件 rAF 改成「有事才画」之后，这里漏了这一步 ⇒ 用户看到
+     「点重置没反应，得动一下鼠标才跳过去」）。任何「改状态但要靠 loop 推进」的入口都要 markDirty()。 */
+  markDirty();
 }
 /* 层轴视角 ↔ 3/4 俯视：两边都是真透视（ortho 永远 false）；
    回切严格还原进入前的机位（yaw/pitch/dist/pan/focal），并带 320ms 过渡。 */
+/* 层轴视角的机位：按它自己的几何反推（三倍 gap 的竖向跨度 + 最宽层），不借用 3/4 的 fit */
+function axisFitDist() {
+  const b = sceneBounds();
+  const wW = (b.x2 - b.x1) + 90;
+  const wH = 3 * AXIS.gap + (b.z2 - b.z1) * 0.5 + 140;
+  const availW = Math.max(240, W - rightInset());
+  const availH = Math.max(200, H - 30 - 34);
+  const k = Math.min(availW / Math.max(1, wW), availH / Math.max(1, wH));
+  return Math.max(80, cam.focal / Math.max(0.05, k));
+}
 function axisView(on, opts) {
   const quiet = Boolean(opts && opts.quiet);
   if (on === undefined) on = !axisMode;
@@ -1418,11 +2404,12 @@ function axisView(on, opts) {
   axisMode = on;
   if (axisMode) {
     preAxis = camSnap();
+    AXIS.dist = axisFitDist();
     cam.yaw = AXIS.yaw; cam.pitch = AXIS.pitch; cam.dist = AXIS.dist;
     cam.panX = 0; cam.panY = 0;
     anim = null;
     distGoal = cam.dist;
-    dirty = true;
+    markDirty();
     if (!quiet) toast('层轴视角：沿 Y 往下看，四层压成四条水平带');
     return;
   }
@@ -1433,7 +2420,7 @@ function axisView(on, opts) {
     anim = { t0: performance.now(), dur: 320, from: camSnap(), to: { yaw: back.yaw, pitch: back.pitch, dist: back.dist } };
     armAxisFuse();                       // rAF 若停住，500ms 后强制落到 back
   }
-  dirty = true;
+  markDirty();
   if (!quiet) toast('回到 3/4 俯视');
 }
 /* 自检断言（回归点）：3/4 ↔ 层轴 往返两次后机位与进入前逐项相等、正交标志为 false */
@@ -1487,13 +2474,13 @@ function slide(el, show) {
     el.classList.add('collapsed');
   }
   syncPanels();
-  dirty = true;
+  markDirty();
 }
 /* ---------------- 右侧两块的「让渡」布局（唯一的高度来源） ----------------
    筛选锚顶、详情锚底；详情高 ≤ 列可用高 50%；筛选高 = 剩余空间（内部滚动）。
    只有「本来开着」的面板才走高度过渡：新开的一次性到位（否则又会出现先冒标题再冒内容），
    收起的不动高度（交给淡出），避免关闭瞬间被压扁。 */
-const DOCK = { gap: 12, top: 12, bottom: 34, capRatio: 0.5, filterMin: 62, detailMin: 38 };
+const DOCK = { gap: 12, top: 12, bottom: 34, bar: 30, capRatio: 0.5, filterMin: 62, detailMin: 38 };
 const dockPrev = { f: false, d: false };
 function naturalH(el) {
   const body = el.querySelector('.pbody');
@@ -1563,15 +2550,20 @@ function dockLayout(instant) {
   const nf = fOpen ? naturalH(pl) : 0;
   let dH = dOpen ? Math.min(nd, capD) : 0;
   if (dOpen && fOpen) dH = Math.min(dH, Math.max(DOCK.detailMin, H - DOCK.gap - DOCK.filterMin));
-  if (dOpen && dH < nd - 1) dH = snapH(pr, dH, DOCK.detailMin);        // 切口落在两卡之间
   const fRaw = fOpen ? Math.min(nf, dOpen ? H - DOCK.gap - dH : H) : 0;
-  const fH = (fOpen && fRaw < nf - 1) ? snapH(pl, fRaw, DOCK.filterMin) : fRaw;
+  /* 筛选的底边就是「两块之间那道缝」，所以对齐到整卡边界；损失超过 220px 就不对齐（免得空档离谱）。
+     详情的底边贴着画布底（不是两块之间的缝），按普通滚动区处理，不做对齐。 */
+  let fH = fRaw;
+  if (fOpen && fRaw < nf - 1) {
+    const snapped = snapH(pl, fRaw, DOCK.filterMin);
+    if (fRaw - snapped <= 220) fH = snapped;
+  }
   if (fOpen) dockSetH(pl, fH, Boolean(instant) || !dockPrev.f);   // 刚打开的一次性到位
-  if (dOpen) dockSetH(pr, dH, Boolean(instant) || !dockPrev.d);
+  if (dOpen) dockSetH(pr, dH + DOCK.bar, Boolean(instant) || !dockPrev.d);   // 底部 30px 藏在状态栏后
   /* 切口一律落在卡片之间（snapH），不再需要渐隐 / 收口判定 */
   dockPrev.f = fOpen; dockPrev.d = dOpen;
   measureFit();
-  dirty = true;
+  markDirty();
 }
 function syncPanels(opts) { dockLayout(Boolean(opts && opts.instant)); }
 /* 视口/舞台尺寸一变就重量（宽度断点只改 --col-w，不会再有错位） */
@@ -1591,7 +2583,7 @@ window.__dock = function () {
     filter: f, detail: d,
     gap: (fo && dopen) ? Math.round(d.y - f.bottom) : null,
     capH: Math.floor((st.clientHeight - 46) * 0.5),
-    detailRatio: Math.round((d.h / Math.max(1, st.clientHeight)) * 1000) / 1000,
+    detailRatio: Math.round(((d.h - DOCK.bar) / Math.max(1, st.clientHeight)) * 1000) / 1000,
     open: { filter: fo, detail: dopen },
     bounds: { filter: boundsH(pl), detail: boundsH(pr) },
     natural: { filter: naturalH(pl), detail: naturalH(pr) },
@@ -1613,7 +2605,8 @@ function hit(x, y) {
     if (d < (RETIRED._r || 20)) return 'cluster:retired';
   }
   for (const [id, p] of proj) {
-    const n = byId.get(id);
+    const n = lookupNode(id);
+    if (!n) continue;
     const r = (n._r || 5) + 6;
     const d = Math.hypot(p.x - x, p.y - y);
     if (d < r && d < bd) { bd = d; best = id; }
@@ -1625,21 +2618,40 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.focus(); canvas.setPointerCapture(e.pointerId);
   downAt = { x: e.clientX, y: e.clientY };
   drag = { x: e.clientX, y: e.clientY, mode: e.button === 2 || spaceDown || e.shiftKey ? 'pan' : 'orbit' };
+  /* ══ 旋转原点＝**这一次按下的位置**（用户 2026-11-05 定案）════════════════════
+     「将鼠标拖动视角时的第一次点击位置作为原点」。
+     按下时把屏幕点反解成世界点，连同它此刻的屏幕坐标一起存下来（**只算这一次**）。
+     之后每 move 转过角度，都把这个世界点重新投影、补 pan 让它回到原来那个屏幕位置 ——
+     于是旋转是绕着"你按住的那一点"发生，想看的东西不会被转出画面。
+     ⚠ 只算一次而不是每 move 重算：重算等于用"当前按下点"当靶心，越转越飘。
+     ⚠ 补偿在 pointermove 里做（每 move 一次），**loop 里绝不逐帧补** ——
+       上一版在 loop 里逐帧补，每帧 markDirty ⇒ 按住就 60fps 全量重绘 ⇒ 掉帧。 */
+  if (drag.mode === 'orbit') {
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const p = orbitPivotAt(sx, sy);
+    drag.pivot = p ? { p, sx, sy } : null;
+  }
   canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
   if (!drag) {
     const rect = canvas.getBoundingClientRect();
     const id = hit(e.clientX - rect.left, e.clientY - rect.top);
-    if (id !== hoverId) { hoverId = id; dirty = true; }
+    if (id !== hoverId) { hoverId = id; markDirty(); }
     canvas.style.cursor = id ? 'pointer' : 'grab';
     return;
   }
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.x = e.clientX; drag.y = e.clientY;
   if (drag.mode === 'pan') { cam.panX += dx; cam.panY += dy; }
-  else { cam.yaw -= dx * 0.0062; cam.pitch = clamp(cam.pitch - dy * 0.0052, -1.15, 1.15); }
-  dirty = true;
+  else {
+    /* 绕「按下点」转（见 pointerdown 里的注释）。每 move 只补一次 pan。 */
+    cam.yaw -= dx * 0.0062;
+    cam.pitch = clamp(cam.pitch - dy * 0.0052, -1.15, 1.15);
+    anchorOrbit(drag.pivot);
+  }
+  markDirty();
 });
 canvas.addEventListener('pointerup', (e) => {
   canvas.classList.remove('dragging');
@@ -1648,6 +2660,20 @@ canvas.addEventListener('pointerup', (e) => {
   if (moved < 4) {
     const rect = canvas.getBoundingClientRect();
     const id = hit(e.clientX - rect.left, e.clientY - rect.top);
+    if (id && String(id).startsWith('grp:')) {
+      const target = LAYOUT_MODE === 'compact' ? 'full' : 'compact';
+      applyEngine(target);
+      biasCur = biasTarget();
+      sceneW = measureScene();
+      measureFit();
+      fitCur = fitTarget();
+      syncPanels();
+      draw();
+      centerScene();
+      draw();
+      toast(target === 'full' ? '已摊开项目分组（按「重置」收回聚合视图）' : '已收回项目分组');
+      return;
+    }
     if (id === 'cluster:retired') {
       RETIRED.expanded = !RETIRED.expanded;
       const old = NODES.filter((n) => n.type === 'retired-session');
@@ -1656,7 +2682,7 @@ canvas.addEventListener('pointerup', (e) => {
           ? [RETIRED.pos[0] + ((i % 3) - 1) * 46, RETIRED.pos[1], RETIRED.pos[2] + (Math.floor(i / 3) - 1) * 40]
           : RETIRED.pos;
       });
-      syncMeta(); dirty = true;
+      syncMeta(); markDirty();
       toast(RETIRED.expanded ? '已展开 ' + old.length + ' 个退役会话' : '已折叠退役会话');
       return;
     }
@@ -1668,8 +2694,23 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 let distGoalUnused = 0;
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  distGoal = clamp((distGoal || cam.dist) * (1 + Math.sign(e.deltaY) * 0.055), 320, 2400);
-  dirty = true;
+  const rect = canvas.getBoundingClientRect();
+  // offsetX/offsetY 就是画布 CSS 像素；个别合成事件给不出时退回 clientX/Y - rect
+  const ox = Number.isFinite(e.offsetX) ? e.offsetX : e.clientX - rect.left;
+  const oy = Number.isFinite(e.offsetY) ? e.offsetY : e.clientY - rect.top;
+  /* ══ 以光标为中心的**画面缩放**（2026-11-04 第七修，用户明确要求）══════════════
+     用户原话：「我希望的滚轮局部放大，不是调节摄像头机位远近，而是直接以鼠标位置为中心放大画面」。
+     所以这里**一个字都不碰 cam.dist / cam.focal / yaw / pitch**（那样是"走近看"，
+     透视会跟着变、层间距 px 也跟着变，拖滑杆时就像镜头在冲近冲远地闪）。
+     只改 zoomCur（乘进 project 的 f），整张图从光标那一点等比放大/缩小，透视关系原样不动。
+     锚点补偿：屏幕点 S = C + pan + zoom·v，要让锚点 a 不动，需 pan' = a·(1−r) + r·pan。
+     全部在 loop 里逐帧做（缩放是平滑动画，只补一次会有残差）。 */
+  zoomAnchor = { x: ox - (W / 2 + biasCur), y: oy - H / 2 };
+  const dir = e.deltaY > 0 ? -1 : 1;                  // 上滚＝放大（与浏览器/地图一致）
+  const factor = Math.exp(dir * ZOOM_STEP);           // 指数步进：放大缩小手感对称
+  const next = clamp((zoomGoal || zoomCur) * factor, ZOOM_MIN_MUL, ZOOM_MAX_MUL);
+  zoomGoal = next;
+  markDirty();
 }, { passive: false });
 const isTyping = (e) => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
 window.addEventListener('keydown', (e) => {
@@ -1680,12 +2721,16 @@ window.addEventListener('keydown', (e) => {
   }
   if (isTyping(e)) return;
   switch (e.key) {
-    case 'ArrowLeft': cam.yaw += 0.09; break;
-    case 'ArrowRight': cam.yaw -= 0.09; break;
-    case 'ArrowUp': cam.pitch = clamp(cam.pitch + 0.07, -1.15, 1.15); break;
-    case 'ArrowDown': cam.pitch = clamp(cam.pitch - 0.07, -1.15, 1.15); break;
-    case '+': case '=': cam.dist = clamp(cam.dist * 0.9, 320, 2400); break;
-    case '-': case '_': cam.dist = clamp(cam.dist * 1.1, 320, 2400); break;
+    /* 方向键没有"按下点"，用**画面中点**当支点（与鼠标拖动的语义相差最小）。
+       half = W/2+biasCur, H/2 —— 可视区中点，面板展开时也跟着走。 */
+    case 'ArrowLeft': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.yaw += 0.09; anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    case 'ArrowRight': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.yaw -= 0.09; anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    case 'ArrowUp': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.pitch = clamp(cam.pitch + 0.07, -1.15, 1.15); anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    case 'ArrowDown': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.pitch = clamp(cam.pitch - 0.07, -1.15, 1.15); anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    /* 键盘缩放与滚轮同一套口径（都只是 zoomCur，不动机位）；锚点取视图中心，所以清掉滚轮锚点。
+       每按一次 ≈ 滚一格（ZOOM_STEP）。 */
+    case '+': case '=': zoomGoal = clamp((zoomGoal || zoomCur) * Math.exp(ZOOM_STEP), ZOOM_MIN_MUL, ZOOM_MAX_MUL); zoomAnchor = null; break;
+    case '-': case '_': zoomGoal = clamp((zoomGoal || zoomCur) * Math.exp(-ZOOM_STEP), ZOOM_MIN_MUL, ZOOM_MAX_MUL); zoomAnchor = null; break;
     case 'r': case 'R': resetCam(); break;
     case 't': case 'T': setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); break;
     case '/': e.preventDefault(); $('q').focus(); break;
@@ -1702,10 +2747,10 @@ window.addEventListener('keydown', (e) => {
     }
     default: break;
   }
-  dirty = true;
+  markDirty();
 });
 window.addEventListener('keyup', (e) => { if (e.code === 'Space') spaceDown = false; });
-$('q').addEventListener('input', () => { syncMeta(); dirty = true; });
+$('q').addEventListener('input', () => { syncMeta(); markDirty(); });
 $('q').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     const n = NODES.find(visible);
@@ -1736,8 +2781,11 @@ document.addEventListener('visibilitychange', function () {
     } else {
       finishAnim();
     }
-    dirty = true;
+    markDirty();
   }
+  /* 按需渲染的配套：后台时 rAF 会停/被节流，可能停在「刚置脏还没画」的那一帧上。
+     回前台补一次 kick()，保证画面立刻是最新的（否则会看到切走前的旧帧）。 */
+  kick();
 });
 function boot() {
   // 嵌在 hub 里：主题/刷新由外层统一（?embed=1）；?panels=none 默认只留图
@@ -1762,14 +2810,21 @@ function boot() {
     $('snapMeta').textContent = '未读到 space.data.js：确认它与本页面同目录，或重跑构建器。';
     $('stErr').textContent = '无数据';
     toast('未读到 space.data.js（页面通过 <script src> 加载数据）', true);
-    draw(); requestAnimationFrame(loop); return;
+    draw(); kick(); return;
   }
   buildChips();
   syncMeta();
+  bindGapUI();
+  /* 先把「场景装得下」的机位算出来再画：初始一屏就应该是 fit，而不是固定 1240 然后靠人拖 */
+  const engine = applyEngine(chooseMode());
+  AXIS.dist = engine.dist;
+  /* 状态条左半边给了操作提示（会省略号收尾），所以数据/版本这一行要短：
+     完整的时间与口径已经在「数据快照」卡里，这里只留够认版本的信息。
+     构建标记 2026-11-04 更新为 b11-04e（层间距口径改成倍数 + 删全屏 + 状态条让位）。 */
+  $('stData').textContent = `数据 ${fmtTime(S.generatedAt)} · 页面 b11-04e`;
   const stale = S.generatedAt && Date.now() - new Date(S.generatedAt).getTime() > 30 * 60 * 1000;
   $('snapMeta').textContent = `生成 ${fmtTime(S.generatedAt)} · 索引 ${fmtTime(S.sources && S.sources.indexAt)}${stale ? ' · 超过 30 分钟，可能不是当前状态' : ''}`;
   $('ageTag').textContent = stale ? '可能过期' : '新鲜';
-  $('stData').textContent = `数据 ${fmtTime(S.generatedAt)} · 节点数会随会话变化`;
   const qp = new URLSearchParams(location.search);
   // ?view=axis：层轴视角（截图/讲图用）
   if (qp.get('view') === 'axis') axisView(true, { quiet: true });
@@ -1779,7 +2834,7 @@ function boot() {
     if (byId.has(focus)) {
       select(focus);
       // 截图/讲图：直接拉近并居中（不靠动画，headless 下动画未必走完）
-      cam.dist = 620;
+      cam.dist = Math.max(ZOOM.min * 1.2, HOME.dist * 0.55);
       draw();
       const p0 = proj.get(focus);
       const ins = rightInset();
@@ -1787,7 +2842,7 @@ function boot() {
         cam.panX += (W - ins) / 2 - p0.x + 20;
         cam.panY += H * 0.46 - p0.y;
       }
-      dirty = true;
+      markDirty();
     }
     else toast(`拓扑里没有实体「${focus}」——不猜映射`, true);
   }
@@ -1800,13 +2855,124 @@ function boot() {
   fitW = W;
   distGoal = cam.dist;
   draw();
-  requestAnimationFrame(loop);
+  ready = true;                     // 此后 resize() 可以安全地同步补帧
+  /* boot 已经按当前尺寸解过一次布局 ⇒ 记下这个尺寸，避免首帧又把 solveW 当成 0 再解一遍 */
+  solveW = W; solveH = H;
+  kick();
   window.__space = {
     select, focusNode, byId, NODES, EDGES, cam, setTheme, project, axisView, camSnap, slide,
     get axisMode() { return axisMode; },
     ortho: () => ortho,
     bias: () => ({ cur: biasCur, target: biasTarget() }),
     fit: () => ({ cur: +fitCur.toFixed(3), target: +fitTarget().toFixed(3), sceneW: Math.round(sceneW), freeW: Math.round(freeW()) }),
+    layout: LAYOUT,
+    zoom: ZOOM,
+    lod: () => ({ tier: lodTier(), k: +kScale().toFixed(3) }),
+    /* 截图/验收用：给**画面缩放倍数**（1＝适配视图）。与滚轮同一口径（zoomCur），不改机位。 */
+    zoomTo: (d) => { zoomGoal = clamp(Number(d) || 1, ZOOM_MIN_MUL, ZOOM_MAX_MUL); zoomAnchor = null; markDirty(); return zoomGoal; },
+    getZoom: () => ({ cur: +zoomCur.toFixed(4), goal: +zoomGoal.toFixed(4), min: ZOOM_MIN_MUL, max: ZOOM_MAX_MUL }),
+    center: centerScene,
+    /* 验收/自动化用：分组在屏幕上的位置与命中测试 */
+    groupPos: () => PROJECT_GROUPS.map((g) => { const p = proj.get(g.id); return p ? { id: g.id, name: g.name, count: g.count, x: p.x, y: p.y } : null; }).filter(Boolean),
+    hitTest: (x, y) => hit(x, y),
+    applyMode: (m) => { applyEngine(m === 'full' ? 'full' : 'compact'); centerScene(); draw(); return ENGINE; },
+    /* 层间距人工入口：传**倍数**（1＝层内格距等宽），传 null/0 ＝ 回自动。
+       只重摆层 y（走 __solveGapOnly），**不调 applyEngine、不碰 k/dist/pan/ZOOM** ——
+       上一版在这里调 applyEngine 再恢复 cam.dist，中间那一帧 k 与 pan 都变过，
+       就是用户看到的「拖滑块时画面闪烁」。 */
+    setLayerGap: (ratio) => {
+      const v = Number(ratio);
+      GAP_RATIO = Number.isFinite(v) && v > 0 ? v : null;
+      try {
+        if (GAP_RATIO == null) localStorage.removeItem('space-layer-gap-ratio');
+        else localStorage.setItem('space-layer-gap-ratio', String(GAP_RATIO));
+      } catch (e) {}
+      if (typeof window.__solveGapOnly === 'function') window.__solveGapOnly(GAP_RATIO == null ? 0 : GAP_RATIO);
+      draw();
+      syncGapUI();
+      return { ratio: window.__gapRatio, measured: window.__gapMeasured, auto: GAP_RATIO == null };
+    },
+    getLayerGap: () => ({
+      override: GAP_RATIO, ratio: window.__gapRatio, auto: GAP_RATIO == null,
+      measured: window.__gapMeasured, px: (window.__gapMeasured || []).filter((x) => typeof x === 'number'),
+      ratioPerPair: window.__gapRatioPerPair,
+    }),
+    /* 验收/自动化：按**当前 yaw** 重解一次层间距（人肉转完角度后不必拖滑块）。
+       注意这是闭式解，不做迭代、不动机位；正常使用中不需要调用（自动跟 yaw）。 */
+    reflowGaps: () => { if (typeof window.__solveGapOnly === 'function') { window.__solveGapOnly(GAP_RATIO == null ? 0 : GAP_RATIO); syncGapUI(); draw(); } return window.__gapMeasured; },
+    bounds: sceneBounds,
+    layoutInfo: () => ({
+      mode: LAYOUT_MODE,
+      k: ENGINE ? +ENGINE.k.toFixed(3) : null,
+      dist: ENGINE ? +ENGINE.dist.toFixed(1) : null,
+      pitch: ENGINE ? +ENGINE.pitch.toFixed(1) : null,
+      gapPx: ENGINE ? +ENGINE.gap.toFixed(1) : null,
+      gapCap: ENGINE ? +ENGINE.gapCap.toFixed(1) : null,
+      rows: ENGINE ? ENGINE.rows : null,
+      worldW: ENGINE ? +ENGINE.worldW.toFixed(1) : null,
+      layers: LAYERS.map((L) => ({ no: L.no, label: L.label, y: +L.y.toFixed(1), count: L.count, w: +(L.x2 - L.x1).toFixed(1), d: +(L.z2 - L.z1).toFixed(1) })),
+    }),
+    persp: () => +perspSpread().toFixed(3),
+    /* 验收口径（只读）：覆盖双轴、k、最小半径、L4 底边余量、标签重叠、errors */
+    audit: () => {
+      const Hc = Math.max(1, H - 30);
+      const freeW = Math.max(1, W - rightInset());
+      const projOf = (id) => proj.get(id) || null;
+      /* 每层的投影上下沿（只算画出来的节点，不用层板） */
+      const byLayer = { 1: [], 2: [], 3: [], 4: [] };
+      for (const [id, p] of proj) {
+        const n = lookupNode(id);
+        if (!n || n.type === 'cluster:retired') continue;
+        const no = n.layerNo || 4;
+        if (!byLayer[no]) continue;
+        byLayer[no].push(p);
+      }
+      const layers = {};
+      for (const no of [1, 2, 3, 4]) {
+        const arr = byLayer[no];
+        if (!arr.length) continue;
+        const ys = arr.map((p) => p.y);
+        layers[no] = { top: +Math.min(...ys).toFixed(1), bottom: +Math.max(...ys).toFixed(1), thick: +(Math.max(...ys) - Math.min(...ys)).toFixed(1) };
+      }
+      const gaps = [];
+      for (const [a, b] of [[1, 2], [2, 3], [3, 4]]) {
+        if (!layers[a] || !layers[b]) continue;
+        const g = layers[b].top - layers[a].bottom;      // 上一层最低节点底 → 下一层最高节点顶
+        const band = Math.max(layers[a].thick, layers[b].thick);
+        gaps.push({ pair: a + '-' + b, px: +g.toFixed(1), bandThick: +band.toFixed(1), ratio: band > 1 ? +(g / band).toFixed(2) : null });
+      }
+      let y1 = Infinity, y2 = -Infinity, x1 = Infinity, x2 = -Infinity;
+      for (const p of proj.values()) { if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y; if (p.x < x1) x1 = p.x; if (p.x > x2) x2 = p.x; }
+      for (const L of LAYERS) for (const cx of [L.x1, L.x2]) for (const cz of [L.z1, L.z2]) { const p = screenAt(cx, L.y, cz, L.no); if (p) { if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y; if (p.x < x1) x1 = p.x; if (p.x > x2) x2 = p.x; } }
+      const topMargin = y1;
+      const bottomMargin = Hc - y2;
+      const radii = [...proj.keys()].map((id) => (lookupNode(id) || {})._r || 0).filter((v) => v > 0);
+      let overlaps = 0;
+      for (let i = 0; i < labelBoxes.length; i++) {
+        for (let j = i + 1; j < labelBoxes.length; j++) {
+          const a = labelBoxes[i], b = labelBoxes[j];
+          if (!(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2)) overlaps++;
+        }
+      }
+      const k = (cam.focal / Math.max(1, cam.dist)) * fitCur;
+      return {
+        mode: LAYOUT_MODE, k: +k.toFixed(3), dist: +cam.dist.toFixed(1),
+        pitch: ENGINE && Number.isFinite(ENGINE.pitch) ? +ENGINE.pitch.toFixed(1) : null,
+        pitchMax: +(LAYOUT.cell.d * LAYOUT.band.pitchMax).toFixed(1),
+        gapPx: ENGINE && Number.isFinite(ENGINE.gap) ? +ENGINE.gap.toFixed(1) : null,
+        gapCap: ENGINE && Number.isFinite(ENGINE.gapCap) ? +ENGINE.gapCap.toFixed(1) : null,
+        rows: ENGINE ? ENGINE.rows : null,
+        coverageX: +(((x2 - x1) / freeW)).toFixed(3),
+        coverageY: +(((y2 - y1) / Hc)).toFixed(3),
+        topMargin: +topMargin.toFixed(1),
+        bottomMargin: +bottomMargin.toFixed(1),
+        marginDiffPct: +((Math.abs(topMargin - bottomMargin) / Hc) * 100).toFixed(2),
+        layerGaps: gaps,
+        minRadius: radii.length ? +Math.min(...radii).toFixed(2) : null,
+        labelCount: labelBoxes.length, labelOverlaps: overlaps,
+        lod: lodTier(), errors: (window.__errors || []).length,
+      };
+    },
     persp: () => +perspSpread().toFixed(3),
     selfCheckCamera: assertCameraRoundTrip, selfCheckCameraAnimated: selfCheckCameraAnimated,
   };
@@ -1816,29 +2982,74 @@ function boot() {
 }
 let lastTs = 0;
 function loop(ts) {
+  rafId = 0;
   const dt = lastTs ? Math.min(64, ts - lastTs) : 16;
   lastTs = ts;
-  if (anim) { stepAnim(ts); dirty = true; }
+  if (anim) { stepAnim(ts); markDirty(); }
   const bt = biasTarget();
   if (Math.abs(bt - biasCur) > 0.25) {
     biasCur += (bt - biasCur) * (1 - Math.exp(-dt / 65));
-    dirty = true;
-  } else if (biasCur !== bt) { biasCur = bt; dirty = true; }
-  if (W !== fitW) { fitW = W; sceneW = measureScene(); syncPanels(); dirty = true; }   // 拉宽/缩窄也跟着重排，不再叠在一起
+    markDirty();
+  } else if (biasCur !== bt) { biasCur = bt; markDirty(); }
+  if (W !== fitW) { fitW = W; sceneW = measureScene(); syncPanels(); markDirty(); }   // 拉宽/缩窄也跟着重排，不再叠在一起
   const ft = fitTarget();
   if (Math.abs(ft - fitCur) > 0.002) {
     fitCur += (ft - fitCur) * (1 - Math.exp(-dt / 65));
-    dirty = true;
-  } else if (fitCur !== ft) { fitCur = ft; dirty = true; }
+    markDirty();
+  } else if (fitCur !== ft) { fitCur = ft; markDirty(); }
   if (!anim) {
     if (!distGoal) distGoal = cam.dist;
     if (Math.abs(distGoal - cam.dist) > 0.4) {
-      cam.dist += (distGoal - cam.dist) * (1 - Math.exp(-dt / 55));   // 滚轮一格不再瞬跳
-      dirty = true;
-    } else if (cam.dist !== distGoal) { cam.dist = distGoal; dirty = true; }
+      cam.dist += (distGoal - cam.dist) * (1 - Math.exp(-dt / 55));
+      markDirty();
+    } else if (cam.dist !== distGoal) { cam.dist = distGoal; markDirty(); }
   }
+  /* ══ 画面缩放的逐帧推进 + 锚点补偿（2026-11-04 第七修）═════════════════════
+     缩放只动 zoomCur（乘进 project 的 f），cam.dist 一点不动 ⇒ 透视恒定，
+     放大的是「整张画面」而不是「走近看」。锚点补偿必须逐帧做：
+     屏幕点 S = C + pan + zoom·v，要让光标下那点 a 不动，需 pan' = a·(1−r) + r·pan，
+     r 是本帧的 zoom 比。只补一次（在 wheel 事件里）会留下随缩放放大的残差。 */
+  if (!anim) {
+    const zPrev = zoomCur;
+    if (Math.abs(zoomGoal - zoomCur) > 1e-4) {
+      zoomCur += (zoomGoal - zoomCur) * (1 - Math.exp(-dt / 55));
+      markDirty();
+    } else if (zoomCur !== zoomGoal) { zoomCur = zoomGoal; markDirty(); }
+    if (zoomAnchor && zoomCur !== zPrev) {
+      const r = zoomCur / zPrev;
+      cam.panX = zoomAnchor.x * (1 - r) + r * cam.panX;
+      cam.panY = zoomAnchor.y * (1 - r) + r * cam.panY;
+      markDirty();
+    }
+    if (zoomAnchor && Math.abs(zoomGoal - zoomCur) <= 1e-4) zoomAnchor = null;
+  }
+  /* ⚠ 这里**故意没有**「旋转支点补偿」。上一版在 loop 里逐帧重投影 + 补 pan，
+     每帧都置脏 ⇒ 只要鼠标按着就 60 帧不停地整幅重绘，用户实测**掉帧**。
+     现在支点补偿只在 pointermove 里做一次（见 orbitPivot / anchorOrbit），
+     loop 保持「有事才画、画完就睡」。别再把逐帧补偿加回来。 */
   if (dirty) { draw(); dirty = false; sceneW = measureScene(); }
-  requestAnimationFrame(loop);
+  /* 这里曾经有一段「k 变了就重解层间距」。它是个正反馈环：
+       重解层 y → 包围盒变 → fitCur/k 变 → 又判定「k 变了」→ 再重解……
+     实测一次面板开合触发 15 次连续重解、层 y 一路漂移，就是用户看到的
+     「点重置/刷新数据后层间距突然极大、转一下角度又好了、拖滑块闪烁」。
+     现在布局层 y 是**世界几何闭式解**，与机位无关，所以 loop 里**只允许复测读数**（不改任何 y）。 */
+  if (ready && typeof window.__remeasureGaps === 'function') {
+    /* 复测触发条件：机位**或**视口变了就必须重量，否则滑块上的 px 会变成陈旧读数。
+       用户报过「文件三维图的 px 会随视角变化，体系拓扑图不会」—— 就是这里只看了 dist：
+       转视角（yaw/pitch）和面板开合（让位缩放 fitCur）都会改变同一个世界间隔占多少像素。
+       注意这一段**只读**：measureGaps 只调 project()，一个 y 都不改，所以不可能构成环。 */
+    const sig = `${Math.round(cam.dist)}|${cam.yaw.toFixed(4)}|${cam.pitch.toFixed(4)}|${cam.panY.toFixed(1)}|${fitCur.toFixed(3)}|${W}x${H}`;
+    if (sig !== lastMeasureSig) {
+      lastMeasureSig = sig;
+      window.__remeasureGaps();
+      syncGapUI();
+      /* 复测只改了读数，画面本身不用重画（像素位置没变）——所以这里不置 dirty。 */
+    }
+  }
+  /* 收尾：**不再无条件**排下一帧。上面任何一处 markDirty() 已经通过 kick() 把下一帧排上（rafId 置位）；
+     一帧下来仍没有任何「该继续」的理由，就让 rafId 保持 0，彻底休眠。
+     ⚠ 这是本页唯一的「循环终止」逻辑：改回无条件 requestAnimationFrame(loop)，
+       GUI 会立刻回到 61 帧/秒空转，就是用户报的「很重」。 */
 }
 
 /* blob: 文档没有 base 路径 → 资源与跳转一律用 origin 拼绝对地址（file: 下退回相对） */

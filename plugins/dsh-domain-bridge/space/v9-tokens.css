@@ -1,6 +1,6 @@
 /* ============================================================================
    v9 设计资产（唯一视觉源）
-   来源：D:\dsh\Generated\2026-10-22\gui-block-三案\D-合并版.html（会话管理入口 v9 合并稿）
+   来源：<generated>/2026-10-22/gui-block-三案/D-合并版.html（会话管理入口 v9 合并稿）
    - token        ：原稿 L15–L142（:root / html[data-theme="dark"] / html[data-theme="light"]）
    - 卡片/槽位/按钮：原稿 L183–L337 的 .card / .slot / .lab / .st-chip / .act / .blk-all
    用法：容器加 class="v9"，内部直接用 .card / .slot / .slot-top / .kind / .nm /
@@ -17,75 +17,75 @@
    --c-glass 半透明浮层
    ========================================================================== */
 :root{
-  --c-canvas:#161a1c;
-  --c-navbar:#161a1c;
-  --c-card:#262b29;
-  --c-chip:#3c4440;
-  --c-chip-main:#454e49;
-  --c-card-head:#454e49;
-  --c-glass:rgba(10,13,12,.64);
+  --c-canvas:#0b0b0c;
+  --c-navbar:#0b0b0c;
+  --c-card:#1a1a1d;
+  --c-chip:#2a2a2e;
+  --c-chip-main:#343439;
+  --c-card-head:#343439;
+  --c-glass:rgba(10,10,11,.64);
 }
 html[data-theme="light"]{
-  --c-canvas:#faf6ee;
-  --c-navbar:#faf6ee;
-  --c-card:#faf5eb;
-  --c-chip:#fffdf9;
-  --c-chip-main:#fffefb;
-  --c-card-head:#fffefb;
-  --c-glass:rgba(250,246,238,.62);
+  --c-canvas:#f6f6f7;
+  --c-navbar:#f6f6f7;
+  --c-card:#ffffff;
+  --c-chip:#fbfbfc;
+  --c-chip-main:#ffffff;
+  --c-card-head:#ffffff;
+  --c-glass:rgba(248,248,249,.62);
 }
 /* ---------- token：暗（冷黑） ---------- */
 html[data-theme="dark"]{
-  --bg:#161a1c;
-  --panel:#0a0b0b;
-  --card:rgba(38,43,41,.97);
+  --bg:#0b0b0c;
+  --panel:#08080a;
+  --card:rgba(26,26,29,.97);
   --shadow-card:0 1px 1px rgba(0,0,0,.6), 0 3px 6px -2px rgba(0,0,0,.55), 0 22px 44px -24px rgba(0,0,0,1);
   --shadow-btn:0 1px 1px rgba(0,0,0,.5), 0 6px 14px -11px rgba(0,0,0,.95);
   --shadow-btn-hover:0 1px 1px rgba(0,0,0,.55), 0 10px 20px -12px rgba(0,0,0,1);
   --shadow-panel:0 34px 80px -46px rgba(0,0,0,.98), 0 0 0 1px rgba(255,255,255,.015) inset;
-  --conn:rgba(214,228,222,.26);
-  --tick-key:rgba(216,224,219,.50);
-  --well:rgba(20,24,23,.62);
-  --well-hover:rgba(28,33,32,.72);
-  --well-main:rgba(26,32,29,.66);
-  --slot:rgba(60,68,64,.985);
-  --slot-main:rgba(69,78,73,.99);
-  --slot-line:rgba(216,226,222,.14);
+  --conn:rgba(226,226,229,.26);
+  --tick-key:rgba(228,228,230,.50);
+  --well:rgba(18,18,20,.62);
+  --well-hover:rgba(28,28,31,.72);
+  --well-main:rgba(24,24,27,.66);
+  --slot:rgba(40,40,44,.985);
+  --slot-main:rgba(50,50,55,.99);
+  --slot-line:rgba(226,226,229,.14);
   --slot-lip:rgba(255,255,255,.10);
-  --ico:rgba(223,232,229,.64);
-  --dash:rgba(216,226,222,.26);
+  --ico:rgba(228,228,231,.64);
+  --dash:rgba(226,226,229,.26);
   --shadow-slot:0 1px 1px rgba(0,0,0,.4), 0 3px 6px -2px rgba(0,0,0,.5), 0 12px 20px -14px rgba(0,0,0,.75);
   --shadow-slot-main:0 1px 1px rgba(0,0,0,.45), 0 4px 9px -3px rgba(0,0,0,.55), 0 16px 26px -16px rgba(0,0,0,.8);
   --lip:rgba(255,255,255,.075);
   --sheen:rgba(255,255,255,.055);
-  --panel-bg:rgba(8,10,10,.88);
+  --panel-bg:rgba(8,8,9,.88);
   --noise-op:.05;
 }
 /* ---------- token：亮（暖纸） ---------- */
 html[data-theme="light"]{
-  --bg:#faf6ee;
-  --panel:#f4eedf;
-  --card:rgba(250,245,235,.99);
-  --shadow-card:0 1px 1px rgba(92,76,54,.10), 0 3px 6px -2px rgba(92,76,54,.12), 0 22px 40px -20px rgba(92,76,54,.5);
-  --shadow-btn:0 1px 1px rgba(92,76,54,.12), 0 6px 14px -11px rgba(92,76,54,.4);
-  --shadow-btn-hover:0 1px 1px rgba(92,76,54,.14), 0 10px 20px -12px rgba(92,76,54,.5);
-  --shadow-panel:0 34px 74px -46px rgba(92,76,54,.5), 0 0 0 1px rgba(255,255,255,.55) inset;
-  --conn:rgba(66,56,44,.26);
-  --tick-key:rgba(43,38,32,.45);
-  --well:rgba(246,239,226,.75);
-  --well-hover:rgba(240,231,215,.88);
-  --well-main:rgba(243,236,223,.8);
-  --slot:rgba(255,253,249,.99);
-  --slot-main:rgba(255,254,251,1);
-  --slot-line:rgba(72,60,45,.17);
+  --bg:#f6f6f7;
+  --panel:#eeeeef;
+  --card:rgba(255,255,255,.99);
+  --shadow-card:0 1px 1px rgba(60,60,70,.10), 0 3px 6px -2px rgba(60,60,70,.12), 0 22px 40px -20px rgba(60,60,70,.5);
+  --shadow-btn:0 1px 1px rgba(60,60,70,.12), 0 6px 14px -11px rgba(60,60,70,.4);
+  --shadow-btn-hover:0 1px 1px rgba(60,60,70,.14), 0 10px 20px -12px rgba(60,60,70,.5);
+  --shadow-panel:0 34px 74px -46px rgba(60,60,70,.5), 0 0 0 1px rgba(255,255,255,.55) inset;
+  --conn:rgba(70,70,78,.26);
+  --tick-key:rgba(40,40,46,.45);
+  --well:rgba(240,240,242,.75);
+  --well-hover:rgba(232,232,235,.88);
+  --well-main:rgba(244,244,246,.8);
+  --slot:rgba(255,255,255,.99);
+  --slot-main:rgba(255,255,255,1);
+  --slot-line:rgba(70,70,78,.17);
   --slot-lip:rgba(255,255,255,.95);
-  --ico:rgba(43,38,32,.58);
-  --dash:rgba(72,60,45,.24);
-  --shadow-slot:0 1px 2px rgba(92,76,54,.16), 0 6px 14px -5px rgba(92,76,54,.26), 0 18px 28px -18px rgba(92,76,54,.42);
-  --shadow-slot-main:0 1px 2px rgba(92,76,54,.18), 0 7px 16px -5px rgba(92,76,54,.28), 0 22px 32px -20px rgba(92,76,54,.46);
+  --ico:rgba(40,40,46,.58);
+  --dash:rgba(70,70,78,.24);
+  --shadow-slot:0 1px 2px rgba(60,60,70,.16), 0 6px 14px -5px rgba(60,60,70,.26), 0 18px 28px -18px rgba(60,60,70,.42);
+  --shadow-slot-main:0 1px 2px rgba(60,60,70,.18), 0 7px 16px -5px rgba(60,60,70,.28), 0 22px 32px -20px rgba(60,60,70,.46);
   --lip:rgba(255,255,255,.9);
   --sheen:rgba(255,255,255,.9);
-  --panel-bg:rgba(248,242,230,.9);
+  --panel-bg:rgba(246,246,247,.9);
   --noise-op:.085;
 }
 

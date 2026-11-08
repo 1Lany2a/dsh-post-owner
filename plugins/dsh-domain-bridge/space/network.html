@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>机制-功能-文件三维网络 · 会话协作空间</title>
+<title>文件三维图 · 会话协作空间</title>
 <style>
 /* ============================================================
    会话协作空间 · 统一视觉基线
@@ -21,46 +21,46 @@
 body::after{content:"";position:fixed;inset:0;z-index:11;pointer-events:none;opacity:var(--noise-op,.05);
   background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>")}
 html[data-theme="dark"]{
-  --bg:#161a1c;--panel:#0a0b0b;--card:rgba(38,43,41,.97);
+  --bg:#0b0b0c;--panel:#08080a;--card:rgba(26,26,29,.97);
   --shadow-card:0 1px 1px rgba(0,0,0,.6),0 3px 6px -2px rgba(0,0,0,.55),0 22px 44px -24px rgba(0,0,0,1);
   --shadow-head:0 1px 0 rgba(0,0,0,.30);
-  --conn:rgba(214,228,222,.26);--tick-key:rgba(216,224,219,.50);
-  --well:rgba(20,24,23,.62);--well-hover:rgba(28,33,32,.72);
-  --slot:rgba(60,68,64,.985);--slot-main:rgba(69,78,73,.99);
-  --slot-line:rgba(216,226,222,.14);--ico:rgba(223,232,229,.64);--dash:rgba(216,226,222,.26);
-  --hair:rgba(216,226,222,.11);--hair2:rgba(216,226,222,.075);
-  --line:#242b28;--line2:#303834;
-  --fg:#d7dfe0;--dim:#879396;--dim2:#6e7c81;
-  --engrave:rgba(215,223,224,.52);--tick:rgba(216,224,219,.17);--tick-major:rgba(216,224,219,.34);
-  --accent:#6ea79a;--accent-soft:rgba(110,167,154,.07);--accent-line:rgba(110,167,154,.30);--on:#6ea79a;
-  --paused:#c9a227;--paused-line:rgba(201,162,39,.32);--paused-soft:rgba(201,162,39,.12);
-  --off:#6b7a86;--retired:#7d858a;
+  --conn:rgba(226,226,229,.26);--tick-key:rgba(228,228,230,.50);
+  --well:rgba(18,18,20,.62);--well-hover:rgba(28,28,31,.72);
+  --slot:rgba(40,40,44,.985);--slot-main:rgba(50,50,55,.99);
+  --slot-line:rgba(226,226,229,.14);--ico:rgba(228,228,231,.64);--dash:rgba(226,226,229,.26);
+  --hair:rgba(226,226,229,.11);--hair2:rgba(226,226,229,.075);
+  --line:#1e1e21;--line2:#2b2b30;
+  --fg:#e3e3e5;--dim:#9b9b9e;--dim2:#6a6a6e;
+  --engrave:rgba(226,226,229,.52);--tick:rgba(228,228,230,.17);--tick-major:rgba(228,228,230,.34);
+  --accent:#cfd0d3;--accent-soft:rgba(207,208,211,.07);--accent-line:rgba(207,208,211,.30);--on:#cfd0d3;
+  --paused:#9a958c;--paused-line:rgba(154,149,140,.32);--paused-soft:rgba(154,149,140,.12);
+  --off:#73777c;--retired:#6e7175;
   --r-card:6px;--r-well:4px;
   --shadow:0 22px 48px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.045);
-  --panel-bg:rgba(8,10,10,.88);--panel-inset:none;--lip:rgba(255,255,255,.075);
-  --glass:rgba(10,13,12,.64);
-  --fg-strong:#f3f8f8;--trace:rgba(233,240,236,.48);--track:.16em;--lh:1.5;--noise-op:.05;
+  --panel-bg:rgba(8,8,9,.88);--panel-inset:none;--lip:rgba(255,255,255,.075);
+  --glass:rgba(10,10,11,.64);
+  --fg-strong:#f5f5f6;--trace:rgba(236,236,238,.48);--track:.16em;--lh:1.5;--noise-op:.05;
 }
 html[data-theme="light"]{
-  --bg:#faf6ee;--panel:#f4eedf;--card:rgba(250,245,235,.99);
-  --shadow-card:0 1px 1px rgba(92,76,54,.10),0 3px 6px -2px rgba(92,76,54,.12),0 22px 40px -20px rgba(92,76,54,.5);
-  --shadow-head:0 1px 0 rgba(92,76,54,.12);
-  --conn:rgba(66,56,44,.26);--tick-key:rgba(43,38,32,.45);
-  --well:rgba(246,239,226,.75);--well-hover:rgba(240,231,215,.88);
-  --slot:rgba(255,253,249,.99);--slot-main:rgba(255,254,251,1);
-  --slot-line:rgba(72,60,45,.17);--ico:rgba(43,38,32,.58);--dash:rgba(72,60,45,.24);
-  --hair:rgba(72,60,45,.13);--hair2:rgba(72,60,45,.09);
-  --line:#ded4bf;--line2:#cec3aa;
-  --fg:#2b2620;--dim:#6f6658;--dim2:#857b6c;
-  --engrave:rgba(43,38,32,.42);--tick:rgba(43,38,32,.16);--tick-major:rgba(43,38,32,.30);
-  --accent:#4e7461;--accent-soft:rgba(78,116,97,.07);--accent-line:rgba(78,116,97,.28);--on:#4e7461;
-  --paused:#a3811c;--paused-line:rgba(163,129,28,.28);--paused-soft:rgba(163,129,28,.10);
-  --off:#5c7787;--retired:#8a8078;
+  --bg:#f6f6f7;--panel:#eeeeef;--card:rgba(255,255,255,.99);
+  --shadow-card:0 1px 1px rgba(60,60,70,.10),0 3px 6px -2px rgba(60,60,70,.12),0 22px 40px -20px rgba(60,60,70,.5);
+  --shadow-head:0 1px 0 rgba(60,60,70,.12);
+  --conn:rgba(70,70,78,.26);--tick-key:rgba(40,40,46,.45);
+  --well:rgba(240,240,242,.75);--well-hover:rgba(232,232,235,.88);
+  --slot:rgba(255,255,255,.99);--slot-main:rgba(255,255,255,1);
+  --slot-line:rgba(70,70,78,.17);--ico:rgba(40,40,46,.58);--dash:rgba(70,70,78,.24);
+  --hair:rgba(70,70,78,.13);--hair2:rgba(70,70,78,.09);
+  --line:#e2e2e5;--line2:#d0d0d4;
+  --fg:#1d1d20;--dim:#6a6a70;--dim2:#8b8b92;
+  --engrave:rgba(40,40,46,.42);--tick:rgba(40,40,46,.16);--tick-major:rgba(40,40,46,.30);
+  --accent:#3c3c42;--accent-soft:rgba(60,60,66,.07);--accent-line:rgba(60,60,66,.28);--on:#3c3c42;
+  --paused:#6f6b66;--paused-line:rgba(111,107,102,.28);--paused-soft:rgba(111,107,102,.10);
+  --off:#6b7178;--retired:#7a7671;
   --r-card:9px;--r-well:6px;
-  --shadow:0 14px 30px rgba(90,72,45,.13),inset 0 1px 0 rgba(255,255,255,.7);
-  --panel-bg:rgba(238,230,213,.92);--panel-inset:none;--lip:rgba(255,255,255,.75);
-  --glass:rgba(250,246,238,.62);
-  --fg-strong:#1a1611;--trace:rgba(58,48,36,.34);--track:.11em;--lh:1.6;--noise-op:.08;
+  --shadow:0 14px 30px rgba(60,60,70,.13),inset 0 1px 0 rgba(255,255,255,.7);
+  --panel-bg:rgba(246,246,247,.92);--panel-inset:none;--lip:rgba(255,255,255,.75);
+  --glass:rgba(248,248,249,.62);
+  --fg-strong:#131316;--trace:rgba(56,56,64,.34);--track:.11em;--lh:1.6;--noise-op:.08;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden}
@@ -111,6 +111,25 @@ input{font:inherit;color:inherit}
 .ghost:hover{color:var(--fg);border-color:var(--line2);box-shadow:var(--shadow-btn-hover);transform:translateY(-1px)}
 .ghost .ico{font-family:var(--mono);font-size:11px;color:var(--ico);letter-spacing:-.02em}
 .ghost[aria-pressed="true"]{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
+/* 纯图标按钮（2026-11-04 用户要求：明暗这类不占文字宽度，提示走悬浮）。
+   .sr-only 保留可读文字给读屏器：图标按钮不能对辅助技术变成无名按钮。 */
+.ghost.ico-only{width:30px;padding:0;justify-content:center}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+/* ══ 悬浮提示：与「体系总览」同一套（2026-11-04 第八修）══════════════════════
+   用户报「会话协作空间的鼠标悬浮提示没有和会话状态统一」。根因是两套实现：
+     · 体系总览（hub.html）：JS 固定层 .tipbox，fixed 定位、跟随元素、自动避开视口边缘；
+     · 两个视图页：纯 CSS ::after 伪元素，absolute 定位、贴按钮右下、会被父容器裁切。
+   两者字号/内边距/阴影/位置全不一样。现在视图页也换成 hub 那套 .tipbox + JS 定位，
+   样式与行为逐字对齐。 */
+.tipbox{
+  position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;
+  padding:5px 8px;background:var(--card);border:1px solid var(--line2);
+  border-radius:5px;box-shadow:var(--shadow-card);pointer-events:none;white-space:nowrap;
+}
+.tipbox[hidden]{display:none}
+.tipbox b{font-size:11.5px;font-weight:500;color:var(--fg);letter-spacing:.02em}
+.tipbox code{font-family:var(--mono);font-size:9.5px;color:var(--dim)}
 
 /* ---------- 舞台 ---------- */
 .stage{position:relative;flex:1;min-height:0;overflow:hidden;--col-w:320px;--dock-x:12px}
@@ -136,7 +155,7 @@ input{font:inherit;color:inherit}
 /* 筛选·图例：右上，从顶往下展开 */
 .panel.left{top:12px;bottom:auto;z-index:13;height:auto}
 /* 详情：右下，从底往上展开（锚底，所以长高就是往上长） */
-.panel.right{top:auto;bottom:34px;height:auto}
+.panel.right{top:auto;bottom:0;height:auto}
 /* 切口不靠遮掩：面板高度只停在「卡片底边」上（dockLayout 里的 snapH），
    所以最后一张卡是完整的、自带四条边与圆角，既不会被切开，也不需要淡化或收口条。
    面板底角取卡片半径，裁切不会削掉卡片的角。 */
@@ -162,13 +181,14 @@ input{font:inherit;color:inherit}
   background:var(--card);border:1px solid var(--hair);border-top-color:var(--lip);
   border-radius:calc(var(--r-well) + 1px);box-shadow:var(--shadow-card);
   padding:8px 9px;
+  flex:0 0 auto;              /* 卡片保持自然高度：面板变矮由滚动视口裁，不压卡片 */
 }
 .panel.left .pbody > .search{
   display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;
   background:var(--well);border:1px solid var(--slot-line);border-top-color:var(--slot-line);
   border-radius:calc(var(--r-well) + 1px);box-shadow:inset 0 1px 2px rgba(0,0,0,.28);
 }
-html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px rgba(92,76,54,.16)}
+html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px rgba(60,60,70,.16)}
 .pbody{scrollbar-width:none}
 .pbody::-webkit-scrollbar{width:0;height:0;background:transparent}
 .pbody::-webkit-scrollbar-track{background:transparent;border:0}
@@ -185,6 +205,16 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 /* 分组标题 */
 .grp{display:flex;flex-direction:column;gap:5px}
 .grp > .glabel{font-size:9.5px;letter-spacing:var(--track);color:var(--dim2);display:flex;justify-content:space-between;gap:6px}
+/* 层间距滑杆：只影响层与层之间的屏幕净空（照抄体系拓扑图同一套样式，本页没有共享 CSS） */
+.gaprow{display:flex;align-items:center;gap:6px}
+.gaprow input[type=range]{flex:1;min-width:0;height:16px;accent-color:var(--accent);cursor:pointer}
+.gapauto{
+  flex:none;font:inherit;font-size:10px;line-height:1;padding:3px 7px;border-radius:calc(var(--r-well) - 1px);
+  border:1px solid var(--hair);color:var(--dim);background:var(--slot);cursor:pointer;
+}
+.gapauto:hover{color:var(--fg);border-color:var(--line2)}
+.gapauto[aria-pressed="true"]{color:var(--accent);border-color:var(--accent-line);background:var(--accent-soft)}
+.gapnote{margin-top:4px;font-size:9.5px;line-height:1.5;color:var(--dim2)}
 .chips{display:flex;flex-wrap:wrap;gap:4px}
 .chip{
   display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:var(--r-well);
@@ -245,11 +275,15 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   font-family:var(--mono);font-size:10px;color:var(--dim2);z-index:12;white-space:nowrap;overflow:hidden;
 }
 .status .sep{color:var(--line2)}
-.status .hint{overflow:hidden;text-overflow:ellipsis;color:var(--dim2)}
-.status .live{margin-left:auto;display:flex;gap:10px;align-items:center}
+/* 让位顺序（2026-11-04 与 topology 同步修「底部参数显示不全」）：
+   .hint 吃掉剩余空间并省略号收尾，.live 永不收缩 ⇒ 最右边的数据/版本行永不被切。 */
+.status .hint{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dim2)}
+.status > span:not(.live):not(.sep){flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.status .sep{flex:0 0 auto}
+.status .live{flex:0 0 auto;display:flex;gap:10px;align-items:center}
 .status .live b{color:var(--dim);font-weight:500}
 .status .warn{color:var(--paused)}
-.status .err{color:#d06a5a}
+.status .err{color:#c0705f}
 
 /* 空态 / 提示条 */
 .toast{
@@ -276,6 +310,15 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   .top{gap:7px;padding:0 8px}
   .panel.left.hidden-sm,.panel.right.hidden-sm{display:none}
   .status .hint{display:none}
+  /* 半宽时右端的数据/版本行必须保住，优先把左边读数让成可省略 */
+  #stCount{flex:0 1 auto;min-width:52px}
+  #stCam{flex:0 1 auto;min-width:0}
+}
+/* 嵌在 DSH 右栏时真宽只有 ~355px：左边两条读数挤成碎条也读不出来，直接让位给「数据 · 版本」 */
+@media (max-width:460px){
+  #stCount,#stCam{display:none}
+  .status .sep{display:none}
+  .status .live{margin-left:0}
 }
 @media (max-width:860px){
   .panel.left{left:auto;right:8px;top:12px;height:auto}
@@ -298,7 +341,7 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 .dhead .dclose{margin-left:auto;width:22px;height:20px;border:0;border-radius:4px;background:none;
   color:var(--ico);font-size:15px;line-height:1;cursor:pointer}
 .dhead .dclose:hover{color:var(--fg);background:var(--well-hover)}
-.panel.right.v9 .pbody{flex:1 1 auto;min-height:0;overflow:auto;padding:0 2px 2px 0;scrollbar-width:thin}
+.panel.right.v9 .pbody{flex:1 1 auto;min-height:0;overflow:auto;padding:0 2px 2px 0;scrollbar-width:none}
 </style>
 <style>
 /* 网络视图专有 */
@@ -355,24 +398,24 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   <header class="top">
     <div class="brand">
       <b>会话协作空间</b>
-      <span>机制-功能-文件三维网络</span>
+      <span>文件三维图</span>
     </div>
     <nav class="tabs" aria-label="视图切换">
-      <a id="lnkHub" href="hub.html" title="返回会话管理入口"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
-      <a href="topology.html" title="体系-项目-域三维拓扑图"><span class="ico" aria-hidden="true">◈</span><span class="tname">拓扑</span></a>
-      <a href="network.html" aria-current="page" title="机制-功能-文件三维网络"><span class="ico" aria-hidden="true">◍</span><span class="tname">网络</span></a>
+      <a id="lnkHub" href="hub.html" data-tip="返回会话管理入口"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
+      <a href="topology.html" data-tip="体系拓扑图（体系-项目-岗位-会话，分层堆叠）"><span class="ico" aria-hidden="true">◈</span><span class="tname">体系拓扑</span></a>
+      <a href="network.html" aria-current="page" data-tip="文件三维图（机制-功能-文件）"><span class="ico" aria-hidden="true">◍</span><span class="tname">文件三维</span></a>
     </nav>
-    <div class="scale" aria-hidden="true" title="主尺：4 / 20 / 40 三级刻度"></div>
-    <button class="ghost" id="btnFilter" aria-pressed="true" title="显示/隐藏筛选与图例">筛选 · 图例</button>
-    <button class="ghost" id="btnDetail" aria-pressed="false" title="显示/隐藏详情面板">详情</button>
-    <button class="ghost" id="btnTheme" title="切换明暗主题（快捷键 T）"><span class="ico" aria-hidden="true">◐</span><span id="themeName">暗</span></button>
-    <button class="ghost" id="btnReset" title="重置视角（快捷键 R）"><span class="ico" aria-hidden="true">↺</span>重置</button>
-    <button class="ghost" id="btnFront" title="层轴视角：沿 Y 轴往下看，三层压成三条水平带（快捷键 V；仅分层布局）"><span class="ico" aria-hidden="true">▤</span>层轴视角</button>
+    <div class="scale" aria-hidden="true" data-tip="主尺：4 / 20 / 40 三级刻度"></div>
+    <button class="ghost" id="btnFilter" aria-pressed="true" data-tip="显示/隐藏筛选与图例">筛选 · 图例</button>
+    <button class="ghost" id="btnDetail" aria-pressed="false" data-tip="显示/隐藏详情面板">详情</button>
+    <button class="ghost ico-only" id="btnTheme" data-tip="切换明暗主题（快捷键 T）" aria-label="切换明暗主题"><span class="ico" aria-hidden="true">◐</span><span id="themeName" class="sr-only">暗</span></button>
+    <button class="ghost" id="btnReset" data-tip="重置视角（快捷键 R）"><span class="ico" aria-hidden="true">↺</span>重置</button>
+    <button class="ghost" id="btnFront" data-tip="层轴视角：沿 Y 轴往下看，三层压成三条水平带（快捷键 V；仅分层布局）"><span class="ico" aria-hidden="true">▤</span>层轴视角</button>
     
   </header>
 
   <main class="stage" id="stage">
-    <canvas id="view" tabindex="0" aria-label="三维网络画布：拖拽旋转，滚轮缩放，右键或空格拖拽平移"></canvas>
+    <canvas id="view" tabindex="0" aria-label="文件三维图画布：拖拽旋转，滚轮缩放，右键或空格拖拽平移"></canvas>
 
     <aside class="panel left" id="pLeft" aria-label="筛选与图例">
       <div class="phead"><b>筛选</b><span id="filterMeta" style="margin-left:auto">—</span></div>
@@ -382,6 +425,19 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
           <input id="q" type="search" placeholder="搜索 机制 / 功能 / 文件 / 缺口" autocomplete="off" spellcheck="false">
           <kbd>/</kbd>
         </label>
+
+        <!-- 层间距：筛选面板第一组，文案与体系拓扑图保持一致 -->
+        <div class="grp" id="gapGrp">
+          <div class="glabel"><span>层间距</span><span id="gapVal">自动 · 115%</span></div>
+          <div class="gaprow">
+            <!-- 滑杆**中点＝自动档**（用户 2026-11-04 定）：自动档 115%，所以区间取
+                 15~215，中点正好 115。往左拖＝变窄，往右拖＝变宽，中点即归位。 -->
+            <input id="gapRange" type="range" min="15" max="215" step="5" value="115"
+                   aria-label="层间净空占层内竖向格距的百分比（中点＝自动 115%）">
+            <button type="button" id="gapAuto" class="gapauto" data-tip="回到自动档（中点，层内节点间距的 115%）">自动</button>
+          </div>
+          <div class="gapnote" id="gapNote">中点＝自动（层内节点间距的 115%）。左窄右宽，拖动可覆盖；点「自动」回到中点。</div>
+        </div>
 
         <div class="grp">
           <div class="glabel"><span>布局</span><span id="cLayout">—</span></div>
@@ -422,7 +478,7 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
     </aside>
 
     <aside class="panel right v9 hidden" id="pRight" aria-label="详情卡片">
-      <div class="dhead"><span class="dkind" id="detailKind">未选中</span><button type="button" class="dclose" id="btnDetailClose" title="收起详情（Esc）" aria-label="收起详情">×</button></div>
+      <div class="dhead"><span class="dkind" id="detailKind">未选中</span><button type="button" class="dclose" id="btnDetailClose" data-tip="收起详情（Esc）" aria-label="收起详情">×</button></div>
       <div class="pbody" id="detailBody">
         <p class="dempty">点任意节点查看真实字段、证据行号与关系。<br>灰线是证据关系，不是装饰。</p>
       </div>
@@ -430,6 +486,7 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 
     <div class="banner" id="banner" role="status"></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div id="tip" class="tipbox" role="tooltip" hidden><b></b><code></code></div>
     <div class="axis-note" id="axisNote"><b>内</b> 机制 · <b>中</b> 功能 · <b>外</b> 文件/缺口</div>
 
     <div class="status" role="status">
@@ -505,18 +562,39 @@ const layerNoOf = (n) => n.layerNo || (n.type === 'function' ? 2 : n.type === 'f
 const screenAt = (x, y, z, no) => (axisMode
   ? project([x, (2 - no) * AXIS.depth + z * AXIS.depthZ, z * AXIS.zs + (no - 2) * AXIS.gap])
   : project([x, y, z]));
-const screenOf = (n) => (layoutMode === 'cnn' ? screenAt(n.pos[0], n.pos[1], n.pos[2], layerNoOf(n)) : project(posOf(n)));
+/* 展开的簇：以簇中心为原点把簇内节点拉开（1.55x），点开之后不再挤成一坨。
+   折叠态、非簇节点、同心壳布局都原样返回。位置只在这里改，边/命中/标签都走同一套投影。 */
+const CLUSTER_SPREAD = 1.12;      // 常态也给一点空气：数据里 13 个工具挤在 r≈30 的环里
+const CLUSTER_SPREAD_OPEN = 1.7;  // 点开的簇再拉开一档（用户 2026-10-28：簇点开后节点过小过密）
+function posCnn(n) {
+  const p = (typeof n.pos !== 'undefined' && n.pos) || [0, 0, 0];
+  const cid = clusterOfNode.get(n.id);
+  if (!cid) return p;
+  const c = CLUSTER_BY_ID.get(cid);
+  if (!c) return p;
+  const k = c.collapsible && expandedClusters.has(cid) ? CLUSTER_SPREAD_OPEN : CLUSTER_SPREAD;
+  return [
+    c.pos[0] + (p[0] - c.pos[0]) * k,
+    c.pos[1] + (p[1] - c.pos[1]) * k,
+    c.pos[2] + (p[2] - c.pos[2]) * k,
+  ];
+}
+const screenOf = (n) => {
+  if (layoutMode !== 'cnn') return project(posOf(n));
+  const p = posCnn(n);
+  return screenAt(p[0], p[1], p[2], layerNoOf(n));
+};
 
 /* ---- CNN 三色语义 + 文件层按目录折叠 ---- */
 const MECH_COLOR = {
-  'm-declaration': '#6ea79a', 'm-registration': '#6ea79a', 'm-pause4': '#6ea79a', 'm-pause-gate': '#6ea79a',
-  'm-deliver': '#6ea79a', 'm-queue': '#6ea79a', 'm-wake': '#6ea79a', 'm-drain': '#6ea79a', 'm-withdraw': '#6ea79a',
-  'm-create-session': '#c9a227', 'm-model': '#c9a227', 'm-bootstrap': '#c9a227', 'm-handoff': '#c9a227',
-  'm-retire': '#c9a227', 'm-command-surface': '#c9a227', 'm-audit-gate': '#c9a227', 'm-unique-writer': '#c9a227', 'm-entropy': '#c9a227',
-  'm-state-projection': '#7f93b8', 'm-index': '#7f93b8',
+  'm-declaration': '#aab0b7', 'm-registration': '#aab0b7', 'm-pause4': '#aab0b7', 'm-pause-gate': '#aab0b7',
+  'm-deliver': '#aab0b7', 'm-queue': '#aab0b7', 'm-wake': '#aab0b7', 'm-drain': '#aab0b7', 'm-withdraw': '#aab0b7',
+  'm-create-session': '#a09a8d', 'm-model': '#a09a8d', 'm-bootstrap': '#a09a8d', 'm-handoff': '#a09a8d',
+  'm-retire': '#a09a8d', 'm-command-surface': '#a09a8d', 'm-audit-gate': '#a09a8d', 'm-unique-writer': '#a09a8d', 'm-entropy': '#a09a8d',
+  'm-state-projection': '#6f757d', 'm-index': '#6f757d',
 };
-const GAP_COLOR = '#b5533c';
-const FILE_TINT = { source: '#6ea79a', tools: '#c9a227', docs: '#7f93b8' };
+const GAP_COLOR = '#bf7d70';
+const FILE_TINT = { source: '#aab0b7', tools: '#a09a8d', docs: '#6f757d' };
 const lighten = (hex, amt) => {
   const h = hex.replace('#', '');
   const ch = (i) => parseInt(h.slice(i, i + 2), 16);
@@ -524,10 +602,10 @@ const lighten = (hex, amt) => {
   return '#' + mix(ch(0)) + mix(ch(2)) + mix(ch(4));
 };
 // 两种边色：蓝＝结构（归属 / 支撑 / 实现），橙＝推导与跨界（文档 / derived / 缺口）
-const EDGE_BLUE = '#7f93b8';
-const EDGE_ORANGE = '#c97a4a';
+const EDGE_BLUE = '#6f757d';
+const EDGE_ORANGE = '#9a9086';
 const hexA = (hex, a) => {
-  const h = String(hex || '#879396').replace('#', '');
+  const h = String(hex || '#8b8b92').replace('#', '');
   const n = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   const ch = (i) => parseInt(n.slice(i, i + 2), 16) || 0;
   return `rgba(${ch(0)},${ch(2)},${ch(4)},${a})`;
@@ -540,11 +618,11 @@ const fileCat = (n) => {
   return 'docs';
 };
 const nodeColor = (n) => {
-  if (n.type === 'mechanism') return MECH_COLOR[n.id] || '#6ea79a';
-  if (n.type === 'function') return lighten(MECH_COLOR[FN_PARENT.get(n.id)] || '#6ea79a', 0.18);
+  if (n.type === 'mechanism') return MECH_COLOR[n.id] || '#aab0b7';
+  if (n.type === 'function') return lighten(MECH_COLOR[FN_PARENT.get(n.id)] || '#aab0b7', 0.18);
   if (n.type === 'file') return FILE_TINT[fileCat(n)];
   if (n.type === 'gap') return GAP_COLOR;
-  return '#879396';
+  return '#8b8b92';
 };
 /* ---- 分层：层内簇（>25 个节点的层默认折叠成簇，点簇展开） ---- */
 const LAYERS = (CNN && CNN.layers) || [];
@@ -562,7 +640,7 @@ for (const L of LAYERS) {
       no: L.no, key: bl.key, label: bl.label, short: SHORT[bl.label] || bl.label,
       count: bl.count, pos: [bl.cx, L.y, bl.cz], r: bl.r,
       ids: bl.ids || [], collapsible,
-      color: first ? nodeColor(first) : '#879396',
+      color: first ? nodeColor(first) : '#8b8b92',
       _p: null, _r: 0,
     };
     CLUSTERS.push(c);
@@ -570,6 +648,305 @@ for (const L of LAYERS) {
     for (const id of c.ids) clusterOfNode.set(id, c.id);
   }
 }
+/* 2026-10-28 16:5x 用户：文件三维图的「层与层间距」也过大 —— 三层 y 压到 0.55。
+   只压层间距，不动层内排布（簇 cx/cz、节点偏移照旧）。 */
+const CNN_Y_SCALE = 0.55;
+for (const n of NODES) if (Array.isArray(n.pos)) n.pos[1] *= CNN_Y_SCALE;
+for (const L of LAYERS) L.y *= CNN_Y_SCALE;
+for (const c of CLUSTERS) c.pos[1] *= CNN_Y_SCALE;
+
+/* 层间距：真值存「层内竖向格距的倍数」（不是屏幕像素）。
+   来源优先级：URL ?gapr= > localStorage `space-layer-gap-ratio` > 自动（null）。
+   旧实现的像素口径（localStorage `space-layer-gap` / ?gap=）已弃用：旧 key 不再读，也不迁移
+   （像素值换不成倍数，硬迁会把旧值当倍数读）。
+   ── 公式（世界单位闭式解，不含机位、不迭代）──
+        Δy(每对相邻层) = (ratio · cellPitchWorld · sinθ + r上 + r下) / cosθ
+    推论：屏幕上「层间节点行净空 ÷ 该处层内竖向格距」恒等于 ratio，
+    于是缩放 / 平移 / 面板开合 / 改窗口尺寸 / 切布局都不需要重解 ——
+    上一版挂在 loop 里的 gapStale 重解正是正反馈环的根（重解改 y → 改包围盒 → 改 fit → 判定比例变了 → 再重解）。
+   ── θ ──
+    用本页俯仰常量 PITCH_HOME（数据 CNN.camera.pitch = 0.9599 rad ≈ 55°），**不用 cam.pitch**：
+    用 cam.pitch 会让布局随机位变，又变成「转一下角度层距就变样」。 */
+const GAP_RATIO_AUTO = 1.15;
+const GAP_RATIO_MIN = 0.15;     // 与滑杆 15% 对齐
+const GAP_RATIO_MAX = 2.15;     // 与滑杆 215% 对齐
+let GAP_RATIO = (function () {
+  try {
+    const q = new URLSearchParams(location.search).get('gapr');
+    if (q != null && q !== '') {
+      const v = Number(q);
+      if (Number.isFinite(v) && v > 0) return clamp(v, GAP_RATIO_MIN, GAP_RATIO_MAX);
+    }
+  } catch (e) {}
+  try {
+    const s = localStorage.getItem('space-layer-gap-ratio');
+    if (s != null && s !== '') {
+      const v = Number(s);
+      if (Number.isFinite(v) && v > 0) return clamp(v, GAP_RATIO_MIN, GAP_RATIO_MAX);
+    }
+  } catch (e) {}
+  return null;
+})();
+const gapRatioOf = () => (GAP_RATIO != null ? clamp(GAP_RATIO, GAP_RATIO_MIN, GAP_RATIO_MAX) : GAP_RATIO_AUTO);
+/* 俯仰常量：本页 3/4 机位的俯仰（数据里是正值，页面内部取负号只是显示约定） */
+const PITCH_HOME = Math.abs((CNN && CNN.camera && CNN.camera.pitch) || 0.9599);
+const GAP_VERT = { sin: Math.sin(PITCH_HOME), cos: Math.max(0.2, Math.cos(PITCH_HOME)) };
+/* 层内竖向格距（世界）：同一层里「两排簇」中心在 z 上的间距中位数。
+   为什么不按「同层沿 z 相邻两个节点的 z 差」量：本页节点是层内环簇撒出来的，
+   同一簇里 z 相邻的两个节点只差 1.4 世界（实测 L2 中位 1.36）——那是簇内抖动，不是格距，
+   拿它当尺子 Δy 会算到 ~0、三层叠死。人眼的分辨单位是「排到排」：
+   build-space.mjs 里层内簇固定铺两排（cz = ±44），排距 = 2×44 = 88 世界。
+   所以量「每层簇中心的 z 分档（>60 视为换排）→ 相邻排距的中位数」，本页实测 88.9 世界。
+   量不出来（没有多层块）就退常量 88（同上：两排 × 44）。 */
+function measureCellPitchWorld() {
+  const gaps = [];
+  for (const L of LAYERS) {
+    const cz = (L.blocks || []).map((b) => b.cz).sort((a, b) => a - b);
+    const rows = [];
+    for (const z of cz) {
+      const last = rows[rows.length - 1];
+      if (!last || z - last.last > 60) rows.push({ last: z, sum: z, n: 1 });
+      else { last.last = z; last.sum += z; last.n++; }
+    }
+    const centers = rows.map((r) => r.sum / r.n);
+    for (let i = 1; i < centers.length; i++) gaps.push(centers[i] - centers[i - 1]);
+  }
+  if (!gaps.length) return 88;
+  gaps.sort((a, b) => a - b);
+  const med = gaps[Math.floor(gaps.length / 2)];
+  return (med > 20 && med < 240) ? med : 88;
+}
+/* 每层「节点最大世界半径」：首页机位下的实际绘制半径 ÷ 参考缩放 f。
+   · 只取**节点**半径（折叠层里节点虽然不画，也是这一层的节点）：
+     公式与实测用同一套 R，所以「滑杆写的倍数＝眼睛看到的净空」；
+   · **不含层带厚度**（层带厚度曾被算进去，净空算出负数）；
+   · 不取折叠簇的圆半径：簇圆比节点大得多，拿它当 R 会把 Δy 整体抬高 ~12%（实测 195→174），
+     层堆得更高、默认视角顶层被顶出画面。节点口径更贴近「层内节点到节点」这个口径。 */
+function nodeHomeRadiusPx(n) {
+  return Math.max(5.5, Math.min(14, (2.9 + Math.sqrt(DEG.get(n.id) || 0) * 1.05) * 1.6));
+}
+const GAP_REF_F = ((CNN && CNN.camera && CNN.camera.focal && CNN.camera.dist) ? CNN.camera.focal / CNN.camera.dist : 1150 / 1060) || 1;
+function layerNodeRadiusWorld(no) {
+  let r = 0;
+  for (const n of NODES) {
+    if (!Array.isArray(n.pos) || (layerNoOf(n) || 1) !== no) continue;
+    r = Math.max(r, nodeHomeRadiusPx(n));
+  }
+  return (r || 8) / GAP_REF_F;
+}
+function gapRadiusWorld() {
+  return LAYERS.map((L) => layerNodeRadiusWorld(L.no));
+}
+/* 几何量统一在 boot 时初始化（避免模块初始化顺序的坑）；锚定中间层，场景中心不跑 */
+let CELL_PITCH_WORLD = 88;
+let GAP_ANCHOR_I = 0;
+let GAP_ANCHOR_Y = 0;
+let LAYER_Y_CUR = [];
+let gapGeomReady = false;
+function ensureGapGeometry() {
+  if (gapGeomReady) return;
+  gapGeomReady = true;
+  CELL_PITCH_WORLD = measureCellPitchWorld();
+  GAP_ANCHOR_I = Math.floor(LAYERS.length / 2);
+  GAP_ANCHOR_Y = LAYERS.length ? LAYERS[GAP_ANCHOR_I].y : 0;
+  LAYER_Y_CUR = LAYERS.map((L) => L.y);
+}
+/* 每对相邻层的世界 Δy（不含机位）：Δy = (ratio·格距·sinθ + r上 + r下) / cosθ */
+function gapDyOf(ratio) {
+  ensureGapGeometry();
+  const sinT = GAP_VERT.sin;
+  const cosT = GAP_VERT.cos;
+  const R = gapRadiusWorld();
+  const dy = [null];
+  for (let no = 2; no <= LAYERS.length; no++) {
+    dy[no] = (ratio * CELL_PITCH_WORLD * sinT + (R[no - 2] || 0) + (R[no - 1] || 0)) / cosT;
+  }
+  return dy;
+}
+/* 把层 y 摆到位：只动「层板 + 该层节点 + 该层簇」的 y，别的一概不碰
+   （不重算 k、不重算 cam.dist、不动 pan、不动 ZOOM —— 上一版 applyEngine+恢复 cam.dist 正是闪烁来源）。
+   用「按差量平移」而不是「从快照还原」：重复调用结果一致，也不留 BASE_* 快照数组。 */
+function placeLayersByRatio(ratio) {
+  ensureGapGeometry();
+  if (!LAYERS.length) return [];
+  const dy = gapDyOf(ratio);
+  const ys = new Array(LAYERS.length);
+  let acc = GAP_ANCHOR_Y;
+  ys[GAP_ANCHOR_I] = acc;
+  /* 逐对显式写清：dy[no] 是「下层编号 no」那一对的层间距。
+     · 锚点往上第 i 层（i = GAP_ANCHOR_I-1 … 0）：用它与它下面那层（索引 i+1）之间的那一对，
+       也就是 dy[(i+1) + 1] = dy[i+2]；
+     · 锚点往下第 i 层：用它上面那层（索引 i-1）与它之间的那一对，也就是 dy[i+1]。 */
+  for (let i = GAP_ANCHOR_I - 1; i >= 0; i--) {
+    const upperIdx = i, lowerIdx = i + 1;
+    const pairNo = lowerIdx + 1;          // 层索引 → 层号（1-based）＝该对的编号
+    acc += dy[pairNo];
+    ys[upperIdx] = acc;
+  }
+  acc = GAP_ANCHOR_Y;
+  for (let i = GAP_ANCHOR_I + 1; i < LAYERS.length; i++) {
+    const upperIdx = i - 1, lowerIdx = i;
+    const pairNo = lowerIdx + 1;
+    acc -= dy[pairNo];
+    ys[lowerIdx] = acc;
+  }
+  for (let i = 0; i < LAYERS.length; i++) {
+    const d = ys[i] - LAYER_Y_CUR[i];
+    if (!d) continue;
+    LAYERS[i].y = ys[i];
+    LAYER_Y_CUR[i] = ys[i];
+    const no = LAYERS[i].no || i + 1;
+    for (const n of NODES) if (Array.isArray(n.pos) && (layerNoOf(n) || 1) === no) n.pos[1] += d;
+    for (const c of CLUSTERS) if ((c.no || 1) === no) c.pos[1] += d;
+  }
+  return dy;
+}
+/* ── 自检口径：节点行净空（px）与「净空 ÷ 该处层内竖向格距」──────────────
+   量法：取**画出来的**下层的每个采样点（折叠层用簇心，未折叠用节点），
+   在同一 (x,z) 竖线上分别按上层 / 下层的层 y 投影；净空 = 两行的竖向距离
+   减掉两层的节点半径（各自按该点的 f 折算成 px）—— 这就是人眼看到的「节点到节点」净空。
+   层带四角**不参与**：上一版量四角，于是出现「滑块写 49px、实际看着 94px」。
+   比值用「该对参考深度」换算（真透视下不同深度 px 不同，取通道中位 f）：
+       比值 = 竖向净空(世界) ÷ (格距 × sinθ)，闭式解下恒等于 ratio，与缩放无关。
+   缩放只是整体乘 f：px 同比变大、比值不变 —— 所以任何缩放都不需要重解层 y。 */
+function gapProbesOf(no) {
+  const out = [];
+  const coll = CLUSTERS.filter((c) => c.no === no && !clusterExpanded(c));
+  if (coll.length) {
+    for (const c of coll) out.push({ x: c.pos[0], z: c.pos[2] });
+    return out;
+  }
+  for (const n of NODES) {
+    if (!Array.isArray(n.pos) || (layerNoOf(n) || 1) !== no) continue;
+    const p = posCnn(n);
+    out.push({ x: p[0], z: p[2] });
+  }
+  return out;
+}
+let GAP_MEASURED = [null];
+let GAP_RATIO_PER_PAIR = [null];
+let GAP_DY_CACHE = [null];
+/* 自检字段的**形状约定**（回归脚本按这个读）：
+   __gapMeasured / __gapRatioPerPair / __gapDy 都是「按层号索引」的稀疏数组，
+   index = 下层（低层）的层号，所以三层时是 [null, null, g12, g23]：
+     · 第 0 项 null（占位，1 号层上面没有层）
+     · 第 1 项 null（同上，JS 稀疏位，JSON 里显示成 null）
+     · 第 2 项 = L1↔L2 那一对
+     · 第 3 项 = L2↔L3 那一对
+   只想拿「这三个数」的话用 .filter(x => typeof x === 'number')。 */
+/* 重算自检字段（只读投影，**不改任何 y** —— 所以不可能触发「重解 → 改包围盒 → 再重解」的环）。
+   量法（从投影反解，不是把公式抄一遍）：
+     · 锚点＝下层画出来的位置（折叠层取簇心、未折叠取节点），同一 (x,z) 竖线上分别投影到上/下层；
+     · 投影式是 y = H/2 − y1·f + panY，所以反解 u = (H/2 + panY − y) / f 就是**投影前的竖向高度**；
+     · 该点的净空(世界, 竖向) = (u上 − r上) − (u下 + r下)，r＝该层节点最大世界半径（不含层带厚度）；
+     · 取所有锚点的中位，得该对层的世界净空；再乘该对通道的中位 f_ref 得到 px（就是滑杆旁那个读数）。
+   为什么比值恒等于 ratio：净空(世界) = Δy·cosθ − r上 − r下，而 Δy 按 (ratio·格距·sinθ + r上 + r下)/cosθ 摆，
+   所以 净空(世界) ≡ ratio·格距·sinθ；比值 = 净空 ÷ (格距·sinθ) 与 f、与机位、与缩放全都无关。
+   缩放只让 f_ref 变 ⇒ px 同比变大、比值不动，这就是「任何缩放都不用重解层 y」的硬证据。
+
+   ⚠️ 曾被否掉的「纯屏幕像素」口径：gapPx = (b.y − rL·b.f) − (a.y + rU·a.f)，再除「f_mid 下的格距px」。
+   默认视角实测 1.23 / 1.08（设定 1.15）、1.63 / 1.39（设定 1.5），偏差随 ratio 线性放大 —— 不是摆错了，
+   是那个口径本身有结构性 ±(f上−f下)/f 偏差：上下两行深度不同，任何单一 f 都无法同时精确折算，
+   偏差 ∝ 净空世界量（∝ ratio），且两对的深度差方向相反 ⇒ 一对偏大一对偏小。现在它只作为
+   __gapDbg.pxRatioLead 保留当旁证，不参与 __gapRatioPerPair。
+   上一版不做这条断言，才让「滑块写 49px、实际看着 94px」活下来。 */
+function refreshGapCheck() {
+  const measured = [null];
+  const ratios = [null];
+  const dys = [null];
+  const dbg = window.__gapDbg = window.__gapDbg || {};
+  const live = layoutMode === 'cnn' && !axisMode && LAYERS.length > 1;
+  if (live) {
+    ensureGapGeometry();
+    const R = gapRadiusWorld();
+    const pitchWorld = CELL_PITCH_WORLD * GAP_VERT.sin;
+    const cy = H / 2 + (cam.panY || 0);
+    for (let no = 2; no <= LAYERS.length; no++) {
+      const up = no - 1, yUp = LAYERS[up - 1].y, yLow = LAYERS[no - 1].y;
+      const rU = R[up - 1] || 0, rL = R[no - 1] || 0;
+      dys[no] = Math.round(Math.abs(yUp - yLow) * 100) / 100;
+      const uList = [], fList = [];
+      for (const pr of gapProbesOf(no)) {
+        const a = screenAt(pr.x, yUp, pr.z, up), b = screenAt(pr.x, yLow, pr.z, no);
+        if (!a || !b || !a.f || !b.f) continue;
+        const ua = (cy - a.y) / a.f;      // 投影前竖向高度（上层更高 ⇒ 更大）
+        const ub = (cy - b.y) / b.f;
+        uList.push((ua - rU) - (ub + rL));
+        fList.push((a.f + b.f) / 2);
+      }
+      if (!uList.length) continue;
+      uList.sort((p, q) => p - q);
+      fList.sort((p, q) => p - q);
+      const netWorld = uList[uList.length >> 1];
+      const fRef = fList[fList.length >> 1];
+      measured[no] = Math.round(netWorld * fRef);
+      /* 主比值（**世界口径**，与机位无关）—— 2026-11-04 第四修：
+         原来用「屏幕 u 空间实测的净空 ÷ 固定 pitchWorld」，一转动视角 u 就变、
+         分母却钉死在归位俯仰上，比值会从 1.15 漂到 1.35，
+         于是「滑杆写 115%、转一下变 135%」。这正是体系拓扑图反复出问题的同一个病根：
+         **比值必须定义在世界空间，只有像素才允许随机位变。**
+         本页摆层用 dy = (ratio·pitchW·sinθ + r上 + r下)/cosθ，同一 (x,z) 竖线上
+         两层的 z 项相同（探针就是同一 x/z），所以世界净空 = dy·cosθ − r上 − r下，
+         反解恒等于 ratio。像素用屏幕实测，跟随视角。 */
+      const dyWorld = Math.abs(yUp - yLow);
+      const gapWorld = dyWorld * GAP_VERT.cos - rU - rL;
+      ratios[no] = pitchWorld > 0.5 ? Math.round((gapWorld / pitchWorld) * 100) / 100 : null;
+      void netWorld;
+      /* 调试/对账字段（2026-11-04 与 lead 对口径，只读、不改行为）：
+         · dyUsed vs dyExpected：实际摆出来的 Δy 与 gapDyOf() 的差额，非 0 就说明摆层本身错了；
+         · pxRatioLead：lead 提的「纯屏幕像素」独立口径（分子是两行节点屏幕上下沿之差，
+           分母是同一点 f_mid 下的层内竖向格距）。它**固有** ±(f上−f下)/f 的偏差
+           （上下两行深度不同，没有单一 f 能同时精确折算），默认视角实测 +6% / −7%；
+           所以它只适合做「量级对得上」的旁证，不适合当 ±0.02 的硬断言。 */
+      const dyExp = gapDyOf(gapRatioOf())[no];
+      const dyUsed = Math.abs(yUp - yLow);
+      let pxRatioLead = null;
+      {
+        const pl = [];
+        for (const pr of gapProbesOf(no)) {
+          const a = screenAt(pr.x, yUp, pr.z, up), b = screenAt(pr.x, yLow, pr.z, no);
+          if (!a || !b || !a.f || !b.f) continue;
+          const fMid = (a.f + b.f) / 2;
+          const gapPx = (b.y - rL * b.f) - (a.y + rU * a.f);
+          if (pitchWorld * fMid > 0.5) pl.push(gapPx / (pitchWorld * fMid));
+        }
+        if (pl.length) { pl.sort((p, q) => p - q); pxRatioLead = Math.round(pl[pl.length >> 1] * 100) / 100; }
+      }
+      dbg[no] = {
+        netW: Math.round(netWorld * 100) / 100,
+        f: Math.round(fRef * 1000) / 1000,
+        px: measured[no],
+        ratio: ratios[no],
+        pxRatioLead,
+        n: uList.length,
+        dyUsed: Math.round(dyUsed * 100) / 100,
+        dyExpected: Math.round(dyExp * 100) / 100,
+        dyDelta: Math.round((dyUsed - dyExp) * 100) / 100,
+        rU: Math.round((R[up - 1] || 0) * 100) / 100,
+        rL: Math.round((R[no - 1] || 0) * 100) / 100,
+        pitchWorld: Math.round(pitchWorld * 100) / 100,
+      };
+    }
+  }
+  GAP_MEASURED = measured;
+  GAP_RATIO_PER_PAIR = ratios;
+  GAP_DY_CACHE = dys;
+  window.__gapMeasured = measured;
+  window.__gapRatioPerPair = ratios;
+  window.__gapRatio = gapRatioOf();
+  window.__gapWorld = LAYERS.map((L) => Math.round(L.y));
+  window.__gapDy = dys;
+  window.__gapCellPitchWorld = Math.round(CELL_PITCH_WORLD * 100) / 100;
+  window.__gapTheta = Math.round((PITCH_HOME * 180) / Math.PI * 10) / 10;
+  return measured;
+}
+/* 摆一次层 y（自动档 / 人工档同一条闭式解），并把自检字段刷新到位 */
+function applyLayerGap() {
+  placeLayersByRatio(gapRatioOf());
+  refreshGapCheck();
+  return { ratio: gapRatioOf(), measured: GAP_MEASURED, auto: GAP_RATIO == null };
+}
+
 let expandedClusters = new Set();
 const clusterExpanded = (c) => !c.collapsible || expandedClusters.has(c.id);
 const collapsedCluster = (n) => {
@@ -627,14 +1004,14 @@ function restoreFromAxis(tag) {
   anim = null;
   distGoal = cam.dist;
   axisMode = false;
-  dirty = true;
+  markDirty();
   if (tag) logOnce(tag);
 }
 function finishAnim() {
   if (!anim) return;
   if (anim.to) { cam.yaw = anim.to.yaw; cam.pitch = anim.to.pitch; cam.dist = anim.to.dist; }
   anim = null;
-  dirty = true;
+  markDirty();
 }
 function logOnce(tag) {
   window.__errors = window.__errors || [];
@@ -672,7 +1049,21 @@ function selfCheckCameraAnimated() {
   });
 }
 
-let W = 1, H = 1, DPR = 1, dirty = true;
+let W = 1, H = 1, DPR = 1;
+let dirty = true;
+/* ══ 按需渲染（2026-11-04 第六修：用户反馈「GUI 很重」）════════════════════════
+   与 topology.html 同一套：loop 以前**无条件** requestAnimationFrame，静止时 61 帧/秒空转、
+   draw() 一次都没跑，却让整个 DSH 窗口永远进不了 idle。现在「有事才画、画完就睡」：
+   任何改画面的入口调 markDirty()（置脏 + 排一帧），帧末没有该继续的理由就不再排帧。
+   ⚠ 新加「改画面但不走 loop 缓存」的入口时务必补 markDirty()，否则会「点了没反应、动一下才刷新」。 */
+let rafId = 0;
+function kick() {
+  if (rafId) return;
+  rafId = requestAnimationFrame(loop);
+}
+function markDirty() { dirty = true; kick(); }
+// 初始化完成前 ResizeObserver 会先触发一次，那一次不许 draw()（配色 tokens 还没读进来）
+let ready = false;
 const proj = new Map();
 function resize() {
   const r = canvas.getBoundingClientRect();
@@ -682,7 +1073,11 @@ function resize() {
   canvas.width = Math.round(W * DPR);
   canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  dirty = true;
+  markDirty();
+  /* 为什么必须同步补一帧：改 canvas.width/height 会**立即清空位图**，重绘却要等下一次 rAF。
+     拖动中间分割线时首尾两个尺寸同时变 ⇒ ResizeObserver 连续触发 ⇒ 反复出现"清空完还没画"的黑帧。
+     draw() 很便宜，同步画一次就把这一帧填上。 */
+  if (ready) draw();
 }
 new ResizeObserver(resize).observe(canvas);
 resize();
@@ -702,7 +1097,20 @@ let biasCur = 0;        // 水平让位（px，每帧缓动）
 let fitCur = 1;         // 让位缩放（等价于改视角，不改机位、不进 camSnap）
 let fitGoal = 1;        // 让位缩放的目标值（只在面板开合/视口变化时重算）
 let fitW = 0;           // 上次计算 fit 时的画布宽度
-let distGoal = 0;       // 滚轮缩放的平滑目标（0 = 跟随 cam.dist）
+let distGoal = 0;       // 相机距离的平滑目标（只给「聚焦节点」这类改机位的动作用）
+/* ══ 缩放＝**二维画面缩放**，不是把相机往前开（2026-11-04 第七修，用户明确要求）══════════
+   用户原话：「我希望的滚轮局部放大，不是调节摄像头机位远近，而是直接以鼠标位置为中心放大画面」。
+   旧实现改 cam.dist：透视随缩放连续变化、层间距 px 也跟着变，滚起来像镜头在冲近冲远地闪；
+   范围还被写死的 260~2600 掐住。现在 cam.dist 恒定，只动 zoomCur（乘进 project 的 f），
+   整张图等比缩放、透视原样不动。 */
+const ZOOM_MAX_MUL = 12;        // 最多放大 12 倍（相对适配视图）
+const ZOOM_MIN_MUL = 0.18;      // 最多缩小到 18%
+const ZOOM_STEP = 0.12;         // 滚轮一格 ≈ 12%
+let zoomCur = 1;                // 当前画面缩放（1＝适配视图）
+let zoomGoal = 1;               // 目标值（平滑逼近，不瞬跳）
+// 缩放锚点：相对投影原点（W/2 + biasCur, H/2）的偏移（px）。
+// S = C + pan + zoom·v ⇒ 锚点不动需 pan' = a·(1−r) + r·pan（r 为本帧缩放比）。
+let zoomAnchor = null;
 let sceneW = 0;         // 上一帧量到的画面宽度（已除掉 fitCur）
 const isOpen = (el) => Boolean(el) && !el.classList.contains('hidden') && !el.classList.contains('collapsed');
 function rightInset() {
@@ -736,7 +1144,41 @@ function measureScene() {
   return (mx - mn) / fitCur;
 }
 function biasX() { return biasCur; }
-function project(p) {  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+/* ══ 旋转/俯仰的原点＝**按下时鼠标所在的那个屏幕点**（2026-11-05 第三版，与 topology.html 同一套）══
+   演进：①绕世界原点 → 落在体系节点上；②绕画面中点 → 想看的东西仍被转出画面；
+        ③**绕按下点（本版）** → 按住哪里就以哪里为轴，想看的东西不会跑。
+   用户原话：「将鼠标拖动视角时的第一次点击位置作为原点」。
+   实现：按下时把屏幕点反解成世界点、连同它的屏幕坐标存下来（只算一次）；
+   每 move 转过角度后重新投影、补 pan 让它回到原来的屏幕位置。
+   ⚠ 补偿只在 pointermove 里做（每 move 一次），**loop 里绝不逐帧补** ——
+     上一版在 loop 里逐帧补，每帧 markDirty ⇒ 按住就 60fps 全量重绘 ⇒ 掉帧。
+   反解需要定深度：取 **zc = cam.dist**（场景中心所在深度）。 */
+function orbitPivotAt(sx, sy) {
+  if (axisMode) return null;
+  const f0 = cam.focal * fitCur * zoomCur;
+  if (!(f0 > 0) || !(cam.dist > 0)) return null;
+  const zc = cam.dist;
+  /* screenX = W/2 + x1·f + panX + biasCur,  screenY = H/2 − y1·f + panY
+     ⇒ x1 = (sx − W/2 − biasCur − panX)/f0·zc ;  y1 = (H/2 + panY − sy)/f0·zc
+     biasCur 必须算进去：面板展开时画面整体让位，同一屏幕坐标对应的世界点会变。 */
+  const x1 = ((sx - W / 2 - biasCur - cam.panX) / f0) * zc;
+  const y1 = ((H / 2 + cam.panY - sy) / f0) * zc;
+  const cp = Math.cos(-cam.pitch), sp = Math.sin(-cam.pitch);
+  const cyw = Math.cos(cam.yaw), syw = Math.sin(cam.yaw);
+  const z2 = cam.dist - zc;                      // = 0
+  const y = y1 * cp + z2 * sp;
+  const z1 = -y1 * sp + z2 * cp;
+  return [x1 * cyw + z1 * syw, y, -x1 * syw + z1 * cyw];
+}
+/* 旋转后把支点钉回**它按下时所在的屏幕位置**：只补一次 pan，不进 loop、不逐帧跑。
+   参数 a ＝ { p: 世界点, sx, sy: 按下时的屏幕坐标 }。 */
+function anchorOrbit(a) {
+  if (!a || !a.p) return;
+  const q = project(a.p);
+  if (!q) return;
+  cam.panX += a.sx - q.x;
+  cam.panY += a.sy - q.y;
+}function project(p) {  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
   // 俯仰符号约定：负＝从上往下看（状态条显示负数才是俯视）。内部按 -pitch 旋转。
   const cp = Math.cos(-cam.pitch), sp = Math.sin(-cam.pitch);
   const x1 = p[0] * cy - p[2] * sy;
@@ -748,8 +1190,8 @@ function project(p) {  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
   const zc = cam.dist - z2;
   if (zc <= 8) return null;
   // 真透视：f 随深度连续变化（分层/同心壳/层轴都用这一条，没有正交分支）。
-  // fitCur 只是让位时的整体缩放（等价改视角），不改机位、不进 camSnap。
-  const f = (cam.focal / zc) * fitCur;
+  // fitCur＝让位缩放；zoomCur＝用户滚轮缩放（纯屏幕系数，不改 cam.dist ⇒ 透视恒定）。
+  const f = (cam.focal / zc) * fitCur * zoomCur;
   return { x: W / 2 + x1 * f + cam.panX + biasX(), y: H / 2 - y1 * f + cam.panY, z: zc, f };
 }
 
@@ -853,7 +1295,10 @@ function drawNode(n, px, dimmed, selected, depth2) {
   if (layoutMode === 'cnn') {
     // 手绘感小环：半径按度数（真实入/出边数）长一点点，空心不填满
     const deg = DEG.get(n.id) || 0;
-    const s = Math.max(4, Math.min(8, 2.9 + Math.sqrt(deg) * 1.05));
+    const base = 2.9 + Math.sqrt(deg) * 1.05;
+    const homeD = (CNN && CNN.camera && CNN.camera.dist) || cam.dist || 1060;
+    const zk = Math.max(1, Math.min(2.1, homeD / Math.max(1, cam.dist)));
+    const s = Math.max(5.5, Math.min(14, base * (1 + 0.6 * zk)));
     const x = px.x, y = px.y;
     const col = nodeColor(n);
     ctx.save();
@@ -994,6 +1439,8 @@ function drawClusters() {
 }
 function drawEdges() {
   const sel = selectedId;
+  const hot = selectedId || hoverId;          // 悬停与选中都高亮它的全部关联（与体系拓扑图一致）
+  const hoverOnly = Boolean(!selectedId && hoverId);
   const pt = (id) => proj.get(id) || (CLUSTER_BY_ID.get(id) || {})._p || null;
   for (const e of EDGES) {
     if (!edgeVisible(e)) continue;
@@ -1002,15 +1449,18 @@ function drawEdges() {
     const a = pt(aId), b = pt(bId);
     if (!a || !b) continue;
     const st = layoutMode === 'cnn' ? edgeVisual(e) : edgeStyle(e.type);
-    const active = Boolean(sel && (e.from === sel || e.to === sel || aId === sel || bId === sel));
+    const active = Boolean(hot && (e.from === hot || e.to === hot || aId === hot || bId === hot));
     const near = Boolean(sel && trace && trace.d2 && (trace.d2.has(e.from) || trace.d2.has(e.to)));
     const sameLayer = layoutMode === 'cnn' && endpointLayer(aId) === endpointLayer(bId);
     const span = layoutMode === 'cnn' ? Math.abs(endpointLayer(aId) - endpointLayer(bId)) : 0;
     ctx.save();
-    ctx.globalAlpha = sel ? (active ? 0.95 : near ? 0.62 : 0.05)
-      : sameLayer ? 0.16 : span > 1 ? 0.44 : 0.38;
-    ctx.strokeStyle = active ? C.accent : sameLayer ? EDGE_BLUE : st.color;
-    ctx.lineWidth = active ? 1.8 : sameLayer ? 0.85 : st.w;
+    ctx.globalAlpha = sel
+      ? (active ? 0.95 : near ? 0.62 : 0.05)
+      : hot
+        ? (active ? 0.95 : 0.1)                       // 悬停：关联线亮、其余压到背景
+        : sameLayer ? 0.16 : span > 1 ? 0.44 : 0.38;
+    ctx.strokeStyle = active ? C.accent : sameLayer && !hot ? EDGE_BLUE : st.color;
+    ctx.lineWidth = active ? (hoverOnly ? 2.1 : 1.8) : sameLayer && !hot ? 0.85 : st.w;
     ctx.setLineDash(sameLayer ? [2, 4] : st.dash);
     if (layoutMode === 'cnn') {
       // 贝塞尔：控制点离开连线垂直偏移 8–26px，跨层越多弯得越明显
@@ -1025,7 +1475,7 @@ function drawEdges() {
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
     if (e.type === 'wires') {
-      ctx.globalAlpha = sel ? (active ? 0.55 : 0.05) : 0.2;
+      ctx.globalAlpha = sel || hot ? (active ? 0.6 : 0.05) : 0.2;
       ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
@@ -1123,7 +1573,7 @@ function depthRel(px) {
 }
 function drawBands() {
   if (layoutMode !== 'cnn' || !LAYERS.length) return;
-  const tint = { 1: '#6ea79a', 2: '#7f93b8', 3: '#c9a227' };
+  const tint = { 1: '#aab0b7', 2: '#6f757d', 3: '#a09a8d' };
   for (const L of LAYERS) {
     const corners = [[L.x1, L.y, L.z1], [L.x2, L.y, L.z1], [L.x2, L.y, L.z2], [L.x1, L.y, L.z2]]
       .map((q) => screenAt(q[0], q[1], q[2], L.no));
@@ -1287,7 +1737,7 @@ function setTheme(t) {
   document.documentElement.setAttribute('data-theme', t);
   $('themeName').textContent = t === 'dark' ? '暗' : '亮';
   try { localStorage.setItem('space-theme', t); } catch (e) {}
-  readTokens(); dirty = true;
+  readTokens(); markDirty();
 }
 function initTheme() {
   let t = new URLSearchParams(location.search).get('theme');
@@ -1297,7 +1747,7 @@ function initTheme() {
 function toast(msg, bad) {
   const box = $('toast');
   box.textContent = msg;
-  box.style.color = bad ? '#d06a5a' : '';
+  box.style.color = bad ? '#c0705f' : '';
   box.classList.add('show');
   clearTimeout(toast._t);
   toast._t = setTimeout(() => box.classList.remove('show'), 2600);
@@ -1313,7 +1763,10 @@ async function copyText(text) {
 }
 function chip(label, pressed, fn, count, title) {
   const b = el('button', 'chip');
-  b.type = 'button'; b.title = title || '';
+  b.type = 'button';
+  /* ⚠ 用 data-tip 而不是 title：title 是原生提示，样式不受控且会盖住 .tipbox。
+     用户 2026-11-05 截图里的「类型 system-session」就是这里赋 title 造成的。 */
+  if (title) b.setAttribute('data-tip', title);
   b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
   b.appendChild(document.createTextNode(label));
   if (count !== undefined) b.appendChild(el('span', 'cnt', count));
@@ -1331,7 +1784,10 @@ function buildChips() {
     lw.appendChild(chip(allOpen ? '层簇 展开' : '层簇 折叠', !allOpen, () => {
       if (allOpen) expandedClusters.clear();
       else for (const c of CLUSTERS) if (c.collapsible) expandedClusters.add(c.id);
-      buildChips(); syncMeta(); dirty = true;
+      buildChips(); syncMeta(); markDirty();
+      /* 展开/折叠换了这层「画出来的最大半径」⇒ 按同一闭式解重摆一次（比值恒等于 ratio） */
+      applyLayerGap();
+      syncGapUI();
     }, undefined, '超过 25 个节点的层默认折叠成簇；点簇可逐个展开'));
   }
   $('cLayout').textContent = layoutMode === 'cnn' ? '分层' : '同心壳';
@@ -1392,7 +1848,89 @@ function syncMeta() {
   let v = 0;
   for (const n of NODES) if (visible(n)) v++;
   $('filterMeta').textContent = `${v}/${NODES.length}`;
-  dirty = true;
+  markDirty();
+}
+/* 层间距滑杆：滑杆值 = 层间净空占「层内竖向格距」的百分比（50~400%，100%＝一样松）。
+   为什么不给像素：像素只在某个机位下成立，一缩放就自相矛盾。倍数与缩放无关。
+   旁边的 px 读数是**节点行口径**的实测（同层节点屏幕上下沿之差的三对取中位），
+   绝不再用层带四角 —— 那是「滑块写 49px、实际看着 94px」的来源。 */
+const GAP_PCT_MIN = 15, GAP_PCT_MAX = 215;
+function gapPxReadout() {
+  const m = (GAP_MEASURED || []).filter((x) => typeof x === 'number' && isFinite(x) && x > 0).sort((a, b) => a - b);
+  return m.length ? m[Math.floor(m.length / 2)] : null;
+}
+function syncGapUI() {
+  const range = $('gapRange'), val = $('gapVal'), autoBtn = $('gapAuto'), note = $('gapNote');
+  if (!range || !val) return;
+  const isAuto = GAP_RATIO == null;
+  const ratio = gapRatioOf();
+  const pct = Math.round(ratio * 100);
+  range.value = String(clamp(pct, GAP_PCT_MIN, GAP_PCT_MAX));
+  /* ══ 删掉 px 读数（2026-11-04 第八修）══════════════════════════════════
+     用户原话：「这个 px 我不知道有什么用」。它是随视角/缩放变化的派生量，
+     拖动旋转时一直跳，被当成 bug 报了两次。只保留**设定值百分比**：
+     稳定、可对照，也是滑杆真正控制的东西。 */
+  val.textContent = (isAuto ? '自动 · ' : '') + pct + '%';
+  if (autoBtn) autoBtn.setAttribute('aria-pressed', String(isAuto));
+  if (note) {
+    note.textContent = isAuto
+      ? '中点＝自动（层内节点间距的 ' + pct + '%）。左窄右宽；点「自动」回到中点。'
+      : '层间空当 = 层内节点间距的 ' + pct + '%。点「自动」回到中点。';
+  }
+}
+/* ══ 悬浮提示（与 hub.html 逐字同一套）══════════════════════════════════════
+   为什么不用纯 CSS ::after：① 和「体系总览」的提示样式/位置不一致（用户报的就是这个）；
+   ② absolute 定位会被 overflow:hidden 的顶栏裁掉。
+   这里用 fixed 固定层，跟随元素、自动避开视口四边，与 hub 的行为完全一致。 */
+const tipEl = $('tip');
+function showTip(src){
+  const label = src.dataset.tip;
+  const cmd = src.dataset.cmd || src.dataset.cmd2;
+  if (!label || !tipEl) return;
+  tipEl.querySelector('b').textContent = label;
+  tipEl.querySelector('code').textContent = cmd || '';
+  tipEl.hidden = false;
+  const r = src.getBoundingClientRect();
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+  /* 贴合规则与 hub 一致：优先放左边，放不下就放右边，再夹进视口 */
+  let left = r.left - tw - 9;
+  if (left < 6) left = Math.min(r.right + 9, window.innerWidth - tw - 6);
+  let top = r.top + r.height / 2 - th / 2;
+  top = Math.max(6, Math.min(top, window.innerHeight - th - 6));
+  tipEl.style.left = left + 'px';
+  tipEl.style.top = top + 'px';
+}
+function hideTip(){ if (tipEl) tipEl.hidden = true; }
+/* 委托到 body：data-tip 的元素可能被重建（芯片、按钮），逐个绑会漏 */
+document.addEventListener('pointerover', (e) => {
+  const src = e.target.closest && e.target.closest('[data-tip]');
+  if (src) showTip(src);
+});
+document.addEventListener('pointerout', (e) => {
+  const src = e.target.closest && e.target.closest('[data-tip]');
+  if (src && !src.contains(e.relatedTarget)) hideTip();
+});
+document.addEventListener('focusin', (e) => {
+  const src = e.target.closest && e.target.closest('[data-tip]');
+  if (src) showTip(src);
+});
+document.addEventListener('focusout', hideTip);
+window.addEventListener('scroll', hideTip, { passive: true });
+function bindGapUI() {
+  const range = $('gapRange'), autoBtn = $('gapAuto');
+  if (range) {
+    /* 拖动：百分比 ⇒ 倍数，input 里立即生效（只重摆层 y，几毫秒） */
+    range.addEventListener('input', () => {
+      const pct = Number(range.value);
+      window.__space && window.__space.setLayerGap(pct / 100);
+    });
+  }
+  if (autoBtn) {
+    autoBtn.addEventListener('click', () => {
+      window.__space && window.__space.setLayerGap(null);
+    });
+  }
+  syncGapUI();
 }
 function kv(dl, k, val) {
   dl.appendChild(el('dt', null, k));
@@ -1479,7 +2017,8 @@ function renderDetail(n) {
     b.appendChild(el('span', 'arrow', dir === 'out' ? '出' : '入'));
     b.appendChild(el('span', 'nm', other.name.replace(/^file:/, '')));
     b.appendChild(el('span', 'arrow', REL_LABEL[e.type] || e.type));
-    b.title = '证据 ' + e.evidence + '（' + (VER_SHORT[e.verified] || e.verified) + '）';
+    /* data-tip 而不是 title：title 是原生提示，会盖住 .tipbox（见 chip() 注释） */
+    b.setAttribute('data-tip', '证据 ' + e.evidence + '（' + (VER_SHORT[e.verified] || e.verified) + '）');
     b.addEventListener('click', () => { select(other.id); focusNode(other.id); });
     rc._bd.appendChild(b);
   };
@@ -1497,7 +2036,7 @@ function renderDetail(n) {
       a.href = abs('topology') + '?focus=' + encodeURIComponent(l.entityId);
       a.appendChild(el('span', 'arrow', '◈'));
       a.appendChild(el('span', 'nm', names.get(l.entityId) || l.entityId));
-      a.title = l.basis || '';
+      if (l.basis) a.setAttribute('data-tip', l.basis);
       cc._bd.appendChild(a);
     }
   } else cc._bd.appendChild(dNote('没有可靠映射：不跳转、不猜。'));
@@ -1527,7 +2066,7 @@ function select(id) {
   if (window.parent !== window) { try { parent.postMessage({ type: 'space-select', id: id || null }, '*'); } catch (e) {} }
   selectedId = id || null;
   trace = id ? computeTrace(id) : null;
-  dirty = true;
+  markDirty();
   const n = id ? byId.get(id) : null;
   if (!n) {
     slide($('pRight'), false);
@@ -1563,6 +2102,11 @@ function setLayout(mode) {
   HOME.yaw = to.yaw; HOME.pitch = to.pitch; HOME.dist = to.dist;
   HOME.focal = cam.focal; HOME.panX = 0; HOME.panY = mode === 'cnn' ? -16 : 0;
   cam.panX = HOME.panX; cam.panY = HOME.panY;
+  /* 切布局只换机位：层 y 由倍数闭式解决定，与机位无关，**不重解**
+     （上一版这里挂 gapStale、等 loop 停稳再解，正是「切模式后层距漂移」的入口）。
+     只需把自检字段按新状态重算一遍显示。 */
+  refreshGapCheck();
+  syncGapUI();
   buildChips();
   syncMeta();
   toast(mode === 'cnn' ? '分层：三层沿 Y 上下堆叠，边可跨层（蓝＝结构，橙＝文档/推导）' : '同心壳：显示全部关系');
@@ -1582,7 +2126,10 @@ function axisView(on, opts) {
     cam.panX = 0; cam.panY = 0;
     anim = null;
     distGoal = cam.dist;
-    dirty = true;
+    /* 层轴视角下层沿 z 排、y 不参与投影：层 y 保持原样（回来后不需要重解，
+       闭式解与机位无关），只是自检字段在层轴视角下不给数（不当成 3/4 的读数）。 */
+    refreshGapCheck();
+    markDirty();
     if (!quiet) toast('层轴视角：沿 Y 往下看，三层压成三条水平带');
     return;
   }
@@ -1593,7 +2140,10 @@ function axisView(on, opts) {
     anim = { t0: performance.now(), dur: 320, from: camSnap(), to: { yaw: back.yaw, pitch: back.pitch, dist: back.dist } };
     armAxisFuse();                       // rAF 若停住，500ms 后强制落到 back
   }
-  dirty = true;
+  /* 回到 3/4：层 y 不用重解（闭式解与机位无关），只把自检读数按当前机位重算 */
+  refreshGapCheck();
+  syncGapUI();
+  markDirty();
   if (!quiet) toast('回到 3/4 俯视');
 }
 /* 自检断言（回归点）：3/4 ↔ 层轴 往返两次后机位与进入前逐项相等、正交标志为 false */
@@ -1647,13 +2197,13 @@ function slide(el, show) {
     el.classList.add('collapsed');
   }
   syncPanels();
-  dirty = true;
+  markDirty();
 }
 /* ---------------- 右侧两块的「让渡」布局（唯一的高度来源） ----------------
    筛选锚顶、详情锚底；详情高 ≤ 列可用高 50%；筛选高 = 剩余空间（内部滚动）。
    只有「本来开着」的面板才走高度过渡：新开的一次性到位（否则又会出现先冒标题再冒内容），
    收起的不动高度（交给淡出），避免关闭瞬间被压扁。 */
-const DOCK = { gap: 12, top: 12, bottom: 34, capRatio: 0.5, filterMin: 62, detailMin: 38 };
+const DOCK = { gap: 12, top: 12, bottom: 34, bar: 30, capRatio: 0.5, filterMin: 62, detailMin: 38 };
 const dockPrev = { f: false, d: false };
 function naturalH(el) {
   const body = el.querySelector('.pbody');
@@ -1723,15 +2273,20 @@ function dockLayout(instant) {
   const nf = fOpen ? naturalH(pl) : 0;
   let dH = dOpen ? Math.min(nd, capD) : 0;
   if (dOpen && fOpen) dH = Math.min(dH, Math.max(DOCK.detailMin, H - DOCK.gap - DOCK.filterMin));
-  if (dOpen && dH < nd - 1) dH = snapH(pr, dH, DOCK.detailMin);        // 切口落在两卡之间
   const fRaw = fOpen ? Math.min(nf, dOpen ? H - DOCK.gap - dH : H) : 0;
-  const fH = (fOpen && fRaw < nf - 1) ? snapH(pl, fRaw, DOCK.filterMin) : fRaw;
+  /* 筛选的底边就是「两块之间那道缝」，所以对齐到整卡边界；损失超过 220px 就不对齐（免得空档离谱）。
+     详情的底边贴着画布底（不是两块之间的缝），按普通滚动区处理，不做对齐。 */
+  let fH = fRaw;
+  if (fOpen && fRaw < nf - 1) {
+    const snapped = snapH(pl, fRaw, DOCK.filterMin);
+    if (fRaw - snapped <= 220) fH = snapped;
+  }
   if (fOpen) dockSetH(pl, fH, Boolean(instant) || !dockPrev.f);   // 刚打开的一次性到位
-  if (dOpen) dockSetH(pr, dH, Boolean(instant) || !dockPrev.d);
+  if (dOpen) dockSetH(pr, dH + DOCK.bar, Boolean(instant) || !dockPrev.d);   // 底部 30px 藏在状态栏后
   /* 切口一律落在卡片之间（snapH），不再需要渐隐 / 收口判定 */
   dockPrev.f = fOpen; dockPrev.d = dOpen;
   measureFit();
-  dirty = true;
+  markDirty();
 }
 function syncPanels(opts) { dockLayout(Boolean(opts && opts.instant)); }
 /* 视口/舞台尺寸一变就重量（宽度断点只改 --col-w，不会再有错位） */
@@ -1751,7 +2306,7 @@ window.__dock = function () {
     filter: f, detail: d,
     gap: (fo && dopen) ? Math.round(d.y - f.bottom) : null,
     capH: Math.floor((st.clientHeight - 46) * 0.5),
-    detailRatio: Math.round((d.h / Math.max(1, st.clientHeight)) * 1000) / 1000,
+    detailRatio: Math.round(((d.h - DOCK.bar) / Math.max(1, st.clientHeight)) * 1000) / 1000,
     open: { filter: fo, detail: dopen },
     bounds: { filter: boundsH(pl), detail: boundsH(pr) },
     natural: { filter: naturalH(pl), detail: naturalH(pr) },
@@ -1762,7 +2317,17 @@ function resetCam() {
   axisMode = false;
   preAxis = null;
   cam.panX = HOME.panX; cam.panY = HOME.panY; cam.focal = HOME.focal;
+  /* 画面缩放也归位（zoomCur 是纯屏幕系数，不归位会出现「机位回 HOME、画面还放大着」） */
+  zoomCur = 1; zoomGoal = 1; zoomAnchor = null;
+  distGoal = cam.dist;
   anim = { t0: performance.now(), dur: 420, from: camSnap(), to: { yaw: HOME.yaw, pitch: HOME.pitch, dist: HOME.dist } };
+  /* 重置只复位机位：层 y 是倍数闭式解，与机位无关 ⇒ 这里**什么都不用重摆、不用重解**。
+     重算一下自检读数（px 会随机位变，比值不变 —— 这正是要验的）。 */
+  refreshGapCheck();
+  /* ⚠ 必须唤醒：改完 anim 只是**排上了**一段动画，而按需渲染的 loop 已经休眠
+     （上一轮把无条件 rAF 改成「有事才画」之后，这里漏了这一步 ⇒ 用户看到
+     「点重置没反应，得动一下鼠标才跳过去」）。任何「改状态但要靠 loop 推进」的入口都要 markDirty()。 */
+  markDirty();
 }
 function stepAnim(ts) {
   const k = clamp((ts - anim.t0) / anim.dur, 0, 1);
@@ -1795,22 +2360,41 @@ canvas.addEventListener('pointerdown', (e) => {
   downAt = { x: e.clientX, y: e.clientY };
   drag = { x: e.clientX, y: e.clientY, mode: e.button === 2 || spaceDown || e.shiftKey ? 'pan' : 'orbit' };
   if (drag.mode === 'orbit' && axisMode) axisMode = false;
+  /* ══ 旋转原点＝**这一次按下的位置**（用户 2026-11-05 定案）════════════════════
+     按下时把屏幕点反解成世界点，连同它此刻的屏幕坐标一起存下来（**只算这一次**）。
+     之后每 move 转过角度，都把这个世界点重新投影、补 pan 让它回到原来那个屏幕位置 ——
+     于是旋转是绕着"你按住的那一点"发生，想看的东西不会被转出画面。
+     ⚠ 只算一次而不是每 move 重算：重算等于用"当前按下点"当靶心，越转越飘。
+     ⚠ 补偿在 pointermove 里做，**loop 里绝不逐帧补**（上一版逐帧补 ⇒ 掉帧）。 */
+  if (drag.mode === 'orbit') {
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    const p = orbitPivotAt(sx, sy);
+    drag.pivot = p ? { p, sx, sy } : null;
+  }
   canvas.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', (e) => {
   if (!drag) {
     const rect = canvas.getBoundingClientRect();
     const id = hit(e.clientX - rect.left, e.clientY - rect.top);
-    if (id !== hoverId) { hoverId = id; dirty = true; }
+    if (id !== hoverId) { hoverId = id; markDirty(); }
     canvas.style.cursor = id ? 'pointer' : 'grab';
     return;
   }
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   drag.x = e.clientX; drag.y = e.clientY;
   if (drag.mode === 'pan') { cam.panX += dx; cam.panY += dy; }
-  else { cam.yaw -= dx * 0.0062; cam.pitch = clamp(cam.pitch - dy * 0.0052, -1.15, 1.15); }
-  dirty = true;
+  else {
+    /* 绕「按下点」转（见 pointerdown 里的注释）。每 move 只补一次 pan。 */
+    cam.yaw -= dx * 0.0062;
+    cam.pitch = clamp(cam.pitch - dy * 0.0052, -1.15, 1.15);
+    anchorOrbit(drag.pivot);
+  }
+  markDirty();
 });
+/* 拖拽旋转只改机位：层 y 是倍数闭式解，与机位无关，所以松手**不重解**。
+   （上一版在这里按 cam.pitch 重解，于是「转一下角度层距就变」——变成另一套 bug。） */
 canvas.addEventListener('pointerup', (e) => {
   canvas.classList.remove('dragging');
   const moved = downAt ? Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) : 99;
@@ -1820,18 +2404,39 @@ canvas.addEventListener('pointerup', (e) => {
     const id = hit(e.clientX - rect.left, e.clientY - rect.top);
     if (id && id.startsWith('cluster:')) {
       expandedClusters.add(id);
-      buildChips(); syncMeta(); dirty = true;
+      buildChips(); syncMeta(); markDirty();
       const cc = CLUSTER_BY_ID.get(id);
       toast('已展开：' + (cc ? cc.label + ' ' + cc.count : id) + '（再点「层簇 展开」可全部展开）');
+      /* 展开后这层「画出来的最大半径」从簇圆变成节点小环 ⇒ 公式的 r 变了。
+         按同一公式重摆一次（不是旧式"重解"：闭式解、无迭代、不动机位与缩放），比值仍恒等于 ratio。 */
+      applyLayerGap();
+      syncGapUI();
     } else select(id);
+  } else {
+    refreshGapCheck();            // 转动视角：px 跟着变，比值不变
+    syncGapUI();
   }
 });
 canvas.addEventListener('pointercancel', () => { drag = null; canvas.classList.remove('dragging'); });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  distGoal = clamp((distGoal || cam.dist) * (1 + Math.sign(e.deltaY) * 0.055), 260, 2600);
-  dirty = true;
+  const rect = canvas.getBoundingClientRect();
+  // offsetX/offsetY 就是画布 CSS 像素；个别合成事件给不出时退回 clientX/Y - rect
+  const ox = Number.isFinite(e.offsetX) ? e.offsetX : e.clientX - rect.left;
+  const oy = Number.isFinite(e.offsetY) ? e.offsetY : e.clientY - rect.top;
+  /* ══ 以光标为中心的**画面缩放**（2026-11-04 第七修，与 topology.html 同一套）══════════
+     用户原话：「我希望的滚轮局部放大，不是调节摄像头机位远近，而是直接以鼠标位置为中心放大画面」。
+     这里**不碰 cam.dist / focal / yaw / pitch**（那是"走近看"：透视会跟着变、
+     层间距 px 也会变，滚起来像镜头在冲近冲远地闪）。只改 zoomCur（乘进 project 的 f），
+     整张图从光标那点等比缩放，透视关系原样不动。
+     锚点补偿在 loop 里逐帧做：S = C + pan + zoom·v ⇒ pan' = a·(1−r) + r·pan。 */
+  zoomAnchor = { x: ox - (W / 2 + biasCur), y: oy - H / 2 };
+  const dir = e.deltaY > 0 ? -1 : 1;                  // 上滚＝放大（与浏览器/地图一致）
+  zoomGoal = clamp((zoomGoal || zoomCur) * Math.exp(dir * ZOOM_STEP), ZOOM_MIN_MUL, ZOOM_MAX_MUL);
+  /* 缩放不重解层 y：屏幕像素同比变大、比值恒定（这正是新口径的关键性质）。
+     这里只重算滑杆旁的 px 读数，且用同一帧最新机位。 */
+  markDirty();
 }, { passive: false });
 const isTyping = (e) => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
 window.addEventListener('keydown', (e) => {
@@ -1842,12 +2447,16 @@ window.addEventListener('keydown', (e) => {
   }
   if (isTyping(e)) return;
   switch (e.key) {
-    case 'ArrowLeft': cam.yaw += 0.09; break;
-    case 'ArrowRight': cam.yaw -= 0.09; break;
-    case 'ArrowUp': cam.pitch = clamp(cam.pitch + 0.07, -1.15, 1.15); break;
-    case 'ArrowDown': cam.pitch = clamp(cam.pitch - 0.07, -1.15, 1.15); break;
-    case '+': case '=': cam.dist = clamp(cam.dist * 0.9, 260, 2600); break;
-    case '-': case '_': cam.dist = clamp(cam.dist * 1.1, 260, 2600); break;
+    /* 方向键旋转与鼠标拖动**同一套口径**：都绕「画面中点对应的空间位置」转。 */
+    /* 方向键没有"按下点"，用**画面中点**当支点（与鼠标拖动语义相差最小）。
+       W/2+biasCur, H/2 = 可视区中点，面板展开时也跟着走。 */
+    case 'ArrowLeft': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.yaw += 0.09; anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    case 'ArrowRight': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.yaw -= 0.09; anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    case 'ArrowUp': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.pitch = clamp(cam.pitch + 0.07, -1.15, 1.15); anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    case 'ArrowDown': { const pv = orbitPivotAt(W / 2 + biasCur, H / 2); cam.pitch = clamp(cam.pitch - 0.07, -1.15, 1.15); anchorOrbit(pv && { p: pv, sx: W / 2 + biasCur, sy: H / 2 }); break; }
+    /* 键盘缩放与滚轮同一套口径（都只是 zoomCur，不动机位）；锚点取视图中心。 */
+    case '+': case '=': zoomGoal = clamp((zoomGoal || zoomCur) * Math.exp(ZOOM_STEP), ZOOM_MIN_MUL, ZOOM_MAX_MUL); zoomAnchor = null; break;
+    case '-': case '_': zoomGoal = clamp((zoomGoal || zoomCur) * Math.exp(-ZOOM_STEP), ZOOM_MIN_MUL, ZOOM_MAX_MUL); zoomAnchor = null; break;
     case 'r': case 'R': resetCam(); break;
     case 't': case 'T': setTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); break;
     case '/': e.preventDefault(); $('q').focus(); break;
@@ -1864,10 +2473,12 @@ window.addEventListener('keydown', (e) => {
     }
     default: break;
   }
-  dirty = true;
+  /* 方向键只改机位：层 y 不重解（倍数闭式解与机位无关），只刷新滑杆旁的 px 读数 */
+  if (e.key.indexOf('Arrow') === 0) { refreshGapCheck(); syncGapUI(); }
+  markDirty();
 });
 window.addEventListener('keyup', (e) => { if (e.code === 'Space') spaceDown = false; });
-$('q').addEventListener('input', () => { syncMeta(); dirty = true; });
+$('q').addEventListener('input', () => { syncMeta(); markDirty(); });
 $('q').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     const n = NODES.find(visible);
@@ -1905,7 +2516,7 @@ function applyFocus() {
     scopeFocus = { entityId: focus, ids, base };
     const b = $('banner');
     b.innerHTML = '';
-    b.appendChild(document.createTextNode('来自拓扑视图：'));
+    b.appendChild(document.createTextNode('来自体系拓扑图：'));
     b.appendChild(el('b', null, focus));
     b.appendChild(document.createTextNode(` · ${base.size} 个映射节点 + 一跳邻居，共 ${ids.size} 个`));
     const clear = el('button', null, '清除定位');
@@ -1926,8 +2537,11 @@ document.addEventListener('visibilitychange', function () {
     } else {
       finishAnim();
     }
-    dirty = true;
+    markDirty();
   }
+  /* 按需渲染的配套：后台时 rAF 会停/被节流，可能停在「刚置脏还没画」的那一帧上。
+     回前台补一次 kick()，保证画面立刻是最新的。 */
+  kick();
 });
 function boot() {
   // 嵌在 hub 里：主题/刷新由外层统一（?embed=1）；?panels=none 默认只留图
@@ -1952,7 +2566,7 @@ function boot() {
     $('snapMeta').textContent = '未读到 space.data.js：确认它与本页面同目录，或重跑构建器。';
     $('stErr').textContent = '无数据';
     toast('未读到 space.data.js（页面通过 <script src> 加载数据）', true);
-    draw(); requestAnimationFrame(loop); return;
+    draw(); kick(); return;
   }
   buildChips();
   syncMeta();
@@ -1961,7 +2575,7 @@ function boot() {
   $('ageTag').textContent = stale ? '可能过期' : '新鲜';
   const pending = EDGES.filter((e) => e.verified === 'pending').length;
   $('stEv').textContent = `关系证据 code/doc/derived/pending = ${V.stats ? JSON.stringify(V.stats.byEdge && V.stats.verified) : ''}`.slice(0, 90);
-  $('stEv').textContent = `证据待核 ${pending} 条 · 数据 ${fmtTime(S.generatedAt)}`;
+  $('stEv').textContent = `证据待核 ${pending} 条 · 数据 ${fmtTime(S.generatedAt)} · 页面 b11-04e`;
   // 同心壳：用旧相机（CNN 的俯视机位不适合壳层）
   if (layoutMode === 'rings') {
     cam.yaw = 0.5; cam.pitch = -0.3; cam.dist = 318; cam.focal = 900;
@@ -1985,6 +2599,9 @@ function boot() {
   if (layoutMode === 'cnn' && CNN && (view === 'axis' || view === 'front')) axisView(true, { quiet: true });
   // ?expand=1 与 ?view=axis 同时给：展开后层轴视角要重新算位置（screenAt 已处理）
   buildChips();
+  // 层间距：按倍数闭式解摆一次（与机位无关，所以层轴视角也照摆；层轴视角下只是不显示 px 读数）
+  applyLayerGap();
+  syncGapUI();
   applyFocus();
   syncPanels();
   biasCur = biasTarget();
@@ -1995,7 +2612,8 @@ function boot() {
   fitW = W;
   distGoal = cam.dist;
   draw();
-  requestAnimationFrame(loop);
+  ready = true;                     // 此后 resize() 可以安全地同步补帧
+  kick();
   window.__space = {
     select, focusNode, byId, NODES, EDGES, cam, setTheme, traceOf: () => trace, project, axisView, camSnap, slide,
     get axisMode() { return axisMode; },
@@ -2003,36 +2621,105 @@ function boot() {
     bias: () => ({ cur: biasCur, target: biasTarget() }),
     fit: () => ({ cur: +fitCur.toFixed(3), target: +fitTarget().toFixed(3), sceneW: Math.round(sceneW), freeW: Math.round(freeW()) }),
     persp: () => +perspSpread().toFixed(3),
+    /* 画面缩放（纯屏幕系数，不改机位）：验收/自动化用。
+       zoomTo 给倍数（1＝适配视图），与滚轮走同一口径。 */
+    getZoom: () => ({ cur: +zoomCur.toFixed(4), goal: +zoomGoal.toFixed(4), min: ZOOM_MIN_MUL, max: ZOOM_MAX_MUL }),
+    zoomTo: (d) => { zoomGoal = clamp(Number(d) || 1, ZOOM_MIN_MUL, ZOOM_MAX_MUL); zoomAnchor = null; markDirty(); return zoomGoal; },
+    /* 验收/自动化用：节点屏幕位置与命中 */
+    projOf: (id) => { const p = proj.get(id); return p ? { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) } : null; },
+    hitTest: (x, y) => hit(x, y),
     selfCheckCamera: assertCameraRoundTrip, selfCheckCameraAnimated: selfCheckCameraAnimated,
+    /* 层间距人工入口：传**倍数**（1＝与层内竖向格距一样松），传 null/0 ＝ 回自动（1.15）。
+       **只重新摆层 y**（每层按新 Δy 重算、节点随层平移），
+       不重算 k、不重算 cam.dist、不动 pan、不动 ZOOM —— 上一版 applyEngine 后再恢复 cam.dist 就是闪烁来源。 */
+    setLayerGap: (ratio) => {
+      const v = Number(ratio);
+      GAP_RATIO = Number.isFinite(v) && v > 0 ? clamp(v, GAP_RATIO_MIN, GAP_RATIO_MAX) : null;
+      try {
+        if (GAP_RATIO == null) localStorage.removeItem('space-layer-gap-ratio');
+        else localStorage.setItem('space-layer-gap-ratio', String(GAP_RATIO));
+      } catch (e) {}
+      const out = applyLayerGap();
+      syncGapUI();
+      markDirty();
+      return out;
+    },
+    getLayerGap: () => ({
+      override: GAP_RATIO,
+      ratio: gapRatioOf(),
+      auto: GAP_RATIO == null,
+      measured: GAP_MEASURED,
+      ratioPerPair: GAP_RATIO_PER_PAIR,
+      dy: GAP_DY_CACHE,
+      cellPitchWorld: Math.round(CELL_PITCH_WORLD * 100) / 100,
+    }),
+    gapWorld: () => LAYERS.map((L) => Math.round(L.y)),
   };
+  bindGapUI();
   if (params.get('selfcheck') === '1') window.__selfcheck = assertCameraRoundTrip();
   if (params.get('selfcheck') === 'anim') selfCheckCameraAnimated().then(function (r) { window.__selfcheckAnim = r; });
 }
 let lastTs = 0;
+let lastGapSig = '';
 function loop(ts) {
+  rafId = 0;
   const dt = lastTs ? Math.min(64, ts - lastTs) : 16;
   lastTs = ts;
-  if (anim) { stepAnim(ts); dirty = true; }
+  if (anim) { stepAnim(ts); markDirty(); }
   const bt = biasTarget();
   if (Math.abs(bt - biasCur) > 0.25) {
     biasCur += (bt - biasCur) * (1 - Math.exp(-dt / 65));
-    dirty = true;
-  } else if (biasCur !== bt) { biasCur = bt; dirty = true; }
-  if (W !== fitW) { fitW = W; sceneW = measureScene(); syncPanels(); dirty = true; }   // 拉宽/缩窄也跟着重排，不再叠在一起
+    markDirty();
+  } else if (biasCur !== bt) { biasCur = bt; markDirty(); }
+  if (W !== fitW) { fitW = W; sceneW = measureScene(); syncPanels(); markDirty(); }   // 拉宽/缩窄也跟着重排，不再叠在一起
   const ft = fitTarget();
   if (Math.abs(ft - fitCur) > 0.002) {
     fitCur += (ft - fitCur) * (1 - Math.exp(-dt / 65));
-    dirty = true;
-  } else if (fitCur !== ft) { fitCur = ft; dirty = true; }
+    markDirty();
+  } else if (fitCur !== ft) { fitCur = ft; markDirty(); }
   if (!anim) {
     if (!distGoal) distGoal = cam.dist;
     if (Math.abs(distGoal - cam.dist) > 0.4) {
-      cam.dist += (distGoal - cam.dist) * (1 - Math.exp(-dt / 55));   // 滚轮一格不再瞬跳
-      dirty = true;
-    } else if (cam.dist !== distGoal) { cam.dist = distGoal; dirty = true; }
+      cam.dist += (distGoal - cam.dist) * (1 - Math.exp(-dt / 55));
+      markDirty();
+    } else if (cam.dist !== distGoal) { cam.dist = distGoal; markDirty(); }
+  }
+  /* ══ 画面缩放的逐帧推进 + 锚点补偿（2026-11-04 第七修）═════════════════════
+     只动 zoomCur（乘进 project 的 f），cam.dist 一点不动 ⇒ 透视恒定，
+     放大的是「整张画面」而不是「走近看」。
+     S = C + pan + zoom·v，要让光标下那点 a 不动，需 pan' = a·(1−r) + r·pan（r 为本帧缩放比）。
+     必须逐帧做：只在 wheel 事件里补一次会留下随缩放放大的残差。 */
+  if (!anim) {
+    const zPrev = zoomCur;
+    if (Math.abs(zoomGoal - zoomCur) > 1e-4) {
+      zoomCur += (zoomGoal - zoomCur) * (1 - Math.exp(-dt / 55));
+      markDirty();
+    } else if (zoomCur !== zoomGoal) { zoomCur = zoomGoal; markDirty(); }
+    if (zoomAnchor && zoomCur !== zPrev) {
+      const r = zoomCur / zPrev;
+      cam.panX = zoomAnchor.x * (1 - r) + r * cam.panX;
+      cam.panY = zoomAnchor.y * (1 - r) + r * cam.panY;
+      markDirty();
+    }
+    if (zoomAnchor && Math.abs(zoomGoal - zoomCur) <= 1e-4) zoomAnchor = null;
+  }
+  /* ⚠ 这里**故意没有**「旋转支点补偿」。上一版在 loop 里逐帧重投影 + 补 pan，
+     每帧都置脏 ⇒ 只要鼠标按着就 60 帧不停地整幅重绘，用户实测**掉帧**。
+     现在支点补偿只在 pointermove 里做一次（见 orbitPivot / anchorOrbit），
+     loop 保持「有事才画、画完就睡」。别再把逐帧补偿加回来。 */
+  /* 这里**没有**层间距的重解：层 y 由倍数闭式解决定，与机位 / 缩放 / 面板开合 / 视口尺寸全都无关。
+     上一版在这里消费 gapStale 重解层间距，形成正反馈环（重解改 y → 改场景包围盒 → 改 fitCur/k
+     → 判定「比例变了」→ 再重解），实测一次面板开合触发 15 次连续重解、层 y 一路漂移。
+     自动档与人工档现在都只在 setLayerGap / boot 时摆一次，结果与机位无关。
+     唯一每帧要跟的是**读数**（px 随缩放变、比值不变）—— refreshGapCheck 只读投影、不改 y，不会成环。 */
+  if (layoutMode === 'cnn') {
+    const sig = [cam.yaw, cam.pitch, cam.dist, cam.panX, cam.panY, cam.focal, fitCur, W, H].join(',');
+    if (anim || sig !== lastGapSig) { lastGapSig = sig; refreshGapCheck(); syncGapUI(); }
   }
   if (dirty) { draw(); dirty = false; sceneW = measureScene(); }
-  requestAnimationFrame(loop);
+  /* 收尾：**不再无条件**排下一帧。上面任何一处 markDirty() 已经通过 kick() 排上了下一帧；
+     一帧下来没有该继续的理由（不脏、无动画、读数没变）就让 rafId 保持 0，彻底休眠。
+     ⚠ 这是本页唯一的「循环终止」逻辑：改回无条件 requestAnimationFrame(loop)，GUI 会立刻回到空转。 */
 }
 
 /* blob: 文档没有 base 路径 → 资源与跳转一律用 origin 拼绝对地址（file: 下退回相对） */

@@ -1,8 +1,9 @@
 # 会话协作空间 · 实施说明
 
-> 两个只读三维视图：**体系-项目-域三维拓扑图**（topology.html）与 **机制-功能-文件三维网络**（network.html）。
+> 两个只读三维视图：**体系拓扑图**（topology.html，体系→项目→岗位→会话，分层堆叠）与 **文件三维图**（network.html，机制→功能→文件，三维网络）。
 > 产品名「会话协作空间」；仓库 `1Lany2a/dsh-domain-role` 不改，现有会话管理入口保留。
-> 数据由 `tools/build-space.mjs` 生成；页面运行期**零网络**。
+> 数据由 `<systemRoot>/tools/build-space.mjs` 生成；页面运行期**零网络**。
+> `<systemRoot>` 指体系根，默认由 `config.systemRoot` 决定。
 
 ## 0. 怎么打开
 
@@ -10,14 +11,13 @@
 
 | 文件 | 作用 |
 |---|---|
-| `index.html` | 入口：两个视图卡片、缩略图、统计、证据口径、只读边界 |
 | `topology.html` | 视图A：体系 / 项目 / 主会话 / 域 / 域会话 / 退役 / 使命 |
 | `network.html` | 视图B：机制 / 功能 / 文件 / 缺口 |
 | `space.data.js` | 页面通过 `<script src>` 加载的数据包装（`window.SPACE = …`） |
 | `space.json` | 同一份数据的机读版：`views.topology` + `views.network` + `crossLinks` |
 | `shots/` | 自验截图（1280×800、900×600、亮色） |
 
-「会话管理入口」链接指向 `..\..\2026-10-22\gui-block-三案\D-合并版.html`，链接文字明确写 **「（v9 原型·未接入）」**：只跳转，不内嵌、不复制，不让人误以为它已是产品。入口页页脚固定写数据来源、刷新命令、`generatedAt`、索引快照与「节点数会漂移」提示。
+「会话管理入口」指向的是 **v9 设计稿（内部产物，未随仓库分发）**：本仓库不内嵌、不复制，也不外链到仓库之外的位置，免得读者以为它已经在仓库里。
 
 ## 1. 复用了什么 / 新增了什么
 
@@ -29,16 +29,15 @@
 
 **新增**
 
-- `tools/build-space.mjs`：以调研原型改写 —— 确定**两视图共用一份数据**（`views.topology` / `views.network`）、**确定性三维布局**（`pos` 烘进 JSON）、**双产物**（space.json + space.data.js）、**行号漂移自动重定位**、`--url` / `--out-dir` 可配。
+- `<systemRoot>/tools/build-space.mjs`：以调研原型改写 —— 确定**两视图共用一份数据**（`views.topology` / `views.network`）、**确定性三维布局**（`pos` 烘进 JSON）、**双产物**（space.json + space.data.js）、**行号漂移自动重定位**、`--url` / `--out-dir` 可配。
 - 三个页面：自研 canvas 2D 透视投影（零依赖、零外链），统一相机/选中/筛选/键盘/图例/面板/颜色 token。
 - 跨视图映射：`crossLinks` 126 条双向可点（网络节点 → 拓扑实体；拓扑实体 → 网络机制/文件），不依赖三维坐标。
 
 ## 2. 数据面契约
 
 ```
-# 命令相对**体系根**执行：生成器在 <systemRoot>/tools/build-space.mjs
-node tools/build-space.mjs --fetch
-node tools/build-space.mjs --check --fetch   # 只核对证据、不写盘；pending>0 退出码 1
+node <systemRoot>/tools/build-space.mjs --fetch
+node <systemRoot>/tools/build-space.mjs --check --fetch   # 只核对证据、不写盘；pending>0 退出码 1
 # 可选：--url http://127.0.0.1:<port>/api/dsh-domain-bridge/state  --out-dir <目录>  --quiet
 ```
 
@@ -114,12 +113,12 @@ node tools/build-space.mjs --check --fetch   # 只核对证据、不写盘；pen
 - 关系默认密度：`关系 119/144`（关掉 20 条文档描述 + 5 条装配），开关可逆。
 - 跨视图：网络选机制/文件 → 拓扑实体；拓扑选项目/域 → 网络节点。
 - 证据：144 条边 `code 124 / doc 20 / pending 0`；`path:line` 一键复制。
-- 截图：`shots/{index,topology,network}-{1280,900}.png`、`topology-light-1280.png`、`network-light-1280.png`，CNN 三张 `cnn-{dark,light,front}.png`。
+- 截图：全部在 `shots/`，文件名带 `vN-` 前缀（N＝迭代轮次），例如 `v8-hub.png` / `v8-topo.png` / `v8-net.png` / `v8-light.png` / `v8-narrow.png`；早期轮次（`v2-`…`v7-`）留作对照。
 
 ## 8. 刷新
 
 ```
-node tools/build-space.mjs --fetch
+node <systemRoot>/tools/build-space.mjs --fetch
 ```
 
 （端口变了加 `--url http://127.0.0.1:<端口>/api/dsh-domain-bridge/state`；产物覆盖 `space.json` + `space.data.js`，页面刷新即用。）
@@ -130,5 +129,5 @@ node tools/build-space.mjs --fetch
 - **跨视图定位**：拓扑侧改成按实体跳 
 etwork.html?focus=<entityId>；网络侧自动带**一跳邻居**（示例：qidongchengxu 从「3 个孤立点、关系 0」变成「13 节点 / 8 关系」）。
 - **筛选去冗余**：拓扑去掉重复的「已退役 / 使命」状态 chip（它们属于类型 chip，原来点了没反应）。
-- **命令文案**：面板内刷新提示缩成 build-space.mjs --fetch，完整命令保留在 README 与入口页。
+- **命令文案**：面板内刷新提示缩成 build-space.mjs --fetch，完整命令保留在 README 与 hub 顶栏。
 - **自验**：只看文件层 = 42/94 节点、56/144 关系；恢复全层 = 94/94；window.__errors 仍为 []。
