@@ -24,7 +24,7 @@
  *   代认领/代交接/代退役/终结都走 `primitives.js` 的权限判定；无岗会话只能认领空岗。
  */
 
-import { tool } from './tools.js'
+import { tool, warn } from './tools.js'
 import { hostIdentity, projectFromCwd, forgedIdentityHints } from '../../core/identity.js'
 import { resolveProjectForState } from '../../core/project-resolver.js'
 import { claimPost, handoffPost, openPost, releasePost, terminatePost } from '../../core/primitives.js'
@@ -64,6 +64,97 @@ function withIdentityNote(result, args) {
   const note = identityNote(args)
   if (!note || !result || typeof result !== 'object') return result
   return { ...result, identityNote: note }
+}
+
+// ---------------------------------------------------------------- D2：代退役后的 inject 通知
+
+/**
+ * D2（2026-11-09）：**代退役之后，被释放的那条会话得知道自己的岗位没了。**
+ *
+ * 为什么只做 `inject`、为什么失败必须如实报、为什么不补发：
+ *   · `inject` 对离线目标**不排队**（`messaging.js:1067` 那一段：没 agent ⇒ `unreachable-race`，
+ *     一个字节都不写）⇒ 投递失败就是"没送到"，回执不许写成成功。
+ *   · 插件里**没有重投 worker**（`core/board.js:29` 自己点名这条）⇒ 这里**不做** pending 补发、
+ *     不写补发队列：写一个没人 drain 的队列，只会让下一个人以为通知"会补上"。
+ *   · best-effort：投递失败/抛错**绝不影响原语回执**（账本已经改了，`ok` 仍是 true）。
+ *
+ * `send` 用**现成那一份**：① 宿主注册表 `ctx.tools.get('send')`（bridge 已经把 1.0 的 send 注在那儿）；
+ * ② 退路 `config.defs.send`（命令层拿的是同一份实现）。两条都拿不到 ⇒ `send-unavailable`，不抛。
+ */
+const RELEASE_NOTIFY_MODE = 'inject'
+const RELEASE_NOTIFY_TRACE = 'd2-release-notify'
+
+/** 取现成的 `send` 定义。**永不抛**：拿不到就回 null，由调用方如实写 `send-unavailable`。 */
+function findSendDefinition(ctx, config) {
+  try {
+    const fromCtx = ctx && ctx.tools && typeof ctx.tools.get === 'function' ? ctx.tools.get('send') : null
+    if (fromCtx && typeof fromCtx.execute === 'function') return fromCtx
+  } catch (error) {
+    warn(`[${RELEASE_NOTIFY_TRACE}] 从宿主工具表取 send 失败 ⇒ 试 config.defs：${error && error.message ? error.message : String(error)}`)
+  }
+  try {
+    const fromDefs = config && config.defs && config.defs.send
+    if (fromDefs && typeof fromDefs.execute === 'function') return fromDefs
+  } catch (error) {
+    warn(`[${RELEASE_NOTIFY_TRACE}] 从 config.defs 取 send 失败 ⇒ 视为 send 不可用：${error && error.message ? error.message : String(error)}`)
+  }
+  return null
+}
+
+/**
+ * 给一次**成功的** `release` 回执补 `notify`（只增字段，不改 `ok` / `wrote` / 账本结论）。
+ *
+ * 判"是不是代退役"的口径：用**回执里的 `detail.previousOwner`**（`primitives.js:610` 就是
+ * 改之前记下的原负责人），与调用者 id 不同 ⇒ 代退役；相同 ⇒ 自己交出自己 ⇒ **一次都不发**。
+ * 刻意**不**在调用前再读一遍账本：那次读与事务之间是 TOCTOU 窗口，且会让"拒绝路径零写盘"
+ * 之外多一条可失败路径；回执字段本身就是同一个事务里记下的前值。
+ */
+async function withReleaseNotify(receipt, { ctx, config, exec, actorSessionId }) {
+  // 拒绝路径**零通知**：没成功就一个 send 都不许试（回执原样返回，多一个键都不加）。
+  if (!receipt || receipt.ok !== true) return receipt
+  const detail = (receipt && receipt.detail) || {}
+  const previousOwner = textOf(detail.previousOwner)
+  const actor = textOf(actorSessionId)
+
+  // 自己交出自己（含 `/release` 不带 postId 的常态路径）：不发、也不假装发过。
+  if (!previousOwner || previousOwner === actor) {
+    return { ...receipt, notify: { attempted: false, reason: 'self-release' } }
+  }
+
+  const send = findSendDefinition(ctx, config)
+  if (!send) {
+    warn(`[${RELEASE_NOTIFY_TRACE}] traceId=${textOf(receipt.operationId) || 'none'} 代退役 ${previousOwner} 的通知**没发**：拿不到 send 定义。`)
+    return { ...receipt, notify: { attempted: false, reason: 'send-unavailable' } }
+  }
+
+  const key = detail.name && detail.project ? `${textOf(detail.project)}:${textOf(detail.name)}` : textOf(detail.name) || textOf(receipt.postId)
+  // 操作人写调用者会话 id（不用昵称/标题：那些是不可控文本，会进别人的上下文）。
+  const message = `你的岗位 ${key} 已被 ${actor} 释放，你现在没有岗位。`
+  warn(`[${RELEASE_NOTIFY_TRACE}] traceId=${textOf(receipt.operationId) || 'none'} 入口：代退役 ${previousOwner} 的 ${key} ⇒ inject 通知（mode=${RELEASE_NOTIFY_MODE}）。`)
+
+  try {
+    const result = await send.execute({ target: previousOwner, mode: RELEASE_NOTIFY_MODE, message }, exec)
+    const delivered = Boolean(result && result.delivered === true)
+    if (delivered) {
+      warn(`[${RELEASE_NOTIFY_TRACE}] traceId=${textOf(receipt.operationId) || 'none'} 结果：通知已进 ${previousOwner} 的 inbox（inject，不唤醒）。`)
+      return { ...receipt, notify: { attempted: true, delivered: true, target: previousOwner, mode: RELEASE_NOTIFY_MODE } }
+    }
+    // 必须说清的坑：离线目标 inject 不排队 ⇒ 这里是"真的没送到"，不是"稍后会送"。
+    const reason = textOf(result && result.reason) || 'not-delivered'
+    warn(
+      `[${RELEASE_NOTIFY_TRACE}] traceId=${textOf(receipt.operationId) || 'none'} 结果：通知**没送到** ${previousOwner}（reason=${reason}）。` +
+        '离线不排队、也**没有重投 worker** ⇒ 这条通知不会补发；账本变化照常成立。',
+    )
+    return { ...receipt, notify: { attempted: true, delivered: false, target: previousOwner, mode: RELEASE_NOTIFY_MODE, reason } }
+  } catch (error) {
+    // best-effort：send 抛错不许把 release 变成崩溃，也不许吞掉原因。
+    const msg = error && error.message ? error.message : String(error)
+    warn(`[${RELEASE_NOTIFY_TRACE}] traceId=${textOf(receipt.operationId) || 'none'} 异常：send 抛错 ⇒ 按"没送到"记，release 回执照常返。原因=${msg}`)
+    return {
+      ...receipt,
+      notify: { attempted: true, delivered: false, target: previousOwner, mode: RELEASE_NOTIFY_MODE, reason: 'send-threw', error: msg },
+    }
+  }
 }
 
 /**
@@ -202,7 +293,7 @@ export function buildPostOwnerTools(ctx, config) {
         const who = hostIdentity(exec)
         if (!who.ok) return who.receipt
         const src = args || {}
-        return withIdentityNote(
+        const receipt = withIdentityNote(
           releasePost(stateDir(), {
             postId: src.postId,
             actorSessionId: who.sessionId,
@@ -212,6 +303,8 @@ export function buildPostOwnerTools(ctx, config) {
           }),
           src,
         )
+        // D2：只给**成功**回执补 notify；拒绝回执原样返回（拒绝路径零通知、零写盘）。
+        return withReleaseNotify(receipt, { ctx, config, exec, actorSessionId: who.sessionId })
       },
     ),
 

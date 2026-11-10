@@ -202,7 +202,7 @@ function registerCommand(ctx, deps) {
   const prims = (deps && deps.prims) || {}
   return {
     name: 'register',
-    description: '把当前会话注册为体系主会话 / 项目主会话 / 空岗负责人（不带参数＝只看当前身份与可选项）',
+    description: '认领岗位：体系主 / 项目主 / 空岗负责人（底层＝`claim` 原语；不带参数＝只看当前身份与可选项）',
     input: { hint: 'system | project [项目名] | domain <岗位>' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
@@ -276,19 +276,50 @@ function registerCommand(ctx, deps) {
       }
 
       if (layer === 'domain') {
-        const target = tokens[1]
+        // D1（2026-11-09）：`/register domain <岗位> [target=<会话id>]`。
+        // 为什么需要 target：hub 的「找会话认领」要替**另一个**会话认领，而原语 `claim` 早就支持
+        // `targetSessionId`（代认领，authority 由 `coversPost` 判）。旧实现只能"认领到自己"，
+        // 于是 hub 那侧只能把**目标会话当成 caller** 去派发 `/register domain X` —— 目标窗口没开时
+        // `menu.js` 的「这条会话现在没有活 Agent」直接把它拒掉（离线必失败）。
+        // 现在给 target：命令层只解析出会话 id，授权仍由原语判（**不在命令层再实现一遍 coversPost**）。
+        const parsed = parsePostArgs(tokens.slice(1), ['target'])
+        const target = parsed.positional[0]
         if (!target) {
-          return reply(false, ['用法：`/register domain <岗位>`（认领一个空岗）。',
-            '想看现有岗位：打开 `_registry\\domains.json`，或在会话里问一句「列出在任声明」。'])
+          return reply(false, ['用法：`/register domain <岗位> [target=<会话id>]`（认领一个空岗，或替某个会话代认领）。',
+            '想看现有岗位：用 `board` 工具，或在会话里问一句「列出在岗岗位」。'])
+        }
+        if (parsed.unknown.length) {
+          return reply(false, [
+            `❌ 不认识的参数：${parsed.unknown.join('、')}`,
+            '用法：`/register domain <岗位> [target=<会话id>]`',
+          ])
         }
         if (!defs || !prims.claim) return reply(false, ['claim 原语不可用（插件未完整加载），岗位注册暂不可用。'])
+        // target 解析口径复用 `resolveSessionTarget`（与 `/handoff target=` 同一条）：
+        // · 完整 id ⇒ **原样接受，不要求它在在线**（离线会话照样接身份——这正是本条的**全部意义**）；
+        // · 短号 ⇒ 只在 knownSessionIds 里**唯一命中**时接受（宁可拒绝，也不猜错人）。
+        let claimedFor = null
+        const rawTarget = textOf(parsed.values.get('target'))
+        if (rawTarget) {
+          const resolved = resolveSessionTarget(ctx, deps, rawTarget)
+          if (!resolved.ok) {
+            const lines = [resolved.text]
+            if (resolved.candidates && resolved.candidates.length) {
+              lines.push(`· 候选：${resolved.candidates.slice(0, 8).map((id) => `\`${id}\``).join('、')}`)
+            }
+            lines.push('· 完整会话 id（`session-<uuid>`）即使目标**离线**也会被接受。')
+            return reply(false, lines)
+          }
+          claimedFor = resolved.id
+        }
         // v1.2：认领只走 claim（空岗才成；有人则 conflict）。不再传 force/retire。
         // 1.0：target 可能是「项目:岗位」——直接当 name 传会丢项目，claim 会按 cwd 猜错项目。
         const colon = String(target).indexOf(':')
-        const claimArgs =
+        const baseArgs =
           colon > 0
             ? { name: target.slice(colon + 1), project: target.slice(0, colon) }
             : { name: target }
+        const claimArgs = claimedFor ? { ...baseArgs, targetSessionId: claimedFor } : baseArgs
         const result = await prims.claim.execute(claimArgs, { agent })
         // 2026-11-03：回执的 ok **必须跟着原语走**。以前这里写死 `reply(true, …)`，
         // 于是 `claim` 回 POST_NOT_FOUND / POST_ALREADY_STAFFED 时，命令依然报"成功"，
@@ -1134,9 +1165,51 @@ function appendAudit(config, record) {
 
 const TRACE_ID_POSTCMD = 'bridge-v100-1029'
 
+/**
+ * C1（2026-11-09）：`/spawn` 与 `/register domain` 共用的**位置参数 + 具名开关**解析。
+ *
+ * 为什么不用现成的 `parseFlags()`：它把所有含 `=` 的 token 都当 `key=value`，
+ * 于是**第一个位置参数**（岗位键）如果本身含 `=`（`p:a=b`，岗位名允许这个字符）会被拆成开关，
+ * 岗位名就被悄悄吞掉了。这里的规则更窄、更可预测：
+ *   · `allowed` 里的名字做 `name=value`（`value` 可含 `=`，按第一个 `=` 切），位置不限；
+ *   · 第一个**不是已知开关**的位置参数整块保留（不做任何拆分）⇒ 岗位键永远不会被吞；
+ *   · 其余 `k=v`、`--flag` 一律进 `unknown`（命令层据此报错，不静默忽略）。
+ */
+function parsePostArgs(tokens, allowed) {
+  const values = new Map()
+  const unknown = []
+  const positional = []
+  for (const token of tokens) {
+    if (token.startsWith('--')) {
+      unknown.push(token)
+      continue
+    }
+    const eq = token.indexOf('=')
+    const name = eq > 0 ? token.slice(0, eq) : ''
+    if (name && allowed.includes(name)) {
+      values.set(name, token.slice(eq + 1))
+      continue
+    }
+    if (eq > 0 && positional.length) {
+      unknown.push(name)
+      continue
+    }
+    positional.push(token)
+  }
+  return { positional, values, unknown }
+}
+
 /** 把一条命令尾解析成「项目:岗位」：完整写法直接用；短名用项目名（cwd basename）兜。 */
 function resolvePostKey(rawInput, cwd) {
-  const tokens = words(rawInput)
+  return resolvePostKeyFromTokens(words(rawInput), cwd)
+}
+
+/**
+ * C1（2026-11-09）：同一份解析，**入参改成 token 数组**——`/spawn` 带 `key=value` 参数，
+ * 不能再用 `words(rawInput)` 数 token（`model=wb/x` 会被当成第二个岗位名而报"要且只要一个"）。
+ * 语义与旧 `resolvePostKey` 逐字一致（`/post` `/newpost` 仍走上面那个包装）。
+ */
+function resolvePostKeyFromTokens(tokens, cwd) {
   if (tokens.length !== 1) return { error: '要且只要一个岗位名（例如 `/post tixiweihu:docs` 或 `/post docs`）。' }
   const split = splitDomainTarget(tokens[0], projectNameOf(cwd) || undefined)
   if (split.error) return { error: split.error }
@@ -1206,24 +1279,64 @@ function postCommand(ctx, deps) {
   }
 }
 
-function newpostCommand(ctx, deps) {
+/* --------------------------------- /spawn（C1/C2，2026-11-09）：建会话 + 代它认领 */
+
+const TRACE_ID_SPAWN = 'bridge-spawn-1109'
+
+/**
+ * `/spawn <项目:岗位> [model=provider/id] [preset=<id>] [perm=<档>] [title=文字] [task=文字]`
+ * —— **三步走，每步失败都不许留半状态**：
+ *
+ *   ① 校验岗位（账本里存在、未终结、**无负责人**）——判据是 `posts.json`，不是回执、不是旧册。
+ *      不成立 ⇒ **零写盘、一次 `create` 都不调**。
+ *   ② 建会话（`layer='domain'`，把这些参数原样透传给 `create_domain_session`）。
+ *      失败 ⇒ 直接拒，**不认领**（此时还没有会话可认领，也不会有半状态）。
+ *   ③ **代它认领**：`claim({postId, targetSessionId=新会话 id})`。
+ *      失败 ⇒ **保留会话**（会话已经建出来了，不补偿删除），回执明写"会话建了、岗位没给出去" + 补救命令。
+ *
+ * 为什么第 ③ 步不靠 `knownSessionIds` 做"目标会话必须在会话列表里"的前置检查：
+ * 施工清单点到原语 `claim` 不校验目标会话是否存在（`lib/core/primitives.js` 里只判 `coversPost`），
+ * 写错 id 也会认领成功。但那条风险的入口是**参数里的 id**（`/register domain target=`、工具面
+ * `claim({targetSessionId})`），不是 `/spawn` —— `/spawn` 的目标 id 是上一步 `create` 现造的，
+ * 没有外部输入。而**刚建出来的会话通常还没进 `agents.roots()`**，拿 `knownSessionIds` 去卡它
+ * 反而会把自己刚建的会话全部判成"不存在"（把功能卡死）。所以这里的前置检查换成更准的一条：
+ * **`created.session.id` 是主形状；顶层 `created.sessionId` 只在它缺席时才用；两处都给了却不一致 ⇒ 不认领**
+ * ——拿不到确定的 id 就**不认领**，如实报"会话建了、但拿不到会话 id ⇒ 岗位没给出去"。
+ * （⚠️ 2026-11-09 修正：原文写的是"两处必须一致且非空"，而真实宿主的成功回执**只有 `session.id`**、
+ *  顶层 `sessionId` 根本没有 ⇒ 那条判据在真机上永远失败。详见第 ③ 步的实修注释。）
+ */
+function spawnCommand(ctx, deps) {
   return {
-    name: 'newpost',
-    description: '为一个空岗**新建会话并让它认领**（开一个新负责人接这个空岗）',
-    input: { hint: '<项目:岗位> | <岗位>' },
+    name: 'spawn',
+    description: '为一个空岗**新建会话并代它认领**（建完立刻 claim；失败分三步如实报）',
+    input: { hint: '<项目:岗位> | <岗位> [model=provider/id] [preset=<id>] [perm=<档>] [title=文字] [task=文字]' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
       const sessionId = callerId(agent)
       if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法新建会话。'])
-      const { denial } = mainOnlyDenial(agent, deps.config, '新建会话认领')
+      const { denial } = mainOnlyDenial(agent, deps.config, '建会话认领')
       if (denial) return denial
-      const r = resolvePostKey(invocation && invocation.rawInput, callerCwd(ctx, agent))
-      if (r.error) return reply(false, ['用法：`/newpost <项目:岗位>`。', `· ${r.error}`])
+
+      // 岗位名只从**位置参数**出；具名开关（model/preset/perm/title/task）走白名单。
+      const parsed = parsePostArgs(words(invocation && invocation.rawInput), ['model', 'preset', 'perm', 'title', 'task'])
+      const r = resolvePostKeyFromTokens(parsed.positional, callerCwd(ctx, agent))
+      if (r.error) {
+        return reply(false, [
+          '用法：`/spawn <项目:岗位> [model=provider/id] [preset=<id>] [perm=<档>] [title=文字] [task=文字]`。',
+          `· ${r.error}`,
+        ])
+      }
+      if (parsed.unknown.length) {
+        return reply(false, [
+          `❌ 不认识的参数：${parsed.unknown.join('、')}`,
+          '可用：`model=provider/id` `preset=<id>` `perm=<档>` `title=文字` `task=文字`',
+        ])
+      }
       if (!deps.defs || !deps.defs.create) return reply(false, ['create_domain_session 不可用（插件未完整加载）。'])
-      // ── 1.0（2026-11-02）：判据搬回**唯一真值** `posts.json`。
-      // 旧写法读 `domains.json`（在任声明册）：那是第二本账，本机上它跟 `posts.json` 早已不同步，
-      // 结果就是「账本里明明摆着一个空岗，`/newpost` 却回『没有这个岗位』」（N1 红在这条）。
-      // 附带效果：全新安装（没有任何旧台账）也能用 `/newpost`——这正是"包要干净"的一部分。
+      const prims = (deps && (deps.prims || deps.primitives)) || {}
+      if (!prims.claim) return reply(false, ['claim 原语不可用（插件未完整加载），无法代认领（**没有建任何会话**）。'])
+
+      // ── ① 校验岗位：存在、未终结、无负责人。判据只看账本。
       const target = findActivePostByKey(deps, r.key)
       if (!target) return reply(false, [`❌ 账本里没有岗位：${r.key}（先 \`/post ${r.key}\` 开岗）。`])
       if (target.ownerSessionId) {
@@ -1231,40 +1344,155 @@ function newpostCommand(ctx, deps) {
           `❌ \`${r.key}\` 已经有负责人（${target.ownerSessionId}），不用新建会话。要换人请走 \`handoff\`。`,
         ])
       }
-      warn(`[${TRACE_ID_POSTCMD}] 入口：/newpost 建会话认领 key=${r.key} 操作人=${sessionId}`)
+
+      // ── 可选参数：单点解析，口径与 `/handoff` 对齐（`model` 必须 provider/model）。
+      const modelValue = textOf(parsed.values.get('model'))
+      let model = null
+      if (modelValue) {
+        const slash = modelValue.indexOf('/')
+        if (slash <= 0) {
+          return reply(false, [`model 要写成 provider/model，例如 \`wb/cn:deepseek-v4.1-flash\`；收到：${modelValue}`])
+        }
+        model = { provider: modelValue.slice(0, slash), model: modelValue.slice(slash + 1) }
+      }
+      const preset = textOf(parsed.values.get('preset')) || null
+      const perm = textOf(parsed.values.get('perm')) || null
+      const title = textOf(parsed.values.get('title')) || defaultHandoffTitle('domain', r.key)
+
+      warn(`[${TRACE_ID_SPAWN}] 入口：/spawn 建会话+代认领 key=${r.key} 操作人=${sessionId} postId=${target.postId}`)
+
+      // ── ② 建会话。失败 ⇒ 直接拒（零认领、零半状态）。
       let created
       try {
         created = await deps.defs.create.execute({
           layer: 'domain',
           domain: r.key,
-          // 不传 `claim` —— 那个参数已从工具 schema 里删除（建会话不记账，认领是 `claim` 的事）。
-          // 传一个 schema 里不存在的键，只会让读回执的人以为"还有这么个开关"。
-          title: defaultHandoffTitle('domain', r.key),
-          // 1.0（T16a-1 断账）：**这句话必须是真话**——建会话不再记账，新会话此刻没有岗位。
-          task:
-            `你要接 \`${r.key}\`，但**现在还没有到手**：建会话不会顺手把岗位给你。` +
-            `先看这个岗位在账本里是不是空着（\`board\`）：空岗就自己走 \`claim\`，有人在岗就走 \`handoff\`。` +
-            `拿到岗之后，再从 PROJECT.md §当前状态 / §下一步 接手。`,
+          // 不传 `claim`/`allowExistingOwner` 之类 schema 里没有的键：认领是第 ③ 步的事，
+          // 一个不存在的开关只会让人以为"这里还有一条认领路径"（1.0 断账口径）。
+          title,
+          task: textOf(parsed.values.get('task')) || spawnTaskText(r.key),
+          ...(model ? { model } : {}),
+          ...(preset ? { agentPreset: preset } : {}),
+          ...(perm ? { permissionPreset: perm } : {}),
         }, { agent })
       } catch (error) {
-        warn(`[${TRACE_ID_POSTCMD}] 异常：/newpost key=${r.key} ⇒ ${messageOf(error)}`)
-        return reply(false, [`❌ 新建会话失败：${messageOf(error)}`])
+        warn(`[${TRACE_ID_SPAWN}] 步骤②失败（建会话抛错）：key=${r.key} ⇒ ${messageOf(error)}；账本零变化。`)
+        return reply(false, [
+          `❌ 步骤②失败：没能新建会话（${messageOf(error)}）。`,
+          `· 账本**没有任何变化**：\`${r.key}\` 仍是空岗，也没有产生半状态。`,
+        ])
       }
       if (!created || created.created !== true) {
+        const why = (created && (created.reason || created.error)) || '?'
+        warn(`[${TRACE_ID_SPAWN}] 步骤②失败（create 回 created:false）：key=${r.key} reason=${why}；账本零变化。`)
         return reply(false, [
-          `❌ 没能新建会话（${(created && (created.reason || created.error)) || '?'}）`,
+          `❌ 步骤②失败：没能新建会话（${why}）`,
           created && created.hint ? '· ' + created.hint : '',
+          `· 账本**没有任何变化**：\`${r.key}\` 仍是空岗。`,
         ].filter(Boolean))
       }
-      const sid = (created.session && created.session.id) || created.sessionId || '（未知）'
-      // 1.0（T16a-1 断账）：回执不许再说"已认领"——建会话不记账，岗位没到手。
-      warn(`[${TRACE_ID_POSTCMD}] 结果：已建会话 ${sid}；岗位 ${r.key} **未认领**（1.0 建会话不记账）`)
+
+      const sidShape = created.session && created.session.id ? String(created.session.id) : ''
+      const sidTop = created.sessionId ? String(created.sessionId) : ''
+      /**
+       * 前置检查（见函数头注释）：**要一个确定的会话 id**，否则不认领。
+       *
+       * ⚠️ 2026-11-09 修（隔离实例实测抓到，原文：`session.id=`session-553391bf…` / sessionId=`空``）：
+       * 第一版要求 `session.id` 与顶层 `sessionId` **两处一致且非空**——而真实宿主
+       * `create_domain_session` 的成功回执**只有** `{created:true, session:{id, …}}`，
+       * **没有顶层 `sessionId`**（见 `session-factory.js` 成功分支的 `return`）。
+       * 于是这条检查在真机上**永远命中失败分支**：`/spawn` 每次都停在"会话建了但拿不到 id、岗位没给出去"，
+       * 而单元测试用的是**假 create 回执**（把两处都填了），所以 15 条用例全绿却挡不住这个 bug。
+       * 正确口径（与 `session-factory.js` 一致）：
+       *   · `session.id` 是**主形状**，有它就算拿到；
+       *   · 顶层 `sessionId` 是**历史/兼容形状**，只有在 `session.id` 缺席时才用；
+       *   · 两处**都给了却不一致** ⇒ 才判"不确定"，不认领（这才是原意——防的是回执自相矛盾）。
+       */
+      const bothGiven = Boolean(sidShape && sidTop)
+      const newSessionId = sidShape || sidTop
+      const idConflict = bothGiven && sidShape !== sidTop
+      if (!newSessionId || idConflict) {
+        warn(
+          `[${TRACE_ID_SPAWN}] 步骤③前置失败：create 回执的会话 id 不确定` +
+            `（session.id=${sidShape || '(空)'} / sessionId=${sidTop || '(空)'} conflict=${idConflict}）⇒ 不认领。`,
+        )
+        return reply(false, [
+          `⚠️ 会话建了，但**拿不到确定的会话 id**（session.id=\`${sidShape || '空'}\` / sessionId=\`${sidTop || '空'}\`${idConflict ? '，两处不一致' : ''}）。`,
+          `· 岗位 \`${r.key}\` **没有给出去**（仍是空岗）。`,
+          `· 拿到 id 后补救：\`/register domain ${r.key} target=<会话id>\`。`,
+        ])
+      }
+
+      // ── ③ 代它认领。失败 ⇒ 保留会话，如实说"没给出去"。
+      if (typeof prims.claim.execute !== 'function') {
+        return reply(false, [
+          `⚠️ 会话建了（**${newSessionId}**），但 claim 原语不可执行 ⇒ 岗位 \`${r.key}\` **没给出去**。`,
+          `· 补救：\`/register domain ${r.key} target=${newSessionId}\`。`,
+        ])
+      }
+      let claimed
+      try {
+        claimed = await prims.claim.execute({ postId: target.postId, targetSessionId: newSessionId }, { agent })
+      } catch (error) {
+        warn(`[${TRACE_ID_SPAWN}] 步骤③异常（claim 抛错）：key=${r.key} session=${newSessionId} ⇒ ${messageOf(error)}`)
+        return reply(false, [
+          `⚠️ 会话建了（**${newSessionId}**），但**代认领失败**（claim 抛错：${messageOf(error)}）。`,
+          `· 岗位 \`${r.key}\` **没给出去**（仍是空岗）；会话**保留**，没有补偿删除。`,
+          `· 补救：在新会话里 \`claim\`，或 \`/register domain ${r.key} target=${newSessionId}\`。`,
+        ])
+      }
+      if (!claimed || claimed.ok !== true) {
+        const code = (claimed && claimed.code) || 'unknown'
+        const why = (claimed && (claimed.message || (claimed.detail && claimed.detail.reason))) || ''
+        warn(`[${TRACE_ID_SPAWN}] 步骤③失败：key=${r.key} session=${newSessionId} code=${code}；会话保留。`)
+        return reply(false, [
+          `⚠️ 会话建了（**${newSessionId}**），但**岗位没给出去**（claim 回 code=${code}${why ? `：${why}` : ''}）。`,
+          `· 岗位 \`${r.key}\` 仍是空岗；会话**保留**（没有补偿删除）。`,
+          `· 补救：在新会话里 \`claim\`，或 \`/register domain ${r.key} target=${newSessionId}\`。`,
+        ])
+      }
+
+      warn(`[${TRACE_ID_SPAWN}] 结果：已建会话 ${newSessionId} 并把 ${r.key} 代认领给它。`)
       return reply(true, [
-        `✅ 已新建会话：**${sid}**（岗位 ${r.key} **还没有认领**）`,
-        `· 建会话不记账：岗位没到手，得在新会话里走 \`claim\`（空岗）或 \`handoff\`（有人在岗）。`,
-        '· 它不会自动被翻到前台；到左侧栏点开它，让它先 `board` 看一眼再 claim。',
-      ])
+        `✅ 已新建会话 **${newSessionId}**，并把岗位 **${r.key}** 代认领给它（ownerSessionId 已写进账本）。`,
+        '· 它不会自动被翻到前台：到左侧栏点开那一条，让它先 `board` 看一眼再开工。',
+        claimed && claimed.revision !== undefined ? `· 岗位 revision=${claimed.revision}。` : '',
+      ].filter(Boolean))
     },
+  }
+}
+
+/**
+ * `/spawn` 的默认开工任务。
+ *
+ * ⚠️ 2026-11-09 修（隔离实例实测抓到的**假话**，与"岗位没给出去"那半是同一个 bug 的第二个后果）：
+ * 原文写的是「这个岗位**已经认领到你名下**（账本 posts.json 里 ownerSessionId 就是你）」。
+ * 但这句话是在**第 ② 步 create 时**就写进会话里的，而认领发生在**第 ③ 步**——那时根本还不知道成没成。
+ * 实测就出现了：回执说"拿不到会话 id ⇒ 岗位没给出去"，而同一刻发给新会话的正文还在说"已经认领到你名下"。
+ * 账本是 null、正文说已认领 ⇒ **对着账本撒谎**。
+ *
+ * 现在改成**不预判结果**的写法：说清"发起方会代你认领"，并把**核对动作**交给新会话自己做
+ * （`board` 一查就知道）。这样无论第 ③ 步成没成，这句话都是真的。
+ */
+function spawnTaskText(key) {
+  return (
+    `你被指派担任 \`${key}\`。**发起方会在建完这个会话后立刻代你认领**，但你读到这句话时认领可能还没成立` +
+    `（本句在会话建出来时就写好了）。` +
+    `所以第一步先跑一次 \`board\` 核对身份：` +
+    `若显示你**不在岗**，说明代认领没成——如实回报发起方，别自己开工；` +
+    `若显示你在岗，再从 PROJECT.md §当前状态 / §下一步 接手。`
+  )
+}
+
+function newpostCommand(ctx, deps) {
+  // C2（2026-11-09）：`/newpost` 保留为 `/spawn` 的**别名**——同一份实现，零分叉。
+  // 为什么保留旧名：`/newpost` 是 hub 按钮「新建并认领」与一批既有测试的入口；删名会破坏入口，
+  // 而用户要的新名字 `/spawn` 同时满足。描述文案如实说清"与 /spawn 相同（保留旧名）"。
+  const impl = spawnCommand(ctx, deps)
+  return {
+    ...impl,
+    name: 'newpost',
+    description: '与 `/spawn` 相同（保留旧名）：为一个空岗新建会话并**代它认领**',
   }
 }
 
@@ -1435,6 +1663,9 @@ export function buildCommandDefs(ctx, deps) {
     releaseCommand(ctx, shared),
     // v1.0（2026-10-29 用户拍板）：空岗三动作——开空岗 / 新建会话认领 / 终结空岗（只终结空岗）。
     postCommand(ctx, shared),
+    // C1（2026-11-09）：/spawn = 「建会话 + **代它认领**」三步（校验空岗 → 建会话 → 代认领）。
+    // /newpost 保留为它的**别名**（同一份实现，零分叉；旧名不删，理由见 README 的旧名对照）。
+    spawnCommand(ctx, shared),
     newpostCommand(ctx, shared),
     unpostCommand(ctx, shared),
     // D2（2026-10-30）：主会话专用「代退役」（正规代操作，不是 force）。

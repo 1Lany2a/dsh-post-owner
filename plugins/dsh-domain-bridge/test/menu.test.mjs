@@ -178,12 +178,18 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   }
 }
 
-// 3. 1.0：菜单/健康检查的命令名单必须与 `buildCommandDefs` 的九条逐字对齐
+// 3. 1.0：菜单/健康检查的命令名单必须与 `buildCommandDefs` 的命令表逐字对齐
 //   （原来那份名单还挂着 pause / resume / pause-all ⇒ /health 里那三项永远 false，反而掩盖真问题）。
+//   2026-11-09（施工清单 C1/C2）：加了 `/spawn`（建会话 + 真代认领），`/newpost` 保留成它的别名
+//   ⇒ 命令面从九条变**十条**。这条断言**没有放宽**：它比的是"两份名单逐字相同"，
+//   只是把"九"这个数字换成"十"（数字本身不是判据，"名单一致"才是）。
 {
   const { buildCommandDefs } = await import('../lib/adapters/dsh/commands.js')
   const real = buildCommandDefs({}, { config, primitives: {}, commandDefs: [] }).map((def) => def.name).sort()
-  ok(real.length === 9, `真实命令表应是九条（实际 ${real.length}：${real.join('/')}）`)
+  ok(real.length === 10, `真实命令表应是十条（实际 ${real.length}：${real.join('/')}）`)
+  // 反向钉子：新增的 `/spawn` 必须在里面，而且别名 `/newpost` 也还在（C2 的口径是"并存"不是"替换"）。
+  ok(real.includes('spawn'), '命令表里必须有 /spawn（施工清单 C1）')
+  ok(real.includes('newpost'), '/newpost 必须保留成 /spawn 的别名（施工清单 C2）')
   const source = fs.readFileSync(new URL('../lib/adapters/dsh/menu.js', import.meta.url), 'utf8')
   const match = /const names = \[([^\]]+)\]/.exec(source)
   ok(!!match, '/health 的命令名单应能在 menu.js 里找到（格式变了就同步改这条）')
@@ -191,6 +197,9 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
     ? match[1]
         .split(',')
         .map((item) => item.trim().replace(/^'|'$/g, ''))
+        /* 名单是**多行**数组（十个名字一行放不下）⇒ 捕获组尾部会带一个缩进空串。
+           这里滤掉空串是**解析修正**，不是放宽：空串不是命令名，参与比较只会制造假差异。 */
+        .filter(Boolean)
         .sort()
     : []
   ok(

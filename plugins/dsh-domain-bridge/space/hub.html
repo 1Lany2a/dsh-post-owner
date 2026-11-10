@@ -1185,6 +1185,17 @@ function vacantSlotHtml(c, s){
    点空槽上的「认领」→ 面板二选一：现有会话认领 / 新建会话认领。
    现有：列出「工作区内未归档会话」，最下方「显示所有会话」可展开全部；已认领其他岗位的会话置灰不可选。
    会话列表来自父窗口（客户端）的 list-sessions 消息；hub 拿不到就如实说列不出。 */
+
+/* ⚠️ 2026-11-09 修（隔离实例实测抓到的第三个真缺陷）：`HUB_MSG_SOURCE` 原来是**第三个 `<script>` 块里**
+   IIFE 内部的 `const`（`hub.html:2494`），而这段代码在**第二个 `<script>` 块**的顶层。
+   两个块共享全局词法环境，但 **IIFE 内部的 const 不对外可见** ⇒ 这里引用它抛
+   `ReferenceError: HUB_MSG_SOURCE is not defined`，而整段发送被 `try {} catch {}` 吞掉
+   ⇒ **「list-sessions」这条消息从来没发出去过**（单击「现有会话认领」永远只看到"会话列表还没拿到"）。
+   为什么以前没暴露：这个面板只在"空岗 + 点认领"时可达，而没人真跑过那条 UI 路径。
+   修法（最小、不动第三块）：把常量提到**本块顶层**（全局词法环境 ⇒ 第三块也能看到）。
+   第三块 IIFE 内部**还留着自己那份同值 const**（函数作用域，只是无害遮蔽，不是重复声明）。
+   两处字面量**必须一致**，由 `test/hub.test.mjs` 钉住（以前没人钉，所以挪动时可能只改一处）。 */
+const HUB_MSG_SOURCE = 'dsh-domain-bridge-hub';
 let CLAIM_SESSIONS = null;
 let claimReqSeq = 0;
 const claimPending = new Map();
@@ -1352,7 +1363,7 @@ function unmooredHtml(c){
 
 /* 填入 / 新岗位：内联表单
    - targetIsNew=true（＋新岗位）：只填岗位名 → 开**空岗**（/post），不选会话（开好再在空槽上挑人）；
-   - targetIsNew=false（找会话认领）：岗位名 + 挑一个已有会话 → /register domain。 */
+   - targetIsNew=false（找会话认领）：岗位名 + 挑一个已有会话 → `/register domain <岗位名> target=<会话>`（卡片主会话代认领）。 */
 function fillFormHtml(c, targetDomain, targetIsNew){
   const carryCandidates = [];
   if (c.main && c.main.sessionId) carryCandidates.push({ sid: c.main.sessionId, name: c.main.name, note: c.kind + '主' });
@@ -1370,7 +1381,7 @@ function fillFormHtml(c, targetDomain, targetIsNew){
   const okText = targetIsNew ? '开空岗' : '认领';
   const note = targetIsNew
     ? '开岗＝只建一个空岗（<b>/post</b>），不指定负责人；开好后空槽上会出现「找会话认领 / 新建会话认领 / 终结岗位」。'
-    : '认领＝对所选会话执行 <b>/register domain &lt;岗位名&gt;</b>。窗口未开的会话没有活 Agent，会如实失败；不会假装成功。';
+    : '认领＝由卡片的主会话代你执行 <b>/register domain &lt;岗位名&gt; target=&lt;所选会话&gt;</b>（底层是 claim 原语的代认领）。所选会话**离线也能接身份**。';
   const selectRow = targetIsNew ? '' : `<div class="ff-row"><select data-fill-sid aria-label="承载会话">${opts}</select></div>`;
   return `<div class="fillform" data-domain="${esc(targetDomain || '')}" data-isnew="${targetIsNew ? '1' : ''}">
       <p class="ff-label">${label}</p>
@@ -2627,8 +2638,11 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     }
     const bearer = String((sidEl && sidEl.value) || '').trim();
     if (!bearer) { toastMsg('没有可承载的会话：该能力尚未就绪'); return; }
-    /* 找会话认领：让客户端把 `/register domain <岗位名>` 真执行到这个会话上（不是弹菜单） */
-    dispatch(c, '/register', fullKey, bearer, { input: 'domain ' + domain });
+    /* D1（2026-11-09）：找会话认领也是**代认领**——caller 必须是卡片的主会话，目标会话只当 `target=`。
+       旧写法把 bearer 当 caller 派发 `/register domain <岗位名>`，目标窗口没开时必然被
+       menu.js 的「这条会话现在没有活 Agent」拒掉。 */
+    if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你认领'); return; }
+    dispatch(c, '/register', fullKey, callerSid, { input: 'domain ' + domain + ' target=' + bearer });
   }
 
   window.doAction = function (el) {
@@ -2661,13 +2675,19 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     if (act === 'claim-cancel') { c.claim = null; refreshCard(c.id); return; }
     if (act === 'claim-do-existing') {
       const fullKey = String(d.domain || '');
+      /* D1（2026-11-09）：认领**必须以卡片的主会话（callerSid）为 caller**，目标会话只当 `target=`。
+         旧写法把目标会话（bearer）当 caller 派发 `/register domain <岗位名>`——目标窗口没开时，
+         menu.js 的「这条会话现在没有活 Agent」直接把它拒掉（离线必失败）。现在：
+         /register domain <岗位名> target=<bearer> ⇒ 走 claim 原语的代认领，离线会话照样能接身份。 */
+      const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+      if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你认领'); return; }
       const form = el && el.closest ? el.closest('.claimform') : null;
       const sel = form ? form.querySelector('[data-claim-sid]') : null;
       const bearer = sel ? String(sel.value || '') : '';
       if (!bearer) { toastMsg('先选一个会话'); return; }
       if (heldSessionIds().has(bearer)) { toastMsg('这个会话已经认领了岗位，不能再认领'); return; }
       c.claim = null;
-      dispatch(c, '/register', fullKey, bearer, { input: 'domain ' + String(fullKey).replace(/^.*:/, '') });
+      dispatch(c, '/register', fullKey, callerSid, { input: 'domain ' + String(fullKey).replace(/^.*:/, '') + ' target=' + bearer });
       return;
     }
     if (act === 'claim-do-new') {

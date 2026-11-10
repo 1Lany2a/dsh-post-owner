@@ -1,6 +1,9 @@
 # runtime data — never tracked
 node_modules/
 state/
+# Mnemon 运行时记忆（MEMORY.md / USER.md / memories.json / documents 索引）：
+# 它是**这台机器上这个会话**的热记忆，不是插件代码，跨机器没意义 ⇒ 不进库。
+.mnemon/
 
 # logs / OS noise
 projectlog/
@@ -10,3 +13,8 @@ projectlog/
 # 跨进程锁与原子写临时文件（运行期产物，不该进库）
 *.lock
 *.tmp
+
+# 实测证据（截图 / 探针输出）：它们是**一次性产物**，按体系约定应落在
+# `D:\dsh\Generated\<日期>\<会话名>\`，不该留在仓库树。这里兜底挡住，
+# 免得并行跑的实测把几百张 PNG 写进 git status（2026-11-09 实测发生过）。
+evidence/

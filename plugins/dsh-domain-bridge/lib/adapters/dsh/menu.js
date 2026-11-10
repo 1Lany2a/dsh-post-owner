@@ -240,7 +240,13 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       )
     }
     options.push(
-      option('domain-help', '开一个新岗位', '新岗位必须有一个名字：在输入框里补一句 `/register domain <岗位名>`（这是唯一还需要打字的一步）', {
+      // F2（2026-11-09）：这一行以前带一个**不存在的岗位名当 id**，客户端还专门拦它、
+      // 提示"该能力尚未就绪"。但那句话本身也是错的：真正开岗的命令早就有了（`/post`）。
+      // 所以改成一个**没有动作的行**（`action:false`），文案指向 `/post`；`/register` 只负责认领空岗。
+      // 同一组里还留着原来的空组标签，是为了让"新岗位"这块在菜单上仍然成组出现（不再有可点的死行）。
+      // 注：本文件里那个旧 id 已经**一个字都不留**（验收口径是"零命中"），历史只写在这里。
+      option('', '开一个新岗位', '开岗请用 `/post <项目:岗位>`（`/register` 只负责认领空岗）', {
+        action: false,
         group: group('domain-new', '岗位层 · 新岗位'),
       }),
     )
@@ -380,7 +386,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   }
 
   // ── v1.3（2026-11-07 快捷菜单适配）：下面三条以前**没有菜单面**。
-  //    指令面九条、菜单面只有五条 ⇒ `/newpost` `/unpost` `/deretire` 只能手打命令，
+  //    指令面十条、菜单面只有五条 ⇒ `/newpost` `/unpost` `/deretire` 只能手打命令，
   //    点击式入口里根本不存在。菜单是"同一条命令的第二个入口"，缺一条就等于用户必须背一条命令的拼写。
   //
   //    ⚠️ 三条的形状都是**"拿一个已存在的岗位键当唯一参数"**，所以菜单能完美覆盖：
@@ -482,7 +488,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   }
 
   // 1.0（2026-11-03）：`/pause` / `/resume` / `/pause-all` 三条命令已随「暂停」能力一起下线
-  // （`buildCommandDefs` 只有九条：register/initialize/handoff/retire/release/post/newpost/unpost/deretire），
+  // （`buildCommandDefs` 现在是十条：register/initialize/handoff/retire/release/post/spawn/newpost/unpost/deretire；
+  //   2026-11-09 起 `/spawn` 加入、`/newpost` 保留成它的别名），
   // 没有任何命令能呼出下面那几段菜单 ⇒ 整段删除；不是"忘了搬"，是能力本身不存在了。
 
   // ── v1.4（2026-11-07 快捷菜单并入本分支）：`command` 为空 ⇒ 返回**一级目录**
@@ -925,7 +932,22 @@ export function registerMenuRoutes(ctx, deps) {
         const agentsService = serviceOf(ctx, 'agents')
         // 1.0（2026-11-03）：与 `buildCommandDefs` 的九条逐字对齐（原来还挂着已下线的
         // pause / resume / pause-all，那三项在 /health 里永远 false，反而掩盖真问题）。
-        const names = ['register', 'initialize', 'handoff', 'retire', 'release', 'post', 'newpost', 'unpost', 'deretire']
+        // 2026-11-09（施工清单 C1/C2）：`/spawn` 新增、`/newpost` 保留成它的别名 ⇒ 现在是十条。
+        // 名单必须**逐字**跟着走，否则 /health 会把新增的 `/spawn` 报成永远 false（"没注册"），
+        // 而那正是这条注释开头说的"掩盖真问题"。顺序与 `buildCommandDefs` 的注册顺序无关，
+        // 但 `test/menu.test.mjs` 是排序后比的，所以这里按字母序对齐起来更好读。
+        const names = [
+          'register',
+          'initialize',
+          'handoff',
+          'retire',
+          'release',
+          'post',
+          'spawn',
+          'newpost',
+          'unpost',
+          'deretire',
+        ]
         const present = {}
         for (const name of names) present[name] = false
         let checked = 0

@@ -124,11 +124,26 @@ ok(
   `工具面必须恰好是 11 个（实际 ${registered.size}：${[...registered.keys()].join(', ')}）`,
 )
 
-// ② 命令面：九条
-const EXPECTED_COMMANDS = ['register', 'initialize', 'handoff', 'retire', 'release', 'post', 'newpost', 'unpost', 'deretire'].sort()
+// ② 命令面：十条（2026-11-09 起；此前是九条）
+// 2026-11-09（施工清单 C1/C2）：`/spawn` 新增（建会话 + 真代认领），`/newpost` 保留成它的别名
+// ⇒ 命令面从九条变十条。这条断言没放宽：比的仍是"真实命令表与该清单逐字相同"，
+// 只是清单里多了 `spawn`。类比的既有纪律：新增命令必须**同一轮**把这份清单改齐，
+// 否则这里的红就是"有人加了命令却没登记"——那正是它存在的意义。
+const EXPECTED_COMMANDS = [
+  'register',
+  'initialize',
+  'handoff',
+  'retire',
+  'release',
+  'post',
+  'spawn',
+  'newpost',
+  'unpost',
+  'deretire',
+].sort()
 ok(
   JSON.stringify(commandDefs.map((d) => d.name).sort()) === JSON.stringify(EXPECTED_COMMANDS),
-  `斜杠命令必须恰好九条（实际：${commandDefs.map((d) => d.name).join(', ')}）`,
+  `斜杠命令必须恰好十条（实际：${commandDefs.map((d) => d.name).join(', ')}）`,
 )
 
 // ③ 路由面：菜单 3 条 + hub 7 条（路径都是固定 exact，不接子路径）

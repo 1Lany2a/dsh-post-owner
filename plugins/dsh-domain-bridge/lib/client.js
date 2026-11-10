@@ -711,18 +711,20 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
     }
 
     /**
-     * 第一轮禁开工：面板里「标题与开工任务」的默认文案（固定短模板，≤300 字）。
-     * 只把尖括号里的两个占位（键、上一任 sessionId）换成实际值，其余原文不动。
+     * B1（2026-11-09）：**这里曾经有一份本地拼的开工任务文案，已删除。**
+     *
+     * 删掉的原因不是"重复"，是**它在说假话**：旧函数体第一句写「身份不用核对——建会话时已写入注册册」。
+     * 1.0 之后 `create_domain_session` **建会话不记账**（它自己的回执就写着"不记账"），
+     * 所以这句话会让接任者按负责人口吻行事，而账本里根本没有它。
+     *
+     * 现在客户端**一律不拼**：默认任务来自后端 `data.defaults.task`（`wizard.js` 的
+     * `defaultHandoffTask` → `core/handoff-card.js` 的 `handoffTaskText`，按层分骨架、带卡路径）。
+     * 后端没给就留空串 + 面板上给一句提示，让人自己填——宁可空着，不要再编一句。
      */
-    function buildHandoffTask(key, sessionId) {
-      return (
-        '你接手了 ' +
-        key +
-        '。本轮只做四件事：① 身份不用核对——建会话时已写入注册册；② 只读交接卡里给出的 PROJECT.md 的 §当前状态 与 §下一步 各前 3 条' +
-        '（**不要读整份、不要读 changelog/INDEX/handoff.json/projectlog**）；③ 用 `send target=' +
-        sessionId +
-        '` 回报三行：我核到的身份 / 卡里的下一步 / 需要人拍板的点；④ **本轮不改任何文件、不开工**，等指示后再动。'
-      )
+    function defaultTaskOf(data) {
+      const defaults = (data && data.defaults) || {}
+      const value = defaults.task
+      return typeof value === 'string' ? value : ''
     }
 
     const PANEL_SECTIONS = [
@@ -756,6 +758,9 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
         submitting: false,
         created: false,
         taskTouched: false,
+        /* B1：换身份时按约定把 task 清空（见 pick('identity')）。这个旗子只影响提示文案，
+           不参与提交逻辑——提交永远是"框里是什么就交什么，空＝服务端生成"。 */
+        taskClearedByIdentity: false,
         fetchSeq: 0,
       }
 
@@ -897,6 +902,7 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
         state.submitting = false
         state.created = false
         state.taskTouched = false
+        state.taskClearedByIdentity = false
         state.fetchSeq += 1
         const seq = state.fetchSeq
 
@@ -1013,7 +1019,9 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
              危险档本身也仍然不是默认值（perm 仍取部署默认，不会因为这次改动被选中）。 */
           permConfirm: false,
           title: defaults.title || '',
-          task: buildHandoffTask(key, state.sessionId),
+          /* B1：默认开工任务**只从后端取**（`data.defaults.task`）。后端没给就留空串，
+             绝不在这里拼一句——以前那个本地拼接函数会写「建会话时已写入注册册」，那是假话。 */
+          task: defaultTaskOf(data),
         }
       }
 
@@ -1306,6 +1314,27 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
         return `任务 ${String((state.draft && state.draft.task) || '').length} 字（≤300）`
       }
 
+      /**
+       * B1（2026-11-09）：任务框下面那句提示，按**它为什么现在是这样**分三种说实话。
+       * 以前这里是一句固定文案（"默认模板只让接任者做四件事：认下已写好的身份…"）——
+       * 那句前半句本身就是那句假话的余温：1.0 建会话不记账，没有"已写好的身份"可认。
+       */
+      function taskHintText() {
+        const current = String((state.draft && state.draft.task) || '')
+        /* 人已经填了（无论之前为什么被清空）⇒ 只留一句"以你写的为准"，
+           别继续念叨"旧任务已清空"——那句话在框里已有内容时是过期信息。 */
+        if (current.trim() !== '') {
+          return '以你写的为准（留空提交＝由服务端按当前岗位生成）。'
+        }
+        if (state.taskClearedByIdentity) {
+          return '换了交接身份 ⇒ 旧任务已清空（那是按原来的岗位算的，留着会指错人）。留空提交＝由服务端按新岗位生成；也可以现在手填。'
+        }
+        if (!defaultTaskOf(state.data)) {
+          return '后端没给默认开工任务（可以手填）。留空提交＝由服务端按当前岗位生成。'
+        }
+        return '默认任务来自后端（按层分骨架、带交接卡路径）。可以直接改，改了就以你写的为准。'
+      }
+
       function renderDetails(body) {
         const titleLabel = el('label', 'dbhp-label', '接任者标题（≤80 字节）')
         const titleInput = el('input', 'dbhp-input')
@@ -1314,7 +1343,7 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
         titleInput.value = (state.draft && state.draft.title) || ''
         titleInput.dataset.field = 'title'
 
-        const taskLabel = el('label', 'dbhp-label', '开工任务（≤300 字，默认固定短模板）')
+        const taskLabel = el('label', 'dbhp-label', '开工任务（≤300 字，默认由后端按层生成；留空也能提交）')
         const taskArea = el('textarea', 'dbhp-textarea')
         taskArea.rows = 7
         taskArea.spellcheck = false
@@ -1323,11 +1352,11 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
         const counter = el('span', 'dbhp-counter', taskCounterText())
         counter.dataset.counter = 'task'
 
-        const hint = el(
-          'div',
-          'dbhp-hint',
-          '默认模板只让接任者做四件事：认下已写好的身份、只读交接卡里的 PROJECT.md 两节、回报三行、不开工。可以直接改。',
-        )
+        /* B1（2026-11-09）：提示要跟着"任务框现在为什么是空的"说实话，别一律写"默认模板…"。
+           两种空法必须分开讲：① 后端压根没给 `defaults.task`；② 换了身份，客户端按约定清空
+           （留空＝提交时由服务端按**新键**生成）。混在一句里就是又造一次模糊信息。 */
+        const hint = el('div', 'dbhp-hint', taskHintText())
+        hint.dataset.hint = 'task'
 
         const collapse = el('button', 'dbhp-collapse', '收起')
         collapse.type = 'button'
@@ -1376,7 +1405,27 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
           const row = ((state.data && state.data.layers) || []).find((item) => item.key === next)
           state.draft.key = next
           state.draft.preset = row && row.layer === 'system' ? 'cordis' : 'standard'
-          if (!state.taskTouched) state.draft.task = buildHandoffTask(next, state.sessionId)
+          /* B1：换身份后**不可能**在客户端算出"新键的默认任务"——手上那份 `state.data` 是
+             **当前会话自己**的 wizardData，`defaults.task` 是按**原来那个键**算的。
+             三种可选做法与取舍（这也是本轮的自行拍板，已写进 projectlog）：
+               ① 保留旧键的 task ⇒ 键与文案对不上，最坏的一档（接任者按别人的键开工）；
+               ② 客户端按新键再拼一句 ⇒ 就是把删掉的假话函数请回来，且层骨架也在客户端分叉；
+               ③ **清空 + 置 taskTouched=true**（选这个）：让人看见"这里要你自己填 / 或者留空让服务端生成"。
+             为什么 ③ 不会造成"提交时丢任务"：命令层 `/handoff` 的 `param('task')` 取到空串时，
+             会走 `defaultHandoffTask(...)` 按**真实层与真实键**生成（见 commands.js 的 task 拼装处）。
+             也就是说：**空 = 让服务端按新键生成**，不是"没有任务"。 */
+          state.draft.task = ''
+          /* 按施工清单置 `taskTouched`。**如实说明它今天没有读取方**：它原本的职责是
+             "别被默认值盖掉"，而唯一会覆盖 task 的默认值来源（本地拼接函数）已随 B1 删除 ⇒
+             现在全文件只有写点、没有读点。保留这次写入只是如实标记"这一格已不是后端给的那份"，
+             不参与任何判断；别误以为它挡了什么。 */
+          state.taskTouched = true
+          state.taskClearedByIdentity = true
+          /* 不需要在这里重画任务段：折叠面板同一时刻只展开一段，点①的时候⑤是收起的；
+             下次展开⑤时 `renderBody('details')` 会重新算提示，不会读到过期的那句。 */
+          log(
+            `[分支] trace=${panelEl.dataset.trace || '-'} 换交接身份为 ${next} ⇒ 开工任务已清空（旧值是按原岗位算的；留空提交＝服务端按新键生成）`,
+          )
         } else if (field === 'preset') {
           if (!next.trim()) return
           state.draft.preset = next.trim()
@@ -1590,6 +1639,11 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
             ? target.parentElement.querySelector('[data-counter="task"]')
             : null
           if (counter) counter.textContent = taskCounterText()
+          /* B1：提示文案依赖"框里现在有没有内容"（空着才讲为什么空），边打字边重算。 */
+          const hint = target.parentElement
+            ? target.parentElement.querySelector('[data-hint="task"]')
+            : null
+          if (hint) hint.textContent = taskHintText()
           updateSummaries()
         }
       }
@@ -1775,7 +1829,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
      * 多一条则是"永远点不到的死入口"，所以这张表要么齐、要么不写。
      */
     const COMMAND_LABELS = {
-      register: { cn: '注册在任身份', hint: '认领一个**空岗**（岗位已有人时不可认领，换人走 /handoff）' },
+      register: { cn: '认领岗位', hint: '认领一个**空岗**（岗位已有人时不可认领，换人走 /handoff）；底层就是 `claim` 原语' },
       initialize: { cn: '初始化体系', hint: '在目录里补齐体系骨架文件' },
       handoff: { cn: '换届交接', hint: '逐项设置接任会话（标题 / 模式 / 模型 / 权限）' },
       retire: { cn: '退役岗位', hint: '结束整段任职：交出该会话全部岗位，并记一条退役记录' },
@@ -2240,15 +2294,10 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       async function runOption(option) {
         const id = option && option.id != null ? String(option.id) : ''
         const trace = card.dataset.trace || '-'
-        /* 「开一个新岗位」这一行本来就没有 handler（后端留的空位）。以前点了会走
-           `/register domain-help`（一个不存在的岗位名），回执像成功、其实什么都没发生。
-           现在就在这里停住，如实说「尚未就绪」，不发请求、不给成功回执。 */
-        if (state.command === 'register' && id === 'domain-help') {
-          state.submitting = false
-          setStatus('该能力尚未就绪：直接开一个新岗位还没接上（请先手打 /register domain <岗位名>）', 'err')
-          log(`[分支] trace=${trace} /register 的「开一个新岗位」行尚未就绪，未发请求`)
-          return
-        }
+        /* F2（2026-11-09）：菜单里那一行「开一个新岗位」已经改成**指向 `/post` 的无动作行**了，
+           所以这段"拦一个不存在的岗位名"的分支也一起删掉——再留着就是防一个不存在的东西。
+           历史（不写那个旧 id，验收口径是零命中）：这一行以前携一个假岗位名当 id，
+           点了会被后端当成 `/register domain <假名>` 执行，回执像成功、其实什么都没发生。 */
         state.submitting = true
         state.confirmation = null
         state.pending = null

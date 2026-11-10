@@ -30,6 +30,78 @@ import { resolveProjectForState } from '../../core/project-resolver.js'
 import { readBook } from '../../core/posts.js'
 import { catalogFromController, catalogFromLlm, resolveCreatePermission, DANGER_PERMISSION_PRESET } from './session-factory.js'
 import { defaultHandoffTask, defaultHandoffTitle } from './commands.js'
+import { handoffCardPaths } from '../../core/handoff-card.js'
+
+/**
+ * preset 枚举（C3，2026-11-09）：改读**宿主**的 `agentPresets` 服务，不再硬编码 `['standard','cordis']`。
+ *
+ * 来源顺序（每一步都如实记在 `attempts` 里，页面拿到的是"到底问了谁、谁答的"）：
+ *   ① `ctx.get('agentPresets')` → `list()`（普通方法；`cordis_inspect` 已确认它在宿主侧的方法表里）
+ *   ② `list()` 不可用/抛错 ⇒ 试 `remoteExportList()`（`@Remote` 方法；**宿主侧能不能调必须实测**）
+ *   ③ 都拿不到 ⇒ 落回 `['standard','cordis']`，并在 `notes` 里如实说"宿主没给 preset 目录"
+ *
+ * 输出形状统一成 `[{id, name, description, broken, isDefault}]`（`AgentPresetRow` 的字段集）：
+ *   · `list()` 返回 `AgentPreset[]`，字段名实测为准（`id` / `name` / `description` / `broken` / `isDefault`）；
+ *   · `remoteExportList()` 返回 `{presets: AgentPresetRow[]}`（`AgentPresetRoster`）。
+ * 拿到的条目一律**做形状归一**：缺 `id` 的条目直接丢（绝不用 name 冒充 id —— 那会导致
+ * 面板里选的东西提交上去是错的）。
+ */
+async function readPresets(ctx) {
+  const attempts = []
+  const pick = (value) => {
+    const rows = Array.isArray(value) ? value : value && Array.isArray(value.presets) ? value.presets : null
+    if (!rows) return null
+    const out = []
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue
+      const id = textOf(row.id)
+      if (!id) continue
+      out.push({
+        id,
+        name: textOf(row.name) || id,
+        description: textOf(row.description) || '',
+        broken: textOf(row.broken) || null,
+        isDefault: row.isDefault === true,
+      })
+    }
+    return out.length ? out : null
+  }
+  const service = (() => {
+    try {
+      return ctx && typeof ctx.get === 'function' ? ctx.get('agentPresets') : ctx && ctx.agentPresets
+    } catch (error) {
+      attempts.push({ source: 'ctx.get(agentPresets)', ok: false, error: messageOf(error) })
+      return null
+    }
+  })()
+  if (!service) {
+    attempts.push({ source: 'ctx.get(agentPresets)', ok: false, error: 'service-unavailable' })
+    return { presets: null, source: 'unavailable', attempts }
+  }
+  for (const source of ['list', 'remoteExportList']) {
+    if (typeof service[source] !== 'function') {
+      attempts.push({ source, ok: false, error: 'not-a-function' })
+      continue
+    }
+    try {
+      const rows = pick(await service[source]())
+      if (rows) {
+        attempts.push({ source, ok: true, count: rows.length })
+        return { presets: rows, source, attempts }
+      }
+      attempts.push({ source, ok: false, error: 'empty-or-unrecognized-shape' })
+    } catch (error) {
+      attempts.push({ source, ok: false, error: messageOf(error) })
+    }
+  }
+  return { presets: null, source: 'unavailable', attempts }
+}
+
+function messageOf(error) {
+  if (!error) return 'unknown-error'
+  if (typeof error === 'string') return error
+  return String(error.message || error.code || error)
+}
 
 const PERMISSION_CHOICES = [
   {
@@ -127,6 +199,19 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
   }
 
   const configuredModel = config.domainSessionModel || null
+  // ── C3（2026-11-09）：preset 枚举改读宿主；拿不到就落回内置两个并如实说。
+  let presetRead = { presets: null, source: 'unavailable', attempts: [] }
+  try {
+    presetRead = await readPresets(ctx)
+  } catch (error) {
+    presetRead = { presets: null, source: 'unavailable', attempts: [{ source: 'readPresets', ok: false, error: messageOf(error) }] }
+  }
+  const FALLBACK_PRESETS = [
+    { id: 'standard', name: 'standard', description: '', broken: null, isDefault: false },
+    { id: 'cordis', name: 'cordis', description: '', broken: null, isDefault: false },
+  ]
+  const presetRows = presetRead.presets || FALLBACK_PRESETS
+  const presetIds = presetRows.map((row) => row.id)
   // G-07：默认权限档**不再**把部署配置的 danger-full-access 预选出来。表单默认值留空（＝跟着
   // 部署配置走），同时把「实际会生效的档」和「为什么」都算出来给页面显示；真正解析仍在
   // create_domain_session 里（resolveCreatePermission），页面不重复实现一份。
@@ -142,8 +227,18 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
     generatedAt: new Date().toISOString(),
     layers,
     defaultLayer: { layer, key },
-    presets: ['standard', 'cordis'],
-    defaultPreset: layer === 'system' ? 'cordis' : 'standard',
+    /**
+     * `presets` 保留**字符串数组**这个老形状（页面与既有测试都按它选值），只是内容来自宿主。
+     * `presetOptions` 是 C3 新增的**结构化那份**（带 name / description / broken / isDefault），
+     * 页面可以只吃它、也可以只吃 `presets`——两份同一个来源，不会分叉。
+     */
+    presets: presetIds,
+    presetOptions: presetRows,
+    presetSource: presetRead.source,
+    presetAttempts: presetRead.attempts,
+    defaultPreset: presetIds.includes(layer === 'system' ? 'cordis' : 'standard')
+      ? (layer === 'system' ? 'cordis' : 'standard')
+      : (presetRows.find((row) => row.isDefault) || presetRows[0] || { id: 'standard' }).id,
     models: {
       source: catalog.source,
       groups: Array.isArray(catalog.groups) ? catalog.groups : [],
@@ -163,7 +258,21 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
         : null,
       model: configuredModel ? `${configuredModel.provider}/${configuredModel.model}` : '',
       title: defaultHandoffTitle(layer, key),
-      task: defaultHandoffTask({ layer, key, cwd }),
+      // ── 2026-11-09（施工清单 1.8.1）：这里**必须传卡路径**，否则 `handoffTaskText` 走"没卡"分支，
+      //    在正文第一行打一句「（交接卡生成失败：unknown-reason）」——**那是假警报**：
+      //    不是生成失败，是调用方压根没传卡路径（实测这份默认 task 永远是回退文案）。
+      //    `handoffCardPaths()` 是纯函数（不落盘、不建目录），所以这里算出来只是"预告位置"；
+      //    真正写卡发生在交接发起时 → 传 `cardWritten:false`，让正文如实说"本卡在发起时生成"，
+      //    而不是让接任者去找一个此刻还不存在的文件。
+      //    `previousSessionId` 也必须传：不传的话回报目标会变成占位符「（上一任会话 id）」。
+      task: defaultHandoffTask({
+        layer,
+        key,
+        cwd,
+        cardPath: handoffCardPaths(stateRoot(config.stateDir), key).md,
+        cardWritten: false,
+        previousSessionId: sessionId,
+      }),
     },
     notes: [
       ...(bookError ? [`账本读不懂（${bookError}）⇒ 层级只能按 cwd 推。`] : []),
@@ -172,6 +281,15 @@ export async function wizardData(ctx, deps, { sessionId, cwd }) {
       ...(dangerousConfigured
         ? [`部署配置里的 ${DANGER_PERMISSION_PRESET} 不会自动采用（安全默认）：要全盘写请在第 4 步显式选择并勾选二次确认。`]
         : []),
+      /* C3：宿主**没给** preset 目录时必须如实说一句。
+         否则页面只显示两个选项，人会以为"本机就这两个 preset"（实际真实宿主机上有 10 个）。
+         假象比缺省更坏——这是本项目反复踩过的那类坑（"绿的假象"）。 */
+      ...(presetRead.presets
+        ? []
+        : [
+            `宿主没有给出 preset 目录（${presetRead.attempts.map((row) => `${row.source}:${row.error || 'failed'}`).join('、') || '未尝试'}）` +
+              ' ⇒ 这里只有内置的 standard / cordis 两个可选；要完整列表请在真实宿主上打开（隔离实例的 home 里没有用户 preset 目录）。',
+          ]),
     ],
   }
 }

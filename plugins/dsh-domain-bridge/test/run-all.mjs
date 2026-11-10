@@ -173,6 +173,17 @@ const ALL_SUITES = [
   'l4-contract.test.mjs',
   // L5 验收：假 harness-b 跑通全治理 + **core 相对基线零改动**（git + sha256 两种口径）。
   'l5-harness-b.test.mjs',
+  // ── 2026-11-09（施工清单：交接投递瘦身 / /spawn / 代操作统一 / 文档规范固化）新增 ──
+  // A1–A5 + B1b + B2：交接卡解析口径（`###` 不截断 / 跳已完成 / 取头取尾防翻转 / schema v2 /
+  // 候选文件池 / 回退文案去假话 / 按层分骨架），含真实 `D:\xiangmu\PROJECT.md` 与构造样本两类。
+  'handoff-card-parse.test.mjs',
+  // G1 + G2：`/initialize` 的项目根判定改查账本绑定表（有歧义不许换尺子、不存在不新建目录），
+  // 以及英文骨架 → 中文骨架（否则交接卡永远 sectionsMissing）。
+  'project-root-binding.test.mjs',
+  // C1 + C2：`/spawn` 三步（校验岗位 → 建会话 → 代它认领）与 `/newpost` 别名同结果。
+  'spawn.test.mjs',
+  // D2：代退役后对被释放会话发一条 inject（离线如实报"没送到"、账本照常已改、拒绝路径零写盘）。
+  'proxy-ops.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 

@@ -208,7 +208,18 @@ try {
     // 或意味着把 A 岗职责嫁接到 B 岗的会话上。`handoffPost` 一直拒 `session-busy`，
     // `beginHandoff` 却没查 ⇒ 窗口能开、卡会投出去并唤醒目标、界面显示"交接进行中"，
     // 直到最后 swap 才失败。这属于**业务规则补漏**，不是"为某个宿主开的后门"。
-    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js'])
+    //
+    // `handoff-card.js`（2026-11-09，施工清单 A1→A5 / B1b / B2）：**纯内核逻辑重写**，零宿主依赖：
+    //   A1 `sectionLines` 不再被 `###` 提前截断（子标题后的条目原先静默丢失）；
+    //   A2 取法改成 `readNextSteps` 口径（跳已完成 / 只取顶层 / 缩进子项并入父项 / 判取头取尾）；
+    //   A3 `parseProjectMarkdown` 只增两个字段；A4 schema 升 v2；A5 新增 `collectCandidates`（只读 `fs`）；
+    //   B1b 回退文案去假话；B2 投递正文按层分两套骨架。
+    //   它**不是**"为某个宿主改内核"：`handoff-card.js` 本来就只依赖 `node:fs` / `node:path` /
+    //   `./shared.js`，改的每一行都是"卡里给的内容是废料/假话"这一类**内核语义**，与 dsh 无关；
+    //   CLI 与 harness-b 走同一份卡逻辑，所以这轮改动对三个适配器**同时**生效。
+    //   ⚠️ 这条不放松 C1/C3 的判据：白名单只吃"**为什么这属于内核语义**"这个理由，
+    //   不含任何宿主调用（C6 的 ctx=0 仍然逐行验）。
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true

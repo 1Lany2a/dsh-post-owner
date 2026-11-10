@@ -31,6 +31,12 @@ const eq = (actual, expected, message) => {
 }
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'domain-bridge-init-'))
+// G1 起本模块要**读账本**（项目根的第 2 档＝账本绑定），账本位置由 `stateRoot()` 决定。
+// 本仓硬纪律是「测试绝不许碰真实 `~/.dsh/dsh-domain-bridge`」，所以这里显式把 home 钉到临时目录：
+// run-all 本来就会给每个套件一个临时 home，这一层只是让**单独跑本文件**也同样安全。
+// 断言一条都没改；不这么做，单跑时会读到真机账本，等于测试去碰用户数据。
+const HOME_BEFORE = process.env.DSH_DOMAIN_BRIDGE_HOME
+process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(root, 'home')
 const readBytes = (file) => fs.readFileSync(file)
 const readText = (file) => fs.readFileSync(file, 'utf8')
 const existsOf = (file) => fs.existsSync(file)
@@ -423,6 +429,8 @@ console.log(
     `check 只读 ✓ 补全只建缺失 ✓ 已有内容一字不改 ✓ 回执无损 JSON ✓ 永不抛 ✓`,
 )
 fs.rmSync(root, { recursive: true, force: true })
+if (HOME_BEFORE === undefined) delete process.env.DSH_DOMAIN_BRIDGE_HOME
+else process.env.DSH_DOMAIN_BRIDGE_HOME = HOME_BEFORE
 
 /** 递归列目录下的相对文件（目录不列，只列文件；用于「什么都没多」这类断言）。 */
 function readdirRecursive(dir) {

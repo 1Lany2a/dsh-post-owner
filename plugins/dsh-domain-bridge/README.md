@@ -1,6 +1,6 @@
 # dsh-post-owner
 
-**岗位治理插件（1.0.0）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里注册 11 个工具、9 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
+**岗位治理插件（1.0.0）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里注册 11 个工具、10 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
 
 > 一句话：**岗位（post）是实体，会话只是「谁现在占着它」；`state/posts.json` 是唯一真值，其它都是派生视图。**
 
@@ -100,8 +100,8 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完�
 
 ## 斜杠命令
 
-`lib/adapters/dsh/commands.js` 注册 9 条命令。命令体**只做编排**：转调同一份工具/原语实现，没有第二套逻辑。
-九条都是**正常入口**，没有主次、也没有"过时"标签——回执里不会出现任何废弃横幅。
+`lib/adapters/dsh/commands.js` 注册 10 条命令。命令体**只做编排**：转调同一份工具/原语实现，没有第二套逻辑。
+十条都是**正常入口**，没有主次、也没有"过时"标签——回执里不会出现任何废弃横幅。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -109,7 +109,8 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完�
 | `/initialize [check]` | 生成 / 补全项目骨架（`PROJECT.md`、`KNOWLEDGE.md`、日志与提案目录等）——**只补缺失、绝不覆盖**；带 `check` 只报告、不写盘 |
 | `/handoff [...]` | 交接编排：先试岗位层（换人走 `handoff` 原语），再走建会话 + 投交接卡 |
 | `/post` | 开一个空岗 |
-| `/newpost` | 为一个空岗**新建会话**（建完由新会话自己 `claim`，建会话不记账） |
+| `/spawn` | 为一个空岗**新建会话并代它认领**（三步：校验岗位 → 建会话 → `claim({targetSessionId})`；第 ③ 步失败会保留会话并明写"没给出去"） |
+| `/newpost` | **`/spawn` 的别名**（保留旧名，同一份实现）：为一个空岗新建会话并代它认领 |
 | `/unpost` | 终结一个空岗（走 `terminate` 原语，写墓碑） |
 | `/release` | 交出一个岗位（会话继续） |
 | `/retire` | 结束本会话任职：交出全部岗位 + 写退役判据 |
@@ -240,7 +241,7 @@ state/                       运行期数据，默认不随包发布
 1. `/initialize` **只补缺失、绝不覆盖**已有内容；带 `check` 时只报告、一个字节都不写。
 2. 旧账 **尚未剥离**：`domains.json` / `registry.json` 在部分命令里仍被读（`/register`、`/retire`、`/handoff` 的身份摘要与目标解析走 `declarations` / `registrations`），`/deretire` 仍会顺手写一条旧账墓碑。真值已经是 `posts.json`，这些读只是过渡期兼容。**`/newpost` 已改读 `posts.json`**（1.0：判据必须落在唯一真值上），所以全新安装没有旧账也能用它。
 3. `/handoff target=new`（以及 `target=<会话id>`）在 1.0 里**明确拒绝**：换届接线未完成，回执写清「不会改身份」——宁可说不做，也不假绿。
-4. 工具面是 11 个，**斜杠命令面仍是 9 条**：`board` 只有工具入口，没有 `/board`；`withdraw_domain_message` / `list_domain_queue` 随「暂停」一起下线，1.0 没有替代品。
+4. 工具面是 11 个，**斜杠命令面是 10 条**（2026-11-09 新增 `/spawn`，`/newpost` 留作别名）：`board` 只有工具入口，没有 `/board`；`withdraw_domain_message` / `list_domain_queue` 随「暂停」一起下线，1.0 没有替代品。
 5. **GUI 工作台（`space/`）不在发布包里**：`/api/<plugin>/hub` 等静态路由仍会注册，但 `space/` 没列进 `files`，从 npm 装出来的副本上那几条路由会 404。工作台由独立仓库维护，岗位治理主线与五条原语不依赖它。
 6. `package.json` 的 `name` 是 `dsh-post-owner`，而**数据目录名仍是 `dsh-domain-bridge`**（`shared.js` 的 `PLUGIN`）：这是刻意保留的兼容，改它等于搬家，会让已有账本"消失"。换数据目录属于安装期动作。
 7. **GUI 半（`lib/client.js`）可能运行在 `blob:dsh-app:` 文档里**：在这种文档中，相对 URL 会在**解析阶段**直接抛 `Failed to parse URL`（不是 404）。所有地址必须用 `location.origin` 拼成绝对地址——现有代码已经是这么写的，改它时别退回相对路径。

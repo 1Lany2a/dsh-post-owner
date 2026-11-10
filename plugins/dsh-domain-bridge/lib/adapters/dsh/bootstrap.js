@@ -23,7 +23,9 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { configuredSystemRoot } from '../../core/shared.js'
+import { configuredSystemRoot, stateRoot } from '../../core/shared.js'
+import { readBook } from '../../core/posts.js'
+import { CWD_FALLBACK_REASONS, resolveProject } from '../../core/project-resolver.js'
 
 /** .gitignore 的标准条目（逐字照抄 init-project.ps1 的 $StandardEntries，不改一字）。 */
 export const STANDARD_GITIGNORE_ENTRIES = ['logs/', 'projectlog/', '.main-writer-flag', '*.tmp', '*.bak*']
@@ -53,19 +55,253 @@ export function resolveRoot(value) {
   }
 }
 
-/** 项目层根：显式 projectRoot > 体系根下的项目名（小写目录名）> 本会话 cwd。 */
-export function resolveProjectRoot({ projectRoot, systemRoot, project, cwd } = {}) {
+/**
+ * 账本读完才知道"这个目录属于哪个项目"。这里**必须过 `stateRoot()`**（与其余状态文件同一口径）：
+ * 部署配置通常不写 `stateDir`，默认值由它解析；直接拿 `config.stateDir` 会得到"stateDir 未配置" ⇒
+ * 绑定永远不生效，而单测（直接喂真实目录）全绿 —— 这是已经踩过的静默失败。
+ */
+function readBookSafe(stateDir) {
+  const dir = stateRoot(stateDir)
+  try {
+    const read = readBook(dir)
+    if (read && read.ok === true) {
+      // 文件不存在时 readBook 回 `{ok:true, book:null}` ⇒ "还没有声明"，允许退回 cwd。
+      return { book: read.book ?? null, error: null }
+    }
+    const code = String((read && read.code) || 'LEDGER_CORRUPTED')
+    const detail = String((read && read.error) || code)
+    return { book: null, error: `${code}: ${detail}` }
+  } catch (error) {
+    return { book: null, error: `LEDGER_CORRUPTED: ${messageOf(error)}` }
+  }
+}
+
+/** 恰好出现一次的项目名（账本 `projects` 段）；拿不到 / 重名 ⇒ null（重名不猜）。 */
+function projectByDeclaredName(book, name) {
+  const clean = String(name ?? '').trim()
+  if (!clean || !book || typeof book !== 'object') return null
+  const projects = book.projects && typeof book.projects === 'object' ? book.projects : {}
+  const hits = Object.values(projects).filter((project) => String(project?.name ?? '').trim() === clean)
+  return hits.length === 1 ? hits[0] : null
+}
+
+/** 某个项目当前**未解绑**的绑定（附绝对化路径；同一目录的多条只留第一条）。 */
+function activeBindingsOfProject(book, projectId) {
+  const bindings = book && book.bindings && typeof book.bindings === 'object' ? book.bindings : {}
+  const rows = []
+  for (const binding of Object.values(bindings)) {
+    if (!binding || typeof binding !== 'object') continue
+    if (String(binding.projectId ?? '').trim() !== projectId) continue
+    if (String(binding.removedAt ?? '').trim()) continue
+    const abs = resolveRoot(binding.path)
+    if (!abs || rows.some((row) => row.abs === abs)) continue
+    rows.push({ binding, abs })
+  }
+  return rows
+}
+
+/**
+ * "**没有声明 / 谈不上声明**"的白名单：只有这几种 reason 允许往下退
+ * （与 `project-resolver.js` 的 `CWD_FALLBACK_REASONS` 同一套口径，外加两个"连路径都没有"的：
+ * `no-project`（cwd 拿不到，resolver 的既有字面量）与 `no-cwd`（本模块不调 resolver 时的占位）。
+ * 其余一律视为"**有声明但读不懂**" ⇒ 拒绝解析，绝不换尺子。
+ */
+const NO_DECLARATION_REASONS = new Set([...CWD_FALLBACK_REASONS, 'no-project', 'no-cwd'])
+
+/**
+ * 项目层根（**四档**）。返回值是**回执形状**（本模块永不抛）：拿不到根时 `ok:false` + `source` + `error`，
+ * 调用方原样报出去，不许自己再猜一次。
+ *
+ *   1. `explicit-project-root` —— 显式 `projectRoot`（测试 / 脚本；也是命令层解析好 cwd 后传进来的那条）。
+ *   2. `binding` —— **账本绑定**。两种命中：
+ *        a. 这个 cwd 被某条未解绑的绑定覆盖（最长祖先匹配）⇒ 用它自己的 `binding.path`（那**就是**项目根目录，
+ *           不再拿 systemRoot 拼一次：绑定是主人写下的声明，拼一次等于"声明说的不算"）。
+ *        b. cwd 没被覆盖、但调用方给了项目名（`config.project`）、账本里恰好一个同名项目、且它恰好一条
+ *           未解绑绑定 ⇒ 用那条绑定的目录。这档专治"会话开在父目录、项目在子目录"（`D:\study` vs
+ *           `D:\study\cpp-learning`）：**不按目录名猜，按账本声明走**。
+ *   3. `system-root-project-dir` —— `<systemRoot>/<project>`，**只有该目录已存在且是目录**时才用。
+ *      不存在**绝不新建**：那是"凭名字造一个项目根"，正是今天建错位置的来源。
+ *   4. `cwd` —— 本会话 cwd（最终兜底，今天的行为逐字保留：后面 `runInitialize` 该建目录还是会建）。
+ *
+ * 拒绝（`ok:false`，不给 root）的三种情形，全都出自"有歧义不许换尺子"：
+ *   · `project-binding-unresolved` —— 账本存在却读不懂 / 绑定冲突 / 绑定点向坏项目；
+ *   · `project-dir-missing` —— 点名了项目、`<systemRoot>/<project>` 却不存在（不新建、也不悄悄换到 cwd）；
+ *   · `project-path-ambiguous` —— 账本里同名项目有多条绑定目录（说不清是哪一个）。
+ *   · `no-project-root` —— 四档都没有值（沿用既有字面量，既有用例钉着）。
+ *
+ * @param {object} input `{ projectRoot?, systemRoot?, project?, cwd?, stateDir?, book?, bookError? }`
+ *   `book` / `bookError` 只给测试与脚本用：给了就不读盘（与 `resolveProject(book, cwd, {bookError})` 同一语义）。
+ *   旧调用方一个字段都不传也不受影响：`projectRoot` 优先、拿不到就退 `cwd`，返回值形状多出来的字段没人读也不炸。
+ */
+export function resolveProjectRootDetail({
+  projectRoot,
+  systemRoot,
+  project,
+  cwd,
+  stateDir,
+  book,
+  bookError,
+} = {}) {
+  const base = {
+    ok: false,
+    root: '',
+    source: 'no-project-root',
+    project: null,
+    projectId: null,
+    binding: null,
+    reconciliation: null,
+    bookError: null,
+    error: 'project-root-unknown',
+  }
+
+  // ── 1. 显式 projectRoot：不查账本、不校验存在性（测试 / 脚本要能指向任意目录）。
   const explicit = resolveRoot(projectRoot)
-  if (explicit) return explicit
-  const name = String(project ?? '').trim()
-  if (name && systemRoot) {
-    try {
-      return path.resolve(systemRoot, name)
-    } catch {
-      /* fall through to cwd */
+  if (explicit) {
+    return { ...base, ok: true, root: explicit, source: 'explicit-project-root', error: null }
+  }
+
+  const selfCwd = resolveRoot(cwd)
+  const declared = String(project ?? '').trim()
+
+  // ── 2. 账本绑定。读账本本身也可能失败，所以分三种：读不到（当"还没有声明"）、读不懂（拒绝）、读得出。
+  const ledgerGiven = book !== undefined
+  const ledger = ledgerGiven
+    ? { book: book ?? null, error: String(bookError ?? '').trim() || null }
+    : readBookSafe(stateDir)
+  // 复用 `resolveProject()` 的判定（它就是"绑定优先 / cwd 兜底 / 有歧义不许换尺子"的唯一实现）。
+  // 为什么不是直接用 `resolveProjectForState(stateDir, cwd)`：第 2b 档（"点名了项目名 ⇒ 去账本里找它的
+  // 绑定目录"）**需要账本本身**（`projects` / `bindings` 两段），而那个入口只回解析结果、不回 book。
+  // 所以这里先自己 `readBook`（同样过 `stateRoot()`、同样把读不懂折成 `bookError`），再交给
+  // `resolveProject(book, cwd, {bookError})` —— 判定逻辑仍然只有那一份，没有第二套口径。
+  //
+  // ⚠️ 没有 cwd 时**不调**它：`resolveProject(book, '')` 对空路径只能回 `invalid-path`，
+  // 那说的是"这个路径没法规范化"，不是"账本有声明但读不懂"。拿它当后者会让
+  // "本会话根本没有 cwd"被误报成"账本坏了"（既有用例 11 钉着这条）。
+  const resolution = selfCwd
+    ? resolveProject(ledger.book, selfCwd, ledger.error ? { bookError: ledger.error } : {})
+    : {
+        ok: false,
+        project: null,
+        projectId: null,
+        source: 'unresolved',
+        reason: 'no-cwd',
+        binding: null,
+        reconcile: null,
+        bookError: ledger.error,
+      }
+  const reconciliation = resolution.reconcile || null
+
+  const refused = (source, error) => ({
+    ...base,
+    source,
+    error,
+    project: resolution.project ?? null,
+    projectId: resolution.projectId ?? null,
+    binding: resolution.binding ?? null,
+    reconciliation,
+    bookError: resolution.bookError ?? null,
+  })
+
+  // 2a. cwd 被绑定覆盖 ⇒ 绑定的那个目录就是项目根。
+  if (resolution.ok === true && resolution.source === 'binding') {
+    const boundPath = resolveRoot(resolution.binding && resolution.binding.path)
+    if (boundPath) {
+      return {
+        ...base,
+        ok: true,
+        root: boundPath,
+        source: 'binding',
+        project: resolution.project ?? null,
+        projectId: resolution.projectId ?? null,
+        binding: resolution.binding ?? null,
+        reconciliation,
+        bookError: resolution.bookError ?? null,
+        error: null,
+      }
+    }
+    // 命中绑定但路径取不出来（条目损坏）：说得清就拒绝，别拿 cwd 顶上。
+    return refused('project-binding-unresolved', `binding-path-unreadable: 命中绑定 ${String((resolution.binding && resolution.binding.bindingId) || '')}，但它的 path 取不出来（条目损坏）`)
+  }
+
+  // 2c（先判）：**有声明但读不懂** ⇒ 拒绝，第三、四档一步都不许走。
+  //     判据用"白名单之外"（而不是列举坏 reason）：`project-resolver` 以后新增任何拒绝理由，
+  //     这里都会自动跟着拒绝 —— 反过来（列举坏理由）会让新理由静默变成"可以兜底"。
+  if (resolution.ok === false && resolution.source === 'unresolved' && !NO_DECLARATION_REASONS.has(String(resolution.reason ?? ''))) {
+    return refused('project-binding-unresolved', `${resolution.reason}: ${resolution.bookError || resolution.reason}`)
+  }
+
+  // 2b. cwd 没被覆盖，但调用方点名了项目 ⇒ 先问账本"这个项目的目录在哪"，别拿 systemRoot 拼。
+  if (declared) {
+    const known = projectByDeclaredName(ledger.book, declared)
+    if (known) {
+      const rows = activeBindingsOfProject(ledger.book, known.projectId)
+      if (rows.length === 1) {
+        return {
+          ...base,
+          ok: true,
+          root: rows[0].abs,
+          source: 'binding',
+          project: known.name,
+          projectId: known.projectId,
+          binding: rows[0].binding,
+          // 对账：**绑定说 A、目录名说 B** ⇒ 记真差异（与 resolver 的 `agree:false` 同一语义：
+          // 这里的两把尺子不是"绑定 vs 目录名覆盖同一路径"，而是"声明的项目 vs cwd 推出的项目"）。
+          reconciliation: {
+            agree: reconciliation && reconciliation.cwdProject ? reconciliation.cwdProject === known.name : false,
+            bindingProject: known.name,
+            cwdProject: (reconciliation && reconciliation.cwdProject) || null,
+            detail: `账本里 ${known.name} 绑在 ${rows[0].abs}，而 cwd 推出来的项目是 ${(reconciliation && reconciliation.cwdProject) || '（推不出）'} ⇒ 以绑定为准`,
+          },
+          bookError: resolution.bookError ?? null,
+          error: null,
+        }
+      }
+      if (rows.length > 1) {
+        return {
+          ...refused('project-path-ambiguous', `项目 ${known.name} 有 ${rows.length} 条绑定目录（${rows.map((row) => row.abs).join('、')}）⇒ 说不清该用哪一个`),
+          binding: null,
+          project: known.name,
+          projectId: known.projectId,
+        }
+      }
+      // 项目在账本里但没有任何目录（纯账本项目是合法状态）⇒ 落到第 3 档。
     }
   }
-  return resolveRoot(cwd)
+
+  // ── 3. `<systemRoot>/<project>`：**只有目录已存在才采用**；不存在不许新建，也不悄悄改用 cwd 顶上
+  //      —— "说了是哪个项目"之后换一把尺子，就是 G1 最想消灭的那类静默错位。
+  if (declared && systemRoot) {
+    const candidate = (() => {
+      try {
+        return path.resolve(systemRoot, declared)
+      } catch {
+        return ''
+      }
+    })()
+    if (candidate) {
+      if (exists(candidate) && isDirectory(candidate)) {
+        return { ...base, ok: true, root: candidate, source: 'system-root-project-dir', project: declared, reconciliation, bookError: resolution.bookError ?? null, error: null }
+      }
+      if (exists(candidate)) {
+        return refused('project-dir-missing', `${candidate} 存在但不是目录 ⇒ 不能当项目根`)
+      }
+      return refused('project-dir-missing', `${candidate} 不存在；按纪律不新建目录，请显式传 projectRoot 或先把目录建好`)
+    }
+  }
+
+  // ── 4. cwd：最终兜底（今天的行为逐字保留；"不存在就 mkdir"留给 runInitialize，不是这里的事）。
+  if (selfCwd) {
+    return { ...base, ok: true, root: selfCwd, source: 'cwd', project: resolution.project ?? null, reconciliation, bookError: resolution.bookError ?? null, error: null }
+  }
+  return base
+}
+
+/**
+ * 兼容壳：**签名与返回值都不变**（老调用方拿到的还是"路径字符串，拿不到就 ''"）。
+ * 新代码要 `source` / `binding` / `error` 这些事实时用 `resolveProjectRootDetail`。
+ */
+export function resolveProjectRoot(options = {}) {
+  return resolveProjectRootDetail(options).root
 }
 
 /**
@@ -120,9 +356,19 @@ function writeText(file, text) {
   fs.writeFileSync(file, text, { encoding: 'utf8' })
 }
 
-/** 逐字照抄 init-project.ps1 的骨架正文（模板缺失时的兜底；用了就标「需人工」）。 */
+/**
+ * 模板缺失时的最小骨架（用了就标「需人工」）。
+ *
+ * ⚠️ 章节名**必须与 `lib/core/handoff-card.js` 的解析口径对齐**：那边写死认 `## 当前状态` / `## 下一步`
+ * （`STATUS_HEADING` / `NEXT_HEADING`）。早先这里是英文 `## Current State` / `## Next Steps`，而
+ * `templates\` 里的 6 个候选模板一个都不存在 ⇒ 新建项目**永远**落到这份骨架 ⇒ 交接卡**永远**
+ * `sectionsMissing:['当前状态','下一步']`（卡能用，但两段事实全空）。这不是格式偏好，是「换了名，
+ * 另一个模块就再也读不到」的兼容问题，所以中文标题是契约的一部分，不是排版。
+ *
+ * 两个 `- （…）` 占位条目是**故意的**：骨架本来就要给人一条起手项，解析后就是一条待办。
+ */
 function projectSkeleton(name) {
-  return `# ${name}\n\n> Project status doc. Only the main session writes this file (唯一写者规则).\n\n## Current State\n\n(empty — fill in as project progresses)\n\n## Recent Changes\n\n(empty)\n\n## Next Steps\n\n(empty)\n\n## Known Pitfalls\n\n(empty)\n`
+  return `# ${name}\n\n> 唯一写者：本项目主会话。\n\n## 当前状态\n\n- （做到哪了、卡在哪；一条一行）\n\n## 下一步\n\n- （接下来做什么）\n\n## 已知坑\n`
 }
 
 function knowledgeSkeleton(name) {
@@ -331,7 +577,7 @@ function inspectSystem(systemRoot) {
 }
 
 /** 三栏回执的单一构造点：保证「已存在 / 已创建 / 需人工」与 hint 同步，格式永远一致。 */
-function receipt({ check, projectRoot, project, systemRoot, templatesDir, projectEntries, system, source, error }) {
+function receipt({ check, projectRoot, project, systemRoot, templatesDir, projectEntries, system, source, error, resolution }) {
   const existed = summarize(projectEntries.filter((entry) => entry.status === 'exists'))
   const created = summarize(projectEntries.filter((entry) => entry.status === 'created' || entry.status === 'appended'))
   const manual = summarize(projectEntries.filter((entry) => entry.status === 'manual' || entry.status === 'would-append'))
@@ -345,7 +591,14 @@ function receipt({ check, projectRoot, project, systemRoot, templatesDir, projec
         : `检查结果：缺 ${wouldCreate.length} 项，补全档（不带 check）会建这些；**本次只读、一个字节都没写**。`,
     )
   } else if (error) {
-    lines.push('这次没能开工：拿不到可用的项目根目录（本会话 cwd 拿不到，也没传 projectRoot）。')
+    // 拿不到根有两种：四档都没有值（`no-project-root`），和**有声明但读不懂 / 点名的项目目录不存在**
+    // （G1 的拒绝路径）。两者的处理人都要看得出区别，所以后一种把 error 原文说出来。
+    const refusedHere = resolution && resolution.source !== 'no-project-root'
+    lines.push(
+      refusedHere
+        ? `这次没能开工：${error}（**没有退回 cwd**——有声明但读不懂时不换尺子）。`
+        : '这次没能开工：拿不到可用的项目根目录（本会话 cwd 拿不到，也没传 projectRoot）。',
+    )
   } else if (created.length === 0) {
     lines.push('检查并补全完毕：没有缺项，**已有文件一个字节都没改**。')
   } else {
@@ -365,9 +618,11 @@ function receipt({ check, projectRoot, project, systemRoot, templatesDir, projec
   // 早先 `lines.join('')` 的写法让同一条信息在回执里出现两次）。
   const nextStep = check
     ? '确认无误就再跑 `/initialize`（不带 check）执行补全。'
-    : manual.length > 0
-      ? '先补「需人工」栏里的内容。'
-      : '骨架已齐。'
+    : error && resolution && resolution.source !== 'no-project-root'
+      ? '按回执里的原因先修（账本 / 目录 / 绑定），别指望它自己退回别的目录。'
+      : manual.length > 0
+        ? '先补「需人工」栏里的内容。'
+        : '骨架已齐。'
   const systemStep = !system?.ok
     ? system?.exists
       ? `体系层缺 ${(system.missing || []).join('、')}（体系层只检查、不创建）。`
@@ -388,6 +643,9 @@ function receipt({ check, projectRoot, project, systemRoot, templatesDir, projec
     systemRoot: systemRoot || null,
     templatesDir: templatesDir || null,
     source: source ?? null,
+    // G1 的解析事实（哪一档命中的、绑定是哪条、有没有账本错误）。既有字段一个都没动，
+    // 只是多给一段只读信息：人工核对"为什么落在这个目录"时全靠它。
+    resolution: resolution ?? null,
     existed,
     created,
     manual,
@@ -442,26 +700,43 @@ export async function runInitialize(args, exec, config = {}) {
     }
   })()
 
+  /**
+   * 命令层传的是 `runInitialize({ projectRoot: cwd, cwd })` —— 那个 `projectRoot` 只是"这里的 cwd 就是它"，
+   * 不是"主人显式指定了项目根"。两者相等时按 cwd 处理，否则档 1 永远命中：
+   * G1 的绑定档（账本声明把 cwd 指向子目录）就再也进不去了，而"建错位置"正是这条要修的病。
+   * 只在不相等（真正显式指定，测试 / 脚本）时才承认它是档 1；一个人都不传更不会命中。
+   */
+  const explicitRootArg = resolveRoot(args?.projectRoot)
+  const cwdArg = resolveRoot(args?.cwd) || resolveRoot(exec?.cwd)
+  const explicitRoot = explicitRootArg && cwdArg && explicitRootArg === cwdArg ? '' : explicitRootArg
+
   try {
-    const projectRoot = resolveProjectRoot({
-      projectRoot: args?.projectRoot,
+    // G1：项目根走**四档**解析（显式 > 账本绑定 > `<systemRoot>/<项目>`（仅已存在）> cwd）。
+    // `stateDir` 必须接进来：账本的默认位置由 `stateRoot()` 解析，部署配置通常不写这个键。
+    const resolved = resolveProjectRootDetail({
+      projectRoot: explicitRoot,
       systemRoot,
       project: config?.project,
       cwd: selfCwd,
+      stateDir: config?.stateDir,
     })
+    const projectRoot = resolved.root
     const system = inspectSystem(systemRoot)
 
-    if (!projectRoot) {
+    // 拒绝解析（有声明但读不懂 / 点名的项目目录不存在 / 同名项目多条绑定目录）：如实回报，
+    // **不退回 cwd**（第三道保险）。清单仍给三栏形状，理由是那段 error 原文。
+    if (!resolved.ok) {
       return receipt({
         check,
         projectRoot: null,
-        project: null,
+        project: resolved.project ?? null,
         systemRoot,
         templatesDir,
-        projectEntries: placeholderInventory(),
+        projectEntries: placeholderInventory().map((entry) => ({ ...entry, statusNote: resolved.error || entry.statusNote })),
         system,
-        source: 'no-project-root',
-        error: 'project-root-unknown',
+        source: resolved.source || 'no-project-root',
+        error: resolved.error || 'project-root-unknown',
+        resolution: resolved,
       })
     }
 
@@ -483,6 +758,7 @@ export async function runInitialize(args, exec, config = {}) {
         system,
         source: 'project-root-not-a-directory',
         error: 'project-root-not-a-directory',
+        resolution: resolved,
       })
     }
 
@@ -491,7 +767,7 @@ export async function runInitialize(args, exec, config = {}) {
         const entries = inventory
           .concat([{ path: '.gitignore', kind: 'file', note: 'git 忽略清单' }])
           .map((entry) => ({ ...entry, status: 'missing', statusNote: '项目根还不存在，补全档会先建它' }))
-        return receipt({ check, projectRoot, project: name, systemRoot, templatesDir, projectEntries: entries, system, source: 'ready' })
+        return receipt({ check, projectRoot, project: name, systemRoot, templatesDir, projectEntries: entries, system, source: 'ready', resolution: resolved })
       }
       try {
         fs.mkdirSync(projectRoot, { recursive: true })
@@ -525,6 +801,7 @@ export async function runInitialize(args, exec, config = {}) {
       projectEntries: plans,
       system,
       source: 'ready',
+      resolution: resolved,
     })
   } catch (error) {
     // 永不抛：任何意外都折成一条 ok:false 的三栏回执。

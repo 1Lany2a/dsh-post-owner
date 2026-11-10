@@ -201,5 +201,58 @@ const routeOf = (name) => routes.find((route) => route.path.endsWith(name === 'h
   ok(true, 'disposer 可调用且不抛')
 }
 
+// 8. `hub.html` 的**跨 <script> 作用域**：`HUB_MSG_SOURCE` 必须在「用到它的那个块」的**顶层**声明
+//
+// 2026-11-09（隔离实例实测抓到的真缺陷）：这个常量原先只声明在**第三个** `<script>` 块 IIFE 内部，
+// 而「认领面板要会话列表」那段代码在**第二个**块顶层 ⇒ 引用它抛 `ReferenceError`，
+// 又被 `try {} catch {}` 吞掉 ⇒ **`list-sessions` 这条消息从来没发出去**，界面上永远显示
+// 「会话列表还没拿到」。这条断言就是钉这个坑：只看"字符串存在"是不够的（它存在，但在别人的作用域里）。
+{
+  const page = fs.readFileSync(path.join(packageSpaceDir(), 'hub.html'), 'utf8')
+  // 按 `<script>` / `</script>` 切块（不数行号，避免 off-by-one）
+  const blocks = []
+  const lower = page.toLowerCase()
+  let at = 0
+  while (true) {
+    const open = lower.indexOf('<script', at)
+    if (open < 0) break
+    const gt = page.indexOf('>', open)
+    const close = lower.indexOf('</script>', gt + 1)
+    if (close < 0) break
+    blocks.push(page.slice(gt + 1, close))
+    at = close + 9
+  }
+  ok(blocks.length >= 3, `hub.html 应至少有 3 个 script 块（实际 ${blocks.length}）`)
+
+  // 找「发送 list-sessions」的那一行，并往回找到它所在的块
+  const sender = blocks.findIndex((b) => b.includes("type: 'list-sessions'"))
+  ok(sender >= 0, '必须有一个块负责发 list-sessions（否则「现有会话认领」永远列不出人）')
+  const senderBody = blocks[sender]
+
+  // 判据：该块**自己**必须有一份 `HUB_MSG_SOURCE` 的顶层声明。
+  // 「顶层」= 行首没有缩进（块内的函数/IIFE 里的 const 一定带缩进；这里用最朴素的机械判据，
+  //  因为它比"解析 AST 再判作用域链"更不容易假绿）。
+  const topLevelDecl = /^(?:const|let|var)\s+HUB_MSG_SOURCE\s*=\s*['"]([^'"]+)['"]/m.exec(
+    senderBody
+      .split('\n')
+      .filter((line) => !/^\s/.test(line)) // 只有顶格行参与
+      .join('\n'),
+  )
+  ok(!!topLevelDecl, `发送 list-sessions 的那个块（第 ${sender + 1} 个）必须在**顶层**声明 HUB_MSG_SOURCE`)
+
+  // 所有声明处的字面量必须一致（以前没人钉 ⇒ 挪动时只改一处就会静默失效）
+  const all = blocks
+    .map((b) => /const HUB_MSG_SOURCE\s*=\s*['"]([^'"]+)['"]/.exec(b))
+    .filter(Boolean)
+    .map((m) => m[1])
+  ok(all.length >= 1, '至少要有一处 HUB_MSG_SOURCE 声明')
+  ok(all.every((v) => v === all[0]), `各处 HUB_MSG_SOURCE 字面量必须一致（实际 ${JSON.stringify(all)}）`)
+  ok(all[0] === 'dsh-domain-bridge-hub', `HUB_MSG_SOURCE 的字面量必须与 client.js 认的那个一致（实际 ${all[0]}）`)
+
+  // 反向钉子：client.js 认的就是这个值（两边任意一边改了，这条会红）
+  const client = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  ok(client.includes("data.source !== 'dsh-domain-bridge-hub'"), 'client.js 必须以 dsh-domain-bridge-hub 认来源')
+}
+
 console.log(`[hub] 用例 ${passed} 条全部通过`)
 fs.rmSync(root, { recursive: true, force: true })

@@ -79,19 +79,128 @@ kase('T2', 'lib 全树：`send_to_domain` 一个字都不许再出现', () => {
 })
 
 kase('T3', '页脚与交接卡这类"收信方照做"的文本，必须指向新工具名', () => {
+  /* ⚠️ 2026-11-09 实测不符（施工清单 F1 第 1 条）：清单写"把 `client.js` 加进 T3 targets（T3 断言是
+     '必须含 send、不含 `send_to_domain`'）"，但**B1 之后 `client.js` 一个 `send` 都不提**——
+     它原先唯一那句带 `send` 的文本正是被删掉的那份本地拼文案（「用 `send target=…` 回报三行」）。
+     默认开工任务现在整份来自后端，前端没有理由再提这个工具名。
+     ⇒ 若照清单硬塞进同一个循环，"必须含 send"会红，而把它修绿的唯一办法是**为测试编一句代码**
+     （正是本套件的 T1 要防的事）。所以这里改成：**每个文件带自己的"扫对了文件"锚点**。
+     锚点的作用不变（防止路径算错/扫到空文件时假绿），只是不再假设"这个文件必须提到 send"。 */
   const targets = [
-    path.join(LIB, 'adapters', 'dsh', 'messaging.js'),
-    path.join(LIB, 'core', 'handoff-card.js'),
-    path.join(LIB, 'adapters', 'dsh', 'handoff-notice.js'),
+    { file: path.join(LIB, 'adapters', 'dsh', 'messaging.js'), anchor: NEW },
+    { file: path.join(LIB, 'core', 'handoff-card.js'), anchor: NEW },
+    { file: path.join(LIB, 'adapters', 'dsh', 'handoff-notice.js'), anchor: NEW },
     // 2026-11-06（内核解耦 wave4）：session-factory 已整文件搬进 L3 适配层。
     // 这份清单要跟着走——否则这里红的是「文件搬走了」而不是「文案错了」，假红比漏检更糟。
-    path.join(LIB, 'adapters', 'dsh', 'session-factory.js'),
+    { file: path.join(LIB, 'adapters', 'dsh', 'session-factory.js'), anchor: NEW },
+    // 2026-11-09（施工清单 F1）：browser half 也纳入本清单。
+    // 用 `PREFIX`（`'/api/dsh-domain-bridge'`）当锚点：它是这个文件的第一行常量，
+    // 同时钉住"扫到的确实是浏览器半、不是空文件或别的文件"。
+    { file: path.join(LIB, 'client.js'), anchor: '/api/dsh-domain-bridge' },
   ]
-  for (const file of targets) {
+  for (const { file, anchor } of targets) {
     const text = fs.readFileSync(file, 'utf8')
     assert.ok(!text.includes(OLD), `${path.basename(file)} 里还有旧名`)
-    assert.ok(text.includes(NEW), `${path.basename(file)} 里居然连新名 ${NEW} 都没有——这条检查可能扫错了文件`)
+    assert.ok(
+      text.includes(anchor),
+      `${path.basename(file)} 里居然连锚点 ${anchor} 都没有——这条检查可能扫错了文件`,
+    )
   }
+})
+
+/**
+ * F1 的语义那把尺子（T3b）：**旧工具名**可以靠 T1 全树扫出来，但"这句话是假话"扫不出来。
+ * 2026-11-09（施工清单 1.7）实测分叉：
+ *   · `handoff-card.js` 的 `handoffTaskText()` 说的是真话；
+ *   · `client.js` 的 `buildHandoffTask()` 写「身份不用核对——建会话时已写入注册册」——
+ *     1.0 之后建会话**不记账**，这是会让人按负责人口吻行事的假话；
+ *   · 而 `T3 targets` 里**没有 client.js** ⇒ 那句假话一条测试都没钉。
+ *
+ * ⚠️ 这里**不用** T5/T7/T8/T12 那种"逐行看行首"的注释过滤：那套在**块注释的续行**上会漏——
+ * 续行常常不带 `*`（例如本文件里 `/* 说明…` 之后直接写中文的那一行），于是"注释里的历史叙述"
+ * 会被当成活代码。检测器漏一次，这条断言就变成"永远红"或"永远绿"，两种都是假信号。
+ * 所以本用例自己做**块注释剥离**，并且**先自检检测器**再造真实扫描。
+ */
+const FALSE_CLAIMS = ['建会话时已写入注册册', '身份不用核对']
+
+/**
+ * 剥掉注释，返回"只剩活代码"的文本（**按行**工作，不做全量词法分析）。
+ *
+ * ⚠️ 为什么不用"逐行看行首 `//` `*` `/*`"那套（T5/T7/T8/T12 用的）：那套在**块注释的续行**上会漏——
+ * 续行常常不带 `*`（例如
+ * ```
+ * /* 说明第一行
+ * 旧代码写过「建会话时已写入注册册」        ← 这一行不以 // * / *​/ 开头
+ * *
+ * /
+ * ```
+ * ），于是"注释里的历史叙述"会被当成活代码，断言变成**永远红**。
+ * ⚠️ 为什么也不做完整词法分析（认字符串/正则）：第一版我那么写了，实测在 `client.js`
+ * 的 `replace(/[&<>"']/g, …)` 这种**正则字符类里含引号**的地方必失步（引号被当成字符串开头，
+ * 之后整份文件都被当成"字符串里"，块注释标记全部失效）——结果同样是假红。
+ *
+ * 所以采用**只认注释定界符、不认引号**的行级扫描：JS 里 `/*` `*​/` 出现在字符串/正则内的概率极低，
+ * 而且即便真出现，后果只是"多/少剥掉一小段文本"，不会把**注释里的中文说明**判成活代码。
+ * 自检里专门钉住这两点（块注释续行必须被剥掉；活代码里的句子必须留下）。
+ */
+function stripComments(source) {
+  const out = []
+  let inBlock = false
+  for (const raw of String(source).split('\n')) {
+    let line = raw
+    if (inBlock) {
+      const close = line.indexOf('*/')
+      if (close < 0) {
+        out.push('')
+        continue
+      }
+      inBlock = false
+      line = line.slice(close + 2)
+    }
+    // 行注释：这一行 `//` 之后一律不算活代码（字符串里出现 `//` 只会让这一行被截短，不会误判注释）
+    const lineComment = line.indexOf('//')
+    // 块注释开口
+    let live = lineComment >= 0 ? line.slice(0, lineComment) : line
+    let open = live.indexOf('/*')
+    while (open >= 0) {
+      const head = live.slice(0, open)
+      const rest = live.slice(open + 2)
+      const close = rest.indexOf('*/')
+      if (close < 0) {
+        inBlock = true
+        live = head
+        break
+      }
+      // `/* … */` 全在行内：把中间那段去掉，继续看后面还有没有第二段
+      live = head + rest.slice(close + 2)
+      open = live.indexOf('/*')
+    }
+    out.push(live)
+  }
+  return out.join('\n')
+}
+
+kase('T3b', '`client.js` 的活代码里不许出现「建会话时已写入注册册」「身份不用核对」这类假话', () => {
+  // ── 检测器自检 ①：造一段**块注释续行**（不带 `*`）——这正是逐行过滤会漏、本用例必须抓到的那种形状
+  const probeBlock = stripComments("/* 说明第一行\n旧代码写过「建会话时已写入注册册」\n*/\nconst ok = 1\n")
+  assert.ok(!probeBlock.includes('建会话时已写入注册册'), 'T3b 自检失败：块注释没有被剥掉（检测器会误把注释当活代码）')
+  // ── 自检 ②：造一行**活代码**里的假话，必须留下来被扫到
+  for (const claim of FALSE_CLAIMS) {
+    const probeLive = stripComments(`const t = '这轮只做四件事：${claim}'\n`)
+    assert.ok(probeLive.includes(claim), `T3b 自检失败：检测器认不出活代码里的「${claim}」`)
+  }
+  // ── 检测器自检 ③：`//` 行注释里的句子也必须被剥掉，且不影响后面的活代码
+  assert.ok(!stripComments('// 「建会话时已写入注册册」\nconst x = 1\n').includes('建会话时已写入注册册'))
+  assert.ok(stripComments('const a = 1 // 「建会话时已写入注册册」\nconst b = 2\n').includes('const b = 2'), '行注释只截本行，不能吃掉下一行')
+  // ── 检测器自检 ④：正则字符类里含引号（`client.js` 真实形状）不许让扫描失步
+  const probeRegex = stripComments("const esc = (v) => String(v).replace(/[&<>\"']/g, (ch) => ({}).ch)\n/* 注释说明\n建会话时已写入注册册\n*/\nconst tail = 9\n")
+  assert.ok(probeRegex.includes('const tail = 9'), '正则里的引号不许把后面的活代码吃掉')
+  assert.ok(!probeRegex.includes('建会话时已写入注册册'), '正则之后的多行注释仍要被剥掉')
+
+  // ── 正式扫描
+  const live = stripComments(fs.readFileSync(path.join(LIB, 'client.js'), 'utf8'))
+  const hits = FALSE_CLAIMS.filter((claim) => live.includes(claim))
+  assert.deepEqual(hits, [], `client.js 的活代码里还有假话：${hits.join(' / ')}`)
 })
 
 kase('T4', '审计词表跟得上工具面：WRITE_TOOLS 含 1.0 的写工具，且不再含已下线名字', async () => {
