@@ -2333,6 +2333,10 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         : [];
       return {
         id: p.name, kind: kinds, name: p.name,
+        /* 2026-11-11：卡片对象此前**没有** isSystem 字段（只有 kind 字符串）。slotHtml 要判断
+           "这个槽是不是体系卡的第一个主槽"，靠 kind==='体系' 比较字符串是脆的（改文案就坏），
+           所以把结构化事实摆进来，判据用它。 */
+        isSystem: Boolean(p.isSystem),
         main: mainSess ? so(kinds, p.name, p.isSystem ? (p.system && p.system.key) || '' : '', mainSess, true) : null,
         /* 体系卡的第二个主槽：项目主会话（见上面 projMain）。项目卡恒为 null，不影响原渲染。 */
         projMain,
