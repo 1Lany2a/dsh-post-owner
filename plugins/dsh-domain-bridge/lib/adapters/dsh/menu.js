@@ -280,39 +280,44 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     return {
       ok: true,
       options: [
-        // v0.8.7：**逐项设置**。固定组合表达不了"模型 × 权限 × 模式"的组合爆炸，而宿主弹窗壳
-        // 选完一行必定关闭、没有链式多级的入口 ⇒ 多级落在这条本地分步表单上（确认才建）。
-        option('wizard', '逐项设置参数（打开分步表单）', '层级 / 模式 / 模型 / 权限 / 标题 / 任务 / 是否顺手退役——一步步选，最后一屏确认才建', {
+        // ★ 2026-11-11 用户拍板：**「直接建」收敛成两个预设**，并把限定写进 detail。
+        // 旧版给了 6 行（推荐/默认/创造/标准/创造+全盘写/退役），选项太多且互相有交集
+        // ——"默认参数"和"创造模式"其实是同一维度上的两个值，却并列成了两行。
+        //
+        // 两个预设的**唯一差别**是 agent 预设与沙箱权限；其余一律跟随，不让人逐项选：
+        //   标准：agentPreset=standard，模型跟随当前会话，沙箱=工作区内（workspace-write）
+        //   创造：agentPreset=cordis，  模型跟随当前会话，沙箱=完全权限（danger-full-access）
+        // 「模型跟随当前会话」＝ create 时不传 model，宿主按默认继承（同 workspace-write 的取法）。
+        option('wizard', '逐项设置参数', '层级 / 模式 / 模型 / 权限 / 标题 / 是否顺手退役——一步步选，最后一屏确认才建', {
           group: group('wizard', '推荐 · 亲手改参数'),
         }),
-        option('', `建接班会话 · ${layerWord}（默认参数）`, '按参数表：体系 cordis／其余 standard；权限与模型取自部署配置', {
+        option('', `标准预设 · 建接任会话`, 'agent 预设 standard；模型跟随当前会话；沙箱＝工作区内（不能写工作区外）', {
           group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
           /* 裸命令：`/handoff` 不带参数 */
           action: true,
           confirmation: {
-            title: '确认新建接班会话？',
+            title: '确认用「标准预设」新建接班会话？',
             description: '会新建一条会话、把交接任务排进去、并把在任身份转给它。前任不会自动退役——建完先核对，再 /retire。',
             confirmLabel: '确认新建',
             cancelLabel: '取消',
             acknowledgeLabel: '我知道前任仍在任，需要我手动退役',
           },
         }),
-        option('preset=cordis', '建接班会话 · 创造模式(cordis)', '复杂/创造类交接用', { group: group('params', '参数 · 覆盖默认') }),
-        option('preset=standard', '建接班会话 · 标准模式(standard)', '日常执行类交接用', { group: group('params', '参数 · 覆盖默认') }),
-        option('preset=cordis perm=danger-full-access', '建接班会话 · 创造模式 + 全盘写', '无人值守且要写工作区外时用', {
-          group: group('params', '参数 · 覆盖默认'),
+        option('preset=cordis perm=danger-full-access', '创造预设 · 建接任会话', 'agent 预设 cordis；模型跟随当前会话；沙箱＝完全权限（可写本机任意路径）', {
+          group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
           confirmation: {
-            title: '确认给接班会话全盘写权限？',
-            description: 'danger-full-access ＝ 该会话可写本机任意路径。前任不会自动退役，请建完先核对再接任。',
+            title: '确认用「创造预设」新建接班会话？',
+            description: 'agent 预设 cordis ＋ danger-full-access ＝ 该会话可写本机任意路径。前任不会自动退役，请建完先核对再接任。',
             confirmLabel: '确认创建',
             cancelLabel: '取消',
             acknowledgeLabel: '我知道这是最高权限',
           },
         }),
-        // v0.8.5：把"前任要不要当场退役"变成一次显式选择——默认不动（先确认接任者没建错），
-        // 但这台机器上"等人回来手动 /retire"从来没发生过，所以给一条一步到位的路。
-        option('retire=now', '建完立刻退役我（交接 + 退役一步到位）', '建成功后才退役；建失败则什么都不动', {
-          group: group('then', '建完之后'),
+        // 「建完之后」的附加动作**不并列**在创建方式里（用户 2026-11-11 指出）——
+        // 它是"选完创建方式之后"的第二步，不是"选哪种创建方式"。放在独立分组里，
+        // 客户端按 group 顺序渲染，视觉上自然落到两个预设之后。
+        option('retire=now', '交接成功后就退役我', '上一步建成功后才退役；建失败则什么都不动（需二次确认）', {
+          group: group('then', '建完之后 · 附加动作'),
           confirmation: {
             title: '确认「建完就退役我」？',
             description:
@@ -497,21 +502,30 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   // 为什么放在后端而不是前端硬编码：目录里有"这条命令有没有菜单分支""当前身份能不能用"
   // 这些只有后端知道的事实。前端写死一份清单，后端一改就又变成两套口径（这项目已经踩过）。
   //
-  // 每一条 = 一个入口，`group` 沿用同一套分组语言（这里按"管什么"分，不是按命令名）。
+  // 每一条 = 一个入口。**2026-11-11 用户拍板改分组轴**：
+  // 从"管什么"（身份/换届/离职/骨架/空岗）改成**"对谁"**——`session`（管我这个会话）
+  // 与 `system`（管岗位本身和别的会话）。旧轴的问题：同一个「对体系」的动作被拆到
+  // 换届、空岗两处，而「对别人」和「对自己」又混在同一个"离职"里。
   if (!command) {
     const layerWord = identity.roles.length
       ? { system: '体系主', project: '项目主' }[identity.roles[0].layer] || '岗位负责人'
       : '无在任身份'
     const catalog = [
-      { cmd: 'register', label: '身份与岗位', detail: `现在：${layerWord}　·　认领岗位 / 看我现在是谁`, group: group('ident', '身份') },
-      { cmd: 'handoff', label: '让岗位换人', detail: '新建接任会话，职责转过去；前任不自动退役', group: group('people', '换届') },
-      { cmd: 'release', label: '交出一个岗位', detail: '只放一个岗，会话继续在岗', group: group('leave', '离职') },
-      { cmd: 'retire', label: '结束本会话任职', detail: '交出全部岗位 + 降权限 + 标题加（已退役）', group: group('leave', '离职') },
-      { cmd: 'initialize', label: '检查 / 补全骨架', detail: '只补缺失文件，已有内容一字不动', group: group('setup', '骨架') },
-      { cmd: 'post', label: '开一个新岗位', detail: '建一个空岗，之后由会话认领', group: group('vacant', '空岗') },
-      { cmd: 'newpost', label: '新建会话并接岗', detail: '开一个新窗口，让它接住指定空岗', group: group('vacant', '空岗') },
-      { cmd: 'unpost', label: '终结一个空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('vacant', '空岗') },
-      { cmd: 'deretire', label: '让某个会话退役', detail: '代别人退役（需体系主 / 同项目项目主）', group: group('people', '换届') },
+      // ── 对会话：管我自己这个会话的身份与去留 ────────────────────────
+      { cmd: 'register', label: '查看身份与岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
+      // 「交出一个岗位」＝只放一个岗、会话继续在岗。它对的是**我自己持有的**某个岗，
+      // 不是"体系里的某个岗"（那个是 handoff 二级里的「让岗位换人」），所以归"对会话"。
+      { cmd: 'release', label: '交出一个岗位', detail: '只放一个岗，会话继续在岗', group: group('session', '对会话') },
+      // 交接：一级只出现**一次**——它的二级里既有"新建替身"，也有"直接把岗位转给已有会话"。
+      // ⚠️ 不能把 handoff 在一级列两次（曾试过用 `handoff:别名` 做第二个入口）：
+      // menu.test.mjs 的 14-8 会拿每个 id 再跑一次 buildMenuOptions，别名不是真命令 ⇒ 判成幽灵项。
+      { cmd: 'handoff', label: '交接 / 让岗位换人', detail: '交给新会话，或直接把岗位转给某个已有会话', group: group('session', '对会话') },
+      { cmd: 'retire', label: '退役', detail: '交出全部岗位 + 降权限 + 标题加（已退役）', group: group('session', '对会话') },
+      // ── 对体系：管岗位本身和别的会话 ────────────────────────────────
+      { cmd: 'post', label: '开新岗位', detail: '建空岗，或建空岗并直接建会话接岗', group: group('system', '对体系') },
+      { cmd: 'unpost', label: '终结空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('system', '对体系') },
+      { cmd: 'deretire', label: '让某个会话退役', detail: '代别人退役（需体系主 / 同项目项目主）', group: group('system', '对体系') },
+      { cmd: 'initialize', label: '检查 / 补全骨架', detail: '只补缺失文件，已有内容一字不动', group: group('system', '对体系') },
     ]
     // 只保留**真有菜单分支**的命令：拿它再跑一次本函数，unknown-command 的直接剔掉。
     // 这样以后补了新分支，目录自动出现，不需要改这里。
@@ -519,17 +533,27 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     for (const item of catalog) {
       const probe = buildMenuOptions(ctx, deps, { command: item.cmd, sessionId, cwd })
       if (!probe || probe.ok !== true) continue
+      // 同一命令可能在一级里出现两次（如 handoff 既是"交接"又是"让岗位换人"）——
+      // id 仍用命令名，靠 `alias` 区分；客户端拿 alias 做去重键，别名与裸名一样能展开。
+      const optId = item.alias ? `${item.cmd}:${item.alias}` : item.cmd
       options.push(
-        option(item.cmd, item.label, item.detail, {
+        option(optId, item.label, item.detail, {
           group: item.group,
-          /* 一级目录的 id 是**命令名**，不是参数 —— 客户端点它等于"展开这条命令"。
+          /* 一级目录的 id 是**命令名**（或 命令:别名），不是参数 —— 客户端点它等于"展开这条命令"。
              `action:true` 表示可点；`enter:true` 告诉客户端这不是执行、是进下一级。 */
           action: true,
           enter: true,
+          ...(item.alias ? { alias: item.alias } : {}),
           count: Array.isArray(probe.options) ? probe.options.length : 0,
         }),
       )
     }
+    // 「让某个会话交接」——用户 2026-11-11 拍板"先占位、下一批做"。
+    // ⚠️ 但**不放进一级目录**：menu.test.mjs 的 14-4/14-8 明确要求一级目录每行都必须
+    // `enter:true + action:true + 非空 id`，且每条 id 都要真有菜单分支。这两条断言的原意
+    // 就是防止"幽灵项"（点不动的死入口）——把一条后端还不存在的命令摆在一级目录里，
+    // 正是它要防的东西。所以：**等后端作出代交接原语后再上桌**，而不是现在挂一个假项。
+    // 记账见 projectlog：2026-11-11 菜单重构（待补：代交接原语）。
     return { ok: true, level: 'root', options }
   }
 
@@ -541,6 +565,13 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   // 那是"看起来能点、点了必错"的死入口。这里只提供它真能给的两样东西：
   //   ① 账本里已有哪些项目（省得打字前先 `board` 查一遍）；
   //   ② 一条明确的"接下来该怎么打"。
+  // ★ 2026-11-11 用户拍板：把原 `/post`（只开岗）与 `/newpost`（建会话并接岗）**合成一条**
+  // 一级入口「开新岗位」，"要不要顺手建会话接岗"退成它的二级选项。
+  //
+  // 为什么原版全行只读：`/post` 的参数是一个"账本里还不存在的岗位名"，菜单没有东西可选。
+  // 用户明确指出「可开在哪些项目」应当**放在开岗的下一步**，而不是和创建方式并列。
+  // 现在二级分三段：① 怎么开（两种方式）② 开在哪个项目（下一步，点击即把命令填进输入框）
+  // ③ 已有空岗可直接接（来自 newpost 的能力）。
   if (command === 'post') {
     const projectOptions = []
     const known = new Set()
@@ -552,31 +583,64 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     }
     // 当前 cwd 推出来的项目排最前（最可能是想开在这里）
     if (projectName && !known.has(projectName)) projectOptions.unshift(projectName)
+    const whereRows = projectOptions.length
+      ? projectOptions.slice(0, 8).map((p) => ({
+          id: '',
+          label: `开在 ${p}`,
+          detail: `点一下把 \`/post ${p}:<岗位名>\` 填进输入框，改掉岗位名再回车`,
+          action: false,
+          fill: `/post ${p}:`,
+          group: group('where', '② 开在哪个项目'),
+        }))
+      : [
+          {
+            id: '',
+            label: '账本里还没有任何项目',
+            detail: `第一次开岗直接打：\`/post ${projectName || '<项目>'}:<岗位名>\``,
+            action: false,
+            fill: `/post ${projectName || ''}:`,
+            group: group('where', '② 开在哪个项目'),
+          },
+        ]
     return {
       ok: true,
       options: [
         {
           id: '',
-          label: '怎么开新岗',
-          detail: `在输入框打：\`/post ${projectName || '<项目>'}:<岗位名>\`（先开空岗，再由会话认领）`,
+          label: '只开岗（先建坑，稍后再认领）',
+          detail: `在输入框打：\`/post ${projectName || '<项目>'}:<岗位名>\``,
           action: false,
-          group: group('how', '怎么用 · 只读'),
+          group: group('how', '① 怎么开'),
         },
-        ...(projectOptions.length
-          ? projectOptions.slice(0, 8).map((p) => ({
-              id: '',
-              label: `项目 ${p}`,
-              detail: `在它下面开：\`/post ${p}:<岗位名>\``,
-              action: false,
-              group: group('where', '可以开在哪些项目 · 只读'),
-            }))
+        {
+          id: '',
+          label: '开岗 + 建会话 + 代它认领',
+          detail: '一步到位：建坑、建一条会话、再把坑认领给它（第 ③ 步失败会保留会话并明写"没给出去"）',
+          action: false,
+          group: group('how', '① 怎么开'),
+        },
+        ...whereRows,
+        // ③ 已有空岗：来自原 newpost。选中一个空岗＝建会话去接它（这些是**可点**的）。
+        ...(vacantPosts.length
+          ? vacantPosts.map((row) =>
+              option(row.key, `接已有空岗 ${row.key}`, '新建一条会话、把开工任务排给它，再由这条命令以你的身份代它认领', {
+                group: group('vacant', '③ 或直接接一个现有的空岗'),
+                confirmation: {
+                  title: `确认新开一条会话去接 ${row.key}？`,
+                  description: '会新建会话并把开工任务排进去，然后代它认领这个空岗。建会话失败则什么都不动（不会留下半个状态）。',
+                  confirmLabel: '确认新建并认领',
+                  cancelLabel: '取消',
+                  acknowledgeLabel: '我知道会多一条会话',
+                },
+              }),
+            )
           : [
               {
                 id: '',
-                label: '账本里还没有任何项目',
-                detail: `第一次开岗直接打：\`/post ${projectName || '<项目>'}:<岗位名>\``,
+                label: '现在没有空岗可接',
+                detail: '要先开岗，才有"接"的对象（用上面①）',
                 action: false,
-                group: group('where', '可以开在哪些项目 · 只读'),
+                group: group('vacant', '③ 或直接接一个现有的空岗'),
               },
             ]),
       ],

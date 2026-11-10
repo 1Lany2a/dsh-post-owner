@@ -506,6 +506,8 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
     'demo:free': {}, // 空岗
     'demo:taken': { ownerSessionId: 'session-other0002' },
   })
+  // 账本里真实存在、且**还在用**（未终结）的岗位键。14-15 用它判定"这一行的 id 是不是死入口"。
+  const activeKeys = ['demo:main', 'demo:free', 'demo:taken']
 
   try {
     // ① 一级目录
@@ -561,13 +563,27 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
       if (hint) ok(hint.action === false, `14-12 ${command} 的提示行必须是 action:false（实际 ${hint.action}）`)
     }
 
-    // ④ `/post` 分支：不再 unknown-command，且**全只读**（岗位名还不存在，塞可执行 id 就是死入口）
+    // ④ `/post` 分支：不再 unknown-command。
+    //
+    // ★ 2026-11-11 用户拍板收窄本条 ★
+    // 原断言＝「每一行都必须 action:false 且 id 空」，理由是"菜单给不出岗位名，给个能点的
+    // id 只会点了必错"。这条在「开新岗位」合并后**过时了**：合并后的二级里有「接已有空岗」，
+    // 它用的是账本里**真实存在的岗位 key**（如 demo-project:p3），点了会真成功，不是死入口。
+    // 收窄后的判据仍然守住原意——**凡是"没有真实对象可指"的行，一律不许可点**：
+    //   · id 为空 ⇒ 必须是 action:false（纯说明行）
+    //   · id 非空 ⇒ 必须是账本里真实存在的岗位 key（否则仍是"点了必错"）
     const postMenu = buildMenuOptions(ctx, quickDeps, { command: 'post', sessionId, cwd })
     ok(postMenu.ok === true, '14-13 /post 现在必须有菜单分支（以前 unknown-command）')
     ok(postMenu.options.length > 0, '14-14 /post 至少给一条"怎么用"的说明行')
+    const realKeys = new Set(activeKeys)
+    const deadPostRows = postMenu.options.filter((o) => {
+      const hasId = Boolean(o.id)
+      if (!hasId) return o.action !== false          // 空 id 却可点 ⇒ 死入口
+      return o.action !== true || !realKeys.has(o.id) // 有 id 但不可点、或 id 不是真实岗位 ⇒ 死入口
+    })
     ok(
-      postMenu.options.every((o) => o.action === false && o.id === ''),
-      '14-15 /post 每一行都必须 action:false 且 id 空：菜单给不出岗位名，给个能点的 id 只会点了必错',
+      deadPostRows.length === 0,
+      `14-15 /post 的每一行要么是不可点的说明行，要么指向账本里真实存在的岗位（死入口：${deadPostRows.map((o) => o.id || o.label).join('/') || '无'}）`,
     )
     ok(
       postMenu.options.some((o) => String(o.label).includes('demo')),

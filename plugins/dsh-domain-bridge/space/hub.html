@@ -285,8 +285,19 @@ html[data-pref="auto"] #btnTheme::after{
   transition:background 150ms,border-color 150ms,box-shadow 150ms;
 }
 .slot.is-main{background:var(--slot-main);box-shadow:var(--shadow-slot-main)}
-/* 体系卡的第二个主槽（项目主会话）：与体系主槽同宽并列，间距用 .slots 的 6px，
-   但它是「副槽」——不抢 .is-main 的高亮，只靠【项目主】标签与顺序区分。 */
+/* 体系卡的第一主槽（体系主会话）：2026-11-11 用户拍板「项目主不缩进，而是增强体系主的
+   视觉强度，用来区分」。做法＝在 .is-main 之上再加一档：字号提升 + 左侧体量感 + 更强的
+   立体感。**不用左侧竖色条**（用户明令禁止），靠字号、字重与凹陷/浮起的层次分级。
+   两个槽仍然同宽并列（不缩进）——缩进在窄卡里差别几乎看不见，且会让 DOM 结构变形。 */
+.slot.is-sys-main{
+  background:var(--slot-main);
+  box-shadow:var(--shadow-slot-main),inset 0 1px 0 rgba(255,255,255,.06);
+  border-color:var(--accent-line);
+  padding-top:9px;padding-bottom:8px;
+}
+.slot.is-sys-main .nm{font-size:21px;letter-spacing:-.02em}
+.slot.is-sys-main .kind{color:var(--accent);font-weight:600}
+/* 项目主槽仍是 .is-main（保持同级底色），但与增强后的体系主自然拉开差距 */
 .main-extra{margin-top:6px}
 .slots{display:flex;flex-direction:column;gap:6px}
 .slot-top{display:flex;align-items:center;gap:6px;min-width:0}
@@ -1138,7 +1149,11 @@ function slotHtml(c, s){
   const handoffCls = s.pendingHandoff ? ' is-handoff' : '';
   const handoffTitle = s.pendingHandoff ? ` data-tip="交接进行中：目标 ${esc(handoffTo)}，到 ${esc(handoffAt)} 为止（体系主可撤回）"` : '';
   const handoffTag = s.pendingHandoff ? '<span class="tag tag-handoff">交接中</span>' : '';
-  return `<div class="slot ${s.main ? 'is-main' : ''}${handoffCls}"${handoffTitle} data-sid="${s.sid}" data-domain="${esc(s.domain || '')}" data-state="${s.state}">
+  /* 2026-11-11：体系卡的**第一个**主槽（体系主）多带一个 is-sys-main，用来与紧跟其后的
+     【项目主】副槽拉开视觉层级（用户拍板：项目主不缩进，改增强体系主）。
+     判据同时要 c.isSystem 与 s 是卡片主槽 —— 项目主副槽虽然 main 为 true，但不是 c.main。 */
+  const sysMainCls = (c.isSystem && c.main === s) ? ' is-sys-main' : '';
+  return `<div class="slot ${s.main ? 'is-main' : ''}${sysMainCls}${handoffCls}"${handoffTitle} data-sid="${s.sid}" data-domain="${esc(s.domain || '')}" data-state="${s.state}">
       <div class="slot-top">
         ${s.main ? '<i class="caret" aria-hidden="true"></i>' : (s.ghostCaret ? '<i class="caret" style="visibility:hidden" aria-hidden="true"></i>' : '')}
         <i class="dot ${s.state}"></i>
