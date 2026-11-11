@@ -39,13 +39,25 @@ try {
   // ── B. J6：/adopt 幽灵入口已摘掉
   ok(!text.includes('data-act="adopt"'), 'B1 不再有 /adopt 按钮')
   ok(!text.includes('cmd: `/adopt'), 'B2 不再生成 /adopt 命令')
-  ok(text.includes('接入请用 /register'), 'B3 改为指向 /register 的只读提示')
+  /* 2026-11-11 重构（卡内岗位平权）：未接入项目的提示不再是那句静态文案，
+     改成 `joinHint`＝一条可直接复制的 `/register` 命令。意图没变——
+     不留 `/adopt` 幽灵入口，一律指向 `/register`。 */
+  ok(text.includes('joinHint: `/register'), 'B3 未接入项目仍给出指向 /register 的接入提示（joinHint）')
 
   // ── C. posts[] 消费（T15 第二批核心）
   ok(text.includes('st.posts'), 'C1 mapState 消费 /state.posts')
   ok(text.includes('postsOfProject'), 'C2 按项目归并 posts')
-  ok(text.includes('postState'), 'C3 槽位带 postState（staffed/vacant/terminated）')
-  ok(text.includes('vacant: true'), 'C4 空岗补槽（空岗可见）')
+  /* 2026-11-11 重构：岗位行的三态不再来自旧槽位字段 `postState`，而是账本 `posts[].state`。
+     这里检查**两条真实分支**（空岗补行 / 墓碑补行）同时成立，比原来那句"包含某个词"更硬：
+     只留一个词可能是残留，两条分支都在才说明三态真的接上了。 */
+  ok(
+    text.includes("slot.state = 'vacant'") && text.includes("row.state === 'terminated'"),
+    'C3 岗位三态来自 posts[].state（空岗补 vacant / 墓碑补 terminated）',
+  )
+  ok(
+    text.includes('slot.vacant = true') && text.includes('vacantSlotHtml'),
+    'C4 空岗仍渲染成可认领的槽（vacant 可见）',
+  )
   ok(text.includes('pendingHandoff'), 'C5 槽位带 pendingHandoff（交接窗口数据）')
   // ── C6–C9 交接中必须"看得见"（体系主 2026-11-02 明确要求，不许只挂数据不渲染）
   ok(text.includes('is-handoff'), 'C6 槽位有 is-handoff 类（交接中的视觉标记）')

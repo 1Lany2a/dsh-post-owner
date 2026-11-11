@@ -528,9 +528,14 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
       '14-6 一级目录每行都要带 count（客户端拿它显示"几项"）',
     )
     const rootIds = rootMenu.options.map((o) => o.id)
+    /* 2026-11-11：一级目录按用户"九条清单"重排（`对会话` / `对体系` 两个分组），
+       **不再列「交出一个岗位」**——用户明确要求 `release` 与 `retire` 收敛成同一个退出动作，
+       菜单只留「退役」这一条入口。`release` 本身没下线：斜杠 `/release`、工具 `release`、
+       以及它的菜单分支（"没有可交出的岗位"提示行）都还在，分支由下面 14-9 单独钉住。
+       ⇒ 所以这里不再要求 `release` 出现在**目录**里；要求的是"目录不许缺关键入口"。 */
     ok(
-      rootIds.includes('post') && rootIds.includes('deretire') && rootIds.includes('release'),
-      `14-7 有菜单分支的命令都要出现在目录里（实际 ${rootIds.join('/')}）`,
+      rootIds.includes('post') && rootIds.includes('deretire'),
+      `14-7 一级目录必须包含关键入口 post / deretire（实际 ${rootIds.join('/')}）`,
     )
     // 目录**不许**藏 unterminated 的幽灵项：每条 id 必须真能进下一级（不是拍脑袋写死的清单）
     const notActuallyBuilt = rootIds.filter((id) => {
