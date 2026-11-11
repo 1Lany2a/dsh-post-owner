@@ -68,19 +68,19 @@ const sessionId = 'session-menu0001'
 let passed = 0
 const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 
-// 1. register menu carries all three layers plus existing domains
+// 1. 2026-11-11（用户）：「查看身份与所在岗位」是**纯只读面板** —— 一行可执行动作都不许有。
+//    以前这里挂着 `system` / `project` / `domain <key>` 三个可执行 id，点下去真的会认领，
+//    于是"查看身份"里混进了写操作。认领改走 `/claim`，换人走 `/handoff`。
 {
   const out = buildMenuOptions(ctx, deps, { command: 'register', sessionId, cwd })
   ok(out.ok === true, 'register menu 应成功')
-  const ids = out.options.map((o) => o.id)
-  const system = out.options.find((o) => o.id.startsWith('system'))
-  ok(!!system, 'register 菜单应有 system')
-  ok(system.id === 'system --confirm' && system.confirmation, '缺体系口径源时体系主选项应带一次确认')
-  ok(ids.includes('project'), 'register 菜单应有 project')
-  // v1.2（2026-10-29 奥卡姆）：删掉一切 takeover —— 非本人在任的岗位只显示「谁在任」，不再提供接手入口。
-  ok(!ids.some((id) => / takeover$/.test(id)), 'register 菜单不应再有 takeover 选项')
+  const ids = out.options.map((o) => String(o.id ?? ''))
+  ok(ids.every((id) => id === ''), `register 每行 id 都必须为空（不许有可执行认领行），实际 ${ids.join('/')}`)
+  ok(!out.options.some((o) => o.confirmation), 'register 不再有任何确认弹层（它是只读的，不做写操作）')
+  ok(out.options.some((o) => String(o.label).includes('体系主')), 'register 仍要显示体系层谁在任')
+  ok(out.options.some((o) => String(o.label).includes('项目主')), 'register 仍要显示项目层谁在任')
   const ownedRow = out.options.find((o) => String(o.label).includes('qidongchengxu:asr'))
-  ok(!!ownedRow && ownedRow.id === '', '已在任的岗位应显示为不可点的一行（id 为空）')
+  ok(!!ownedRow && ownedRow.action === false, '已在任的岗位应显示为不可点的一行')
   ok(out.options.every((o) => typeof o.label === 'string' && o.label.length > 0), '每个选项都要有 label')
 }
 
@@ -225,7 +225,12 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 {
   seedPost({ project: 'tixiweihu', name: 'system', layer: 'system', ownerSessionId: sessionId })
   const out = buildMenuOptions(ctx, deps, { command: 'retire', sessionId, cwd })
-  ok(out.options[0].detail.includes('撤注册（1 条）'), '身份条数必须来自在任表（dutiesOf），不再直读旧册的 registrations 节')
+  // 2026-11-11：退役不再「撤注册 / 暂停 / 降权限」（那些能力已下线或按用户拍板移除）。
+  // 这条钉的是"文案如实"：只交出一个岗位、不降沙箱。
+  ok(
+    out.options[0].detail.includes('交出它那个岗位') && out.options[0].detail.includes('不降沙箱'),
+    `退役文案必须如实（实际：${out.options[0].detail}）`,
+  )
 }
 
 // 6. unknown command and offline session
@@ -236,13 +241,14 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(run.ok === false && run.text.includes('没有活 Agent'), '会话离线时菜单动作应拒绝')
 }
 
-// 7. 有体系口径源后，体系主选项不再要确认（id 回到 system）
+// 7. 2026-11-11（用户）：register 不再有"成为体系主"这类写入口 ⇒ 也不再有二次确认。
+//    这一条同时钉住「有 / 没有 SYSTEM-OVERVIEW.md 都不改变它是只读面板」。
 {
   fs.writeFileSync(path.join(cwd, 'SYSTEM-OVERVIEW.md'), '# marker\n', 'utf8')
   const out = buildMenuOptions(ctx, deps, { command: 'register', sessionId, cwd })
-  const system = out.options.find((o) => o.id === 'system')
-  ok(!!system && !system.confirmation, '有 SYSTEM-OVERVIEW.md 时不需要二次确认')
-  ok(system.active === true, '自己已在任应标 active')
+  ok(out.options.every((o) => !o.confirmation), 'register 任何情况下都不再有确认弹层（它是只读的）')
+  ok(out.options.every((o) => String(o.id ?? '') === ''), 'register 任何情况下都不再带可执行 id')
+  ok(out.options.some((o) => String(o.label).includes('体系主')), '体系层这一行仍然要在（只读显示谁在任）')
 }
 
 // 8. 1.0（2026-11-03）：菜单与换届向导的身份都只从 `dutiesOf(config)` 来 —— 源码里不许再直接读旧账
@@ -277,13 +283,20 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   )
 }
 
-// 9. handoff 菜单把"前任要不要当场退役"变成一次显式选择
+// 9. 2026-11-11（用户）：交接分两屏 —— 第一屏只问"用哪种方式"，选定之后才问要不要顺手退役。
 {
-  const out = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd })
-  const row = out.options.find((o) => o.id === 'retire=now')
-  ok(!!row, 'handoff 应有「建完立刻退役我」那一行')
-  ok(row.confirmation && row.confirmation.confirmLabel, '一步到位必须带确认')
-  ok(out.options.some((o) => o.group.name === 'then'), '它应落在「建完之后」分组里')
+  const first = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd })
+  ok(!first.options.some((o) => String(o.id).includes('retire=now')), '第一屏不许出现「建完就退役」（要先选定方式）')
+  ok(first.options.every((o) => o.enter === true && Array.isArray(o.path)), '第一屏每一行都是"进下一屏"，必须带 path')
+  for (const preset of ['preset:standard', 'preset:cordis']) {
+    const second = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd, path: [preset] })
+    const row = second.options.find((o) => String(o.id).includes('retire=now'))
+    ok(!!row, `选定 ${preset} 之后才应出现「建完之后顺手退役我」`)
+    ok(row.confirmation && row.confirmation.confirmLabel, '它必须带确认')
+  }
+  // 逐项设置：以前点进去只回一个「已执行 + 网址」，现在第一屏必须是真选项。
+  const w1 = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd, path: ['wizard'] })
+  ok(w1.ok === true && w1.options.length > 0, '逐项设置第一屏必须有选项（不许只剩一句"已执行"）')
 }
 // 10. v1.2（2026-10-29 奥卡姆）：别人在任时不再提供「接手」，只显示谁在任、换人走 /handoff
 {
@@ -291,10 +304,11 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   const out = buildMenuOptions(ctx, deps, { command: 'register', sessionId, cwd })
   const sys = out.options.find((o) => String(o.label).includes('体系主'))
   ok(!!sys, 'register 菜单应有体系层那一行')
-  ok(sys.id === '', `别人在任时体系主行应不可点（id 空，实际 ${sys.id}）`)
+  ok(sys.id === '', `register 的每一行都不可点（id 空，实际 ${sys.id}）`)
   ok(!out.options.some((o) => String(o.id).includes('takeover')), '不应再有 takeover 行')
-  const proj = out.options.find((o) => o.id === 'project')
-  ok(!!proj, '项目层没人占时仍可注册（id=project）')
+  const projRow = out.options.find((o) => String(o.label).includes('项目主'))
+  ok(!!projRow, '项目层那一行仍要在')
+  ok(projRow.id === '' && projRow.action === false, 'register 里项目层也是只读行（认领走 /claim）')
 }
 
 // 11. F-11 / F-12：真跑 registerMenuRoutes 注册的 handler —— Host 闸（IPv6 本机）与请求体上限
@@ -447,13 +461,14 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 
   const register = buildMenuOptions(ctx, ledgerDeps, { command: 'register', sessionId, cwd })
   const ids = register.options.map((o) => o.id)
-  ok(ids.includes('domain tixiweihu:ops'), '账本里我持有的岗位必须出现，且 id 可直接执行')
-  ok(!ids.includes('domain qidongchengxu:docs'), '旧册里我的岗位在账本存在时**不许**再出现（账本优先）')
+  ok(register.options.some((o) => String(o.label).includes('tixiweihu:ops')), '账本里我持有的岗位必须出现（只读显示）')
+  ok(!register.options.some((o) => String(o.label).includes('qidongchengxu:docs')), '旧册里我的岗位在账本存在时**不许**再出现（账本优先）')
+  ok(ids.every((id) => String(id ?? '') === ''), 'register 全部行都不可点（2026-11-11 起它是纯只读面板）')
   ok(
-    register.options.some((o) => o.id === '' && String(o.label).includes('other:asr')),
-    '别人在任的岗位只显示谁在任（id 空）',
+    register.options.some((o) => String(o.label).includes('other:asr')),
+    '别人在任的岗位只显示谁在任',
   )
-  ok(register.options.find((o) => String(o.label).includes('体系主'))?.id === '', '账本里的体系主是别人 ⇒ 这一行不可点')
+  ok(ids.every((id) => String(id ?? '') === ''), '账本里的体系主是别人 ⇒ 这一行也不可点（register 不提供认领）')
 
   const release = buildMenuOptions(ctx, ledgerDeps, { command: 'release', sessionId, cwd })
   ok(

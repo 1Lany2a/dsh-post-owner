@@ -1777,8 +1777,11 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
 .dbhm-row.is-info.is-active{background:transparent;box-shadow:none}
 .dbhm-row.is-info .dbhm-row-label{color:var(--dbhp-dim);font-weight:400}
 
-.dbhm-mark{width:14px;height:14px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--dbhp-dash);border-radius:4px;color:transparent;font-size:9.5px;line-height:1;font-weight:700}
-.dbhm-row.is-current .dbhm-mark{border-style:solid;border-color:var(--dbhp-accent);background:var(--dbhp-accent);color:var(--dbhp-on-accent)}
+/* 2026-11-11（用户）：每行前面别再画一个空框——那不是勾选框，用户看不懂。
+   只在 is-current（当前真正生效的那一项）显示实心对勾；其余行隐藏但保留 14px 占位，
+   保证文案左对齐不被破坏。 */
+.dbhm-mark{width:14px;height:14px;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:4px;color:transparent;font-size:9.5px;line-height:1;font-weight:700;visibility:hidden}
+.dbhm-row.is-current .dbhm-mark{visibility:visible;border-color:var(--dbhp-accent);background:var(--dbhp-accent);color:var(--dbhp-on-accent)}
 .dbhm-row-text{min-width:0;display:flex;flex-direction:column;gap:1px}
 /* 详情靠字号分级，不靠嵌套：主行 12px / 副行 10.5px、灰一档 */
 .dbhm-row-label{font-size:12px;line-height:1.45;overflow-wrap:anywhere}
@@ -1790,7 +1793,12 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
 .dbhm-confirm-title{margin:0;font-size:12.5px;font-weight:600;line-height:1.4}
 .dbhm-confirm-desc{margin:5px 0 0;font-size:11.5px;line-height:1.6;color:var(--dbhp-dim);overflow-wrap:anywhere}
 .dbhm-ack{display:flex;align-items:flex-start;gap:7px;margin-top:9px;font-size:11px;line-height:1.5;color:var(--dbhp-fg-2);cursor:pointer}
-.dbhm-ack input{margin:2px 0 0;accent-color:var(--dbhp-accent);flex:none}
+/* 2026-11-11（用户）：确认区的勾选不再用浏览器原生控件（白方块 + 蓝框，跟整卡风格不搭），
+   自绘成与 .dbhm-mark 同一套语言：细边框 → 选中填强调色 + 对勾。真实 input 保留，键盘可达。 */
+.dbhm-ack input{appearance:none;-webkit-appearance:none;flex:none;position:relative;width:13px;height:13px;margin:2px 0 0;border:1px solid var(--dbhp-line);border-radius:3px;background:transparent;cursor:pointer;transition:background 120ms,border-color 120ms}
+.dbhm-ack input:checked{border-color:var(--dbhp-accent);background:var(--dbhp-accent)}
+.dbhm-ack input:checked::after{content:"✓";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dbhp-on-accent);font-size:9px;line-height:1;font-weight:700}
+.dbhm-ack input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dbhp-accent-line)}
 .dbhm-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:11px}
 .dbhm-btn{padding:6px 13px;border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-well);background:none;color:var(--dbhp-dim);font:inherit;font-size:11.5px;cursor:pointer}
 .dbhm-btn:hover,.dbhm-btn:focus-visible{color:var(--dbhp-fg);background:var(--dbhp-well-hover);outline:none}
@@ -1836,15 +1844,15 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
      * 多一条则是"永远点不到的死入口"，所以这张表要么齐、要么不写。
      */
     const COMMAND_LABELS = {
-      register: { cn: '认领岗位', hint: '认领一个**空岗**（岗位已有人时不可认领，换人走 /handoff）；底层就是 `claim` 原语' },
+      register: { cn: '查看身份与所在岗位', hint: '只读：我是谁、各层谁在任。认领岗位走 `/claim`，换人走 `/handoff`' },
       initialize: { cn: '初始化体系', hint: '在目录里补齐体系骨架文件' },
-      handoff: { cn: '换届交接', hint: '逐项设置接任会话（标题 / 模式 / 模型 / 权限）' },
+      handoff: { cn: '换届交接', hint: '交给一条新会话：身份 / 模式 / 沙箱权限逐项选，最后一屏确认才建' },
       retire: { cn: '退役岗位', hint: '结束整段任职：交出它那个岗位，并记一条退役记录' },
       release: { cn: '卸岗', hint: '只交出这一个岗位（会话保留，不退役）' },
       post: { cn: '开岗', hint: '在一个项目里开一个空岗（还没有负责人）' },
       newpost: { cn: '建会话并开岗', hint: '新建一个会话，并把它排在某个岗位上（编排动作）' },
       unpost: { cn: '终结空岗', hint: '把一个没有负责人的岗位终结成墓碑（postId 不再复用）' },
-      deretire: { cn: '代退役', hint: '主会话代别人退役（交出它那个岗位 + 记一条退役记录）' },
+      deretire: { cn: '让某个会话退役', hint: '让指定的会话退出体系（交出它的岗位 + 记一条退役记录）' },
     }
 
     const MENU_EMPTY_TEXT = '没有可用选项'
@@ -1871,6 +1879,9 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         /* 岗位通道：hub 按钮带过来的岗位键（`项目:岗位`）。以前只打日志、从不参与动作，
            于是所有动作都退化成会话级；现在它跟着 menu / run 一起发给后端。 */
         key: '',
+        /* 2026-11-11：二级内部的"再进一层"路径（如 /handoff 先选预设、再问要不要顺手退役）。
+           后端 `buildMenuOptions` 按它决定这一屏给什么；空数组＝第一屏。 */
+        path: [],
         options: [],
         filter: '',
         active: 0,
@@ -2029,6 +2040,8 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         state.fromRoot = cameFromRoot && !isRoot
         state.sessionId = String(sessionId)
         state.key = String(key || '')
+        /* 2026-11-11：`extra.path` ＝ 二级内部的下一屏（后端按它渲染）。没有就是第一屏。 */
+        state.path = extra && Array.isArray(extra.path) ? extra.path : []
         state.options = []
         state.filter = ''
         state.active = 0
@@ -2089,7 +2102,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
 
       async function fetchOptions(trace, seq) {
         try {
-          const result = await post('menu', { command: state.command, sessionId: state.sessionId, key: state.key })
+          const result = await post('menu', { command: state.command, sessionId: state.sessionId, key: state.key, path: state.path })
           if (!state.open || seq !== state.seq) return
           state.loading = false
           state.options = Array.isArray(result && result.options) ? result.options : []
@@ -2401,6 +2414,13 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           /* v1.1：一级目录里的行是**"进下一级"**，不是执行。
              `enter:true` 由后端给（它知道这行是命令入口还是真动作），前端不猜。 */
           if (option.enter === true && option.id) {
+            /* 2026-11-11：二级里也能有「进下一层」（如 /handoff 先选预设、再问要不要顺手退役）。
+               这时 `id` 不是命令名，而是**同一命令的下一屏标记**——后端会带 `path` 字段过来。 */
+            if (Array.isArray(option.path)) {
+              log(`[分支] trace=${card.dataset.trace || '-'} /${state.command} 进入下一层 path=${option.path.join(',')}`)
+              open(state.command, state.sessionId, state.key, { fromRoot: state.fromRoot, path: option.path })
+              return
+            }
             const nextCmd = String(option.id)
             log(`[分支] trace=${card.dataset.trace || '-'} 一级目录 → 进入 /${nextCmd}`)
             open(nextCmd, state.sessionId, '', { fromRoot: true })

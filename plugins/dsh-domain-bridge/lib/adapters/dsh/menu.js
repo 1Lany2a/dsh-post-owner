@@ -115,7 +115,9 @@ function dutyIndex(config, sessionId) {
 }
 
 /** One menu: {ok, options:[{id,label,detail,badge,active,group,confirmation}]} */
-export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
+/* 2026-11-11：`path` ＝ 二级内部的"我在第几屏"标记（客户端回传的字符串数组）。
+   缺省第一屏。只有 `/handoff` 用到它（预设 → 是否顺手退役；逐项设置 → 身份/模式/权限）。 */
+export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = [] }) {
   const config = deps.config
   // 阶段 2：项目名走「绑定优先、cwd 兜底」；isSystemRoot 仍然只看 cwd 里有没有口径源文件
   // （那是"这个目录是不是体系根"的事实判断，与项目身份是两件事）。
@@ -203,38 +205,33 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     // 改成走一次确认（id 带 --confirm），用于"新体系根还没建骨架"的引导期。
     // v1.2（2026-10-29 · 奥卡姆）：删除一切「接手 / takeover」快捷。体系主已有人时只显示谁在任，
     // 换人一律走正规 /handoff（换届），不再提供"成为体系主（接手 X）"这类强制接手。
-    const systemOption = isSystemRoot
-      ? option(systemOwner && systemOwner !== sessionId ? '' : 'system', systemOwner === sessionId ? '我已是体系主会话' : systemOwner ? `体系主已由 ${shortId(systemOwner)} 在任` : '成为体系主会话', systemOwner ? '换人请走 /handoff（换届）' : '当前无主', {
-        group: group('system', '体系层'),
-        active: systemOwner === sessionId,
-      })
-      : option(systemOwner && systemOwner !== sessionId ? '' : 'system --confirm', systemOwner === sessionId ? '我已是体系主会话' : systemOwner ? `体系主已由 ${shortId(systemOwner)} 在任` : '成为体系主会话（新体系根）', systemOwner ? '换人请走 /handoff（换届）' : '目录缺 SYSTEM-OVERVIEW.md；确认后注册（该文件不会被 /initialize 自动创建）', {
-        group: group('system', '体系层'),
-        active: systemOwner === sessionId,
-        ...(systemOwner ? {} : {
-          confirmation: {
-            title: '确认注册为体系主会话？',
-            description: `${cwd || '(cwd 未知)'} 里没有体系口径源 SYSTEM-OVERVIEW.md。若这不是体系根，注册后你会拿到「体系主」这一层的在任身份。`,
-            confirmLabel: '确认注册',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道该目录还不是体系根',
-          },
-        }),
-      })
-    options.push(systemOption)
+    /* 2026-11-11（用户）：「查看身份与所在岗位」里**不许有认领动作**。
+       以前这里的 id 是 `system` / `project` / `domain <key>`，点一下就真执行认领 ——
+       "只读面板"里混进了写动作。现在一律 `action:false`，只回答"谁在任"；
+       认领走 `/claim`，换人走 `/handoff`。 */
     options.push(
-      option(projectOwner && projectOwner !== sessionId ? '' : 'project', projectOwner === sessionId ? '我已是项目主会话' : projectOwner ? `项目主已由 ${shortId(projectOwner)} 在任` : '成为项目主会话', projectOwner ? '换人请走 /handoff（换届）' : `${projectName || '推不出项目'}：当前无主`, {
-        group: group('project', '项目层'),
-        active: projectOwner === sessionId,
-      }),
+      option('', systemOwner === sessionId ? '体系主：是我' : systemOwner ? `体系主：${shortId(systemOwner)} 在任` : '体系主：无主',
+        systemOwner === sessionId ? '' : systemOwner ? '换人走 /handoff' : isSystemRoot ? '空着；认领用 `/claim system`' : '空着；这个目录还不是体系根（缺 SYSTEM-OVERVIEW.md）', {
+          group: group('system', '体系层'),
+          action: false,
+          active: systemOwner === sessionId,
+        }),
+    )
+    options.push(
+      option('', projectOwner === sessionId ? `项目主：是我（${projectName || '?'}）` : projectOwner ? `项目主：${shortId(projectOwner)} 在任` : `项目主：无主（${projectName || '推不出项目'}）`,
+        projectOwner === sessionId ? '' : projectOwner ? '换人走 /handoff' : '空着；认领用 `/claim main`', {
+          group: group('project', '项目层'),
+          action: false,
+          active: projectOwner === sessionId,
+        }),
     )
 
     for (const row of domains) {
       const mine = row.sessionId === sessionId
-      // v1.2：删掉「接手 / takeover」——非本人在任的岗位只显示谁在任，换人走 /handoff。
       options.push(
-        option(mine ? `domain ${row.key}` : '', mine ? `刷新我在 ${row.key} 的在任时间` : `${row.key} 已由 ${shortId(row.sessionId)} 在任`, mine ? '你就是在任负责人' : '换人请走 /handoff（换届）', {
+        option('', mine ? `${row.key}：我在任` : `${row.key}：${shortId(row.sessionId)} 在任`, '', {
           group: group('domain', '岗位层 · 已有岗位'),
+          action: false,
           active: mine,
         }),
       )
@@ -245,7 +242,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       // 所以改成一个**没有动作的行**（`action:false`），文案指向 `/post`；`/register` 只负责认领空岗。
       // 同一组里还留着原来的空组标签，是为了让"新岗位"这块在菜单上仍然成组出现（不再有可点的死行）。
       // 注：本文件里那个旧 id 已经**一个字都不留**（验收口径是"零命中"），历史只写在这里。
-      option('', '开一个新岗位', '开岗请用 `/post <项目:岗位>`（`/register` 只负责认领空岗）', {
+      option('', '开一个新岗位', '开岗请用 `/post <项目:岗位>`；认领空岗用 `/claim`', {
         action: false,
         group: group('domain-new', '岗位层 · 新岗位'),
       }),
@@ -277,52 +274,150 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
   if (command === 'handoff') {
     const layer = identity.roles.length ? identity.roles[0].layer : 'project'
     const layerWord = layer === 'system' ? '体系主' : layer === 'project' ? '项目主' : '岗位'
+    /* ── 2026-11-11（用户）：交接改成分屏，并且「逐项设置」真的能逐项选 ─────────
+       用户两条原话：
+         · 「交接成功后便退役应该在选定交接后出现，而不是在选定交接之前」
+         · 「逐项设置内没有选项」
+       以前 `retire=now` 和两个预设并列在同一屏；而 "wizard" 只是执行 `/handoff wizard`、
+       回一个网页地址，所以面板里只剩一行"已执行"。
+       现在用 `path`（客户端回传的下一屏标记）分屏：每一屏只问一件事，最后一屏才给动作。
+       不在协议外硬造状态——`path` 就是个字符串数组，后端按它渲染当前这一屏。 */
+    const p = Array.isArray(path) ? path.filter((s) => typeof s === 'string') : []
+    const step = String(p[0] || '')
+
+    if (!step) {
+      return {
+        ok: true,
+        options: [
+          // 2026-11-11 用户拍板：「直接建」收敛成两个预设，差别只有 agent 预设与沙箱权限。
+          option('preset:wizard', '逐项设置参数', '一层层选：身份 → 模式 → 沙箱权限，最后一屏确认才建', {
+            group: group('wizard', '推荐 · 亲手改参数'),
+            enter: true,
+            path: ['wizard'],
+          }),
+          option('preset:standard', '标准预设 · 建接任会话', 'agent 预设 standard；模型跟随当前会话；沙箱＝工作区内（不能写工作区外）', {
+            group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
+            enter: true,
+            path: ['preset:standard'],
+          }),
+          option('preset:cordis', '创造预设 · 建接任会话', 'agent 预设 cordis；模型跟随当前会话；沙箱＝完全权限（可写本机任意路径）', {
+            group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
+            enter: true,
+            path: ['preset:cordis'],
+          }),
+        ],
+      }
+    }
+
+    /* 逐项设置：身份 → 模式 → 沙箱权限 → 确认。每屏只问一件事。 */
+    if (step === 'wizard') {
+      const rest = p.slice(1)
+      const seg = (prefix) => {
+        const hit = rest.find((s) => s.startsWith(prefix))
+        return hit ? hit.slice(prefix.length) : ''
+      }
+      const layerKey = seg('layer:')
+      const mode = seg('mode:')
+      const perm = seg('perm:')
+      const push = (pathSeg, label, detail, groupName, groupLabel) =>
+        option(pathSeg, label, detail, { group: group(groupName, groupLabel), enter: true, path: ['wizard', ...rest, pathSeg] })
+
+      if (!layerKey) {
+        const roles = identity.roles || []
+        if (!roles.length) {
+          return {
+            ok: true,
+            options: [
+              option('', '你现在没有在任身份', '先去「认领岗位」认领一个空岗，或让上级用「交接」把它交给你', {
+                action: false,
+                group: group('w1', '逐项设置 · ① 用哪个身份'),
+              }),
+            ],
+          }
+        }
+        return {
+          ok: true,
+          options: roles.map((role) => {
+            const word = role.layer === 'system' ? '体系主' : role.layer === 'project' ? '项目主' : '岗位负责人'
+            return push(`layer:${role.key}`, `${word} · ${role.key}`, '用这个身份交接出去', 'w1', '逐项设置 · ① 用哪个身份')
+          }),
+        }
+      }
+      if (!mode) {
+        return {
+          ok: true,
+          options: [
+            push('mode:standard', '② 标准模式', 'agent 预设 standard；接任者工作区内可写', 'w2', '逐项设置 · ② 用哪种模式'),
+            push('mode:cordis', '② 创造模式', 'agent 预设 cordis；接任者能力更强，配合下一屏的沙箱权限', 'w2', '逐项设置 · ② 用哪种模式'),
+          ],
+        }
+      }
+      if (!perm) {
+        return {
+          ok: true,
+          options: [
+            push('perm:workspace-write', '③ 工作区内可写', '接任者只能在自己的工作区里改文件（默认、较稳）', 'w3', '逐项设置 · ③ 沙箱权限'),
+            push('perm:danger-full-access', '③ 完全权限', '接任者可写本机任意路径，也能免审批执行', 'w3', '逐项设置 · ③ 沙箱权限'),
+          ],
+        }
+      }
+      const base = `key=${layerKey} preset=${mode} perm=${perm}`
+      const modeWord = mode === 'cordis' ? '创造模式' : '标准模式'
+      return {
+        ok: true,
+        options: [
+          option(base, '④ 就这么建', `${layerKey} ｜ ${modeWord} ｜ 沙箱 ${perm}`, {
+            group: group('w4', '逐项设置 · ④ 建它'),
+            action: true,
+            confirmation: {
+              title: '确认按这组参数新建接班会话？',
+              description: `${layerKey} ｜ ${modeWord} ｜ 沙箱 ${perm}。会新建一条会话、把交接任务排进去，并把在任身份转给它。你仍在任——要交出去就选下面那一行。`,
+              confirmLabel: '确认新建',
+              cancelLabel: '取消',
+              acknowledgeLabel: '我知道前任仍在任',
+            },
+          }),
+          option(`${base} retire=now`, '④ 建完之后，顺手退役我', '建成功后才退役；建失败则什么都不动', {
+            group: group('w5', '逐项设置 · 可选'),
+            action: true,
+            confirmation: {
+              title: '确认建完就退役你？',
+              description: '接任者建成功后，本会话立刻退役（交出岗位 + 写退役记录）。接任者要是建错了，你就没有在任的前任兜底了。',
+              confirmLabel: '确认建完就退役',
+              cancelLabel: '取消',
+              acknowledgeLabel: '我知道这会把兜底的前任一起收掉',
+            },
+          }),
+        ],
+      }
+    }
+
+    /* 预设的第二屏：**选定方式之后**才问要不要顺手退役（用户指出它不该和方式并列）。 */
+    const isStd = step !== 'preset:cordis'
+    const baseArgs = isStd ? '' : 'preset=cordis perm=danger-full-access'
+    const presetWord = isStd ? '标准预设' : '创造预设'
     return {
       ok: true,
       options: [
-        // ★ 2026-11-11 用户拍板：**「直接建」收敛成两个预设**，并把限定写进 detail。
-        // 旧版给了 6 行（推荐/默认/创造/标准/创造+全盘写/退役），选项太多且互相有交集
-        // ——"默认参数"和"创造模式"其实是同一维度上的两个值，却并列成了两行。
-        //
-        // 两个预设的**唯一差别**是 agent 预设与沙箱权限；其余一律跟随，不让人逐项选：
-        //   标准：agentPreset=standard，模型跟随当前会话，沙箱=工作区内（workspace-write）
-        //   创造：agentPreset=cordis，  模型跟随当前会话，沙箱=完全权限（danger-full-access）
-        // 「模型跟随当前会话」＝ create 时不传 model，宿主按默认继承（同 workspace-write 的取法）。
-        option('wizard', '逐项设置参数', '层级 / 模式 / 模型 / 权限 / 标题 / 是否顺手退役——一步步选，最后一屏确认才建', {
-          group: group('wizard', '推荐 · 亲手改参数'),
-        }),
-        option('', `标准预设 · 建接任会话`, 'agent 预设 standard；模型跟随当前会话；沙箱＝工作区内（不能写工作区外）', {
-          group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
-          /* 裸命令：`/handoff` 不带参数 */
+        option(baseArgs, `② 就用${presetWord}交接`, isStd ? 'agent 预设 standard；沙箱＝工作区内' : 'agent 预设 cordis；沙箱＝完全权限', {
+          group: group('go', '② 建它'),
           action: true,
           confirmation: {
-            title: '确认用「标准预设」新建接班会话？',
-            description: '会新建一条会话、把交接任务排进去、并把在任身份转给它。前任不会自动退役——建完先核对，再 /retire。',
-            confirmLabel: '确认新建',
+            title: `确认用「${presetWord}」新建接班会话？`,
+            description: isStd
+              ? '会新建一条会话、把交接任务排进去、并把在任身份转给它。你仍在任——要交出去就选下面那一行。'
+              : 'agent 预设 cordis ＋ danger-full-access ＝ 该会话可写本机任意路径。你仍在任——要交出去就选下面那一行。',
+            confirmLabel: isStd ? '确认新建' : '确认创建',
             cancelLabel: '取消',
-            acknowledgeLabel: '我知道前任仍在任，需要我手动退役',
+            acknowledgeLabel: isStd ? '我知道前任仍在任' : '我知道这是最高权限',
           },
         }),
-        option('preset=cordis perm=danger-full-access', '创造预设 · 建接任会话', 'agent 预设 cordis；模型跟随当前会话；沙箱＝完全权限（可写本机任意路径）', {
-          group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
+        option(`${baseArgs} retire=now`.trim(), '② 建完之后，顺手退役我', '建成功后才退役；建失败则什么都不动', {
+          group: group('then', '② 可选 · 建完之后'),
+          action: true,
           confirmation: {
-            title: '确认用「创造预设」新建接班会话？',
-            description: 'agent 预设 cordis ＋ danger-full-access ＝ 该会话可写本机任意路径。前任不会自动退役，请建完先核对再接任。',
-            confirmLabel: '确认创建',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道这是最高权限',
-          },
-        }),
-        // 「建完之后」的附加动作**不并列**在创建方式里（用户 2026-11-11 指出）——
-        // 它是"选完创建方式之后"的第二步，不是"选哪种创建方式"。放在独立分组里，
-        // 客户端按 group 顺序渲染，视觉上自然落到两个预设之后。
-        option('retire=now', '交接成功后就退役我', '上一步建成功后才退役；建失败则什么都不动（需二次确认）', {
-          group: group('then', '建完之后 · 附加动作'),
-          confirmation: {
-            title: '确认「建完就退役我」？',
-            description:
-              '接班会话建成功后，本会话会立刻执行退役（撤注册 + 释放岗位 + session 暂停 + 标题加「（已退役）」）。' +
-              '如果接任者建错了，你就没有在任的前任兜底了。',
+            title: `确认用「${presetWord}」建完就退役我？`,
+            description: '接任者建成功后，本会话立刻退役（交出岗位 + 写退役记录）。接任者要是建错了，你就没有在任的前任兜底了。',
             confirmLabel: '确认建完就退役',
             cancelLabel: '取消',
             acknowledgeLabel: '我知道这会把兜底的前任一起收掉',
@@ -337,7 +432,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     return {
       ok: true,
       options: [
-        option('', '退役当前会话', `撤注册（${identity.roles.length} 条）+ 释放 ${mine.length} 个岗位 + 按 session 暂停 + 标题加（已退役）；不删历史`, {
+        option('', '退役当前会话', '交出它那个岗位 + 写退役记录 + 标题加（已退役）；**不降沙箱权限**，不删历史。要回来再认领一个岗位就行', {
           group: group('retire', '退役'),
           /* 裸命令：`/retire` 不带参数。这一行必须 action:true ——
              快捷菜单靠它区分"只读信息"和"真能点的动作"。 */
@@ -564,6 +659,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     }
   }
 
+  /* 2026-11-11（用户）：面上不说「代退役 / 代操作」——那是后端名字。
+     label 从"对谁做了什么"写：让某个会话退出体系。 */
   if (command === 'deretire') {
     const mineId = String(sessionId ?? '')
     const others = activePostRows.filter((row) => row && row.sessionId && String(row.sessionId) !== mineId)
@@ -571,9 +668,8 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       return {
         ok: true,
         options: [
-          option('', '现在没有可代退役的岗位', '代退役只对「别人持有的岗位」生效；你自己的走 /retire', {
-            group: group('others', '代退役 · 只读'),
-            /* 纯提示行：没有可代退役的对象 */
+          option('', '现在没有可以让别人退役的岗位', '这个动作只对「别人持有的岗位」生效；你自己退役用 `/retire`', {
+            group: group('others', '让某个会话退役 · 只读'),
             action: false,
           }),
         ],
@@ -582,12 +678,12 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     return {
       ok: true,
       options: others.map((row) =>
-        option(row.key, `代退役 ${row.key}`, `现任：${shortId(row.sessionId)}；会代它交出岗位并写退役判据`, {
-          group: group('others', '代退役 · 需要覆盖权限'),
+        option(row.key, `让 ${shortId(row.sessionId)} 退出体系`, `它现在是 ${row.key} 的负责人；会交出这个岗位，并给它记一条退役记录`, {
+          group: group('others', '让某个会话退役 · 需要覆盖权限'),
           confirmation: {
-            title: `确认代 ${shortId(row.sessionId)} 退役 ${row.key}？`,
-            description: '代操作靠权限判定（体系主 / 同项目项目主），**没有 force**。无权限会被原语拒绝，届时不会改动任何东西。',
-            confirmLabel: '确认代退役',
+            title: `确认让 ${shortId(row.sessionId)} 退出体系？`,
+            description: '靠权限判定（体系主 / 同项目项目主），**没有 force**。无权限会被原语拒绝，届时不会改动任何东西。',
+            confirmLabel: '确认让它退役',
             cancelLabel: '取消',
             acknowledgeLabel: '我知道这会影响另一个会话的任职',
           },
@@ -619,7 +715,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       { cmd: 'register', label: '查看身份与所在岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
       { cmd: 'claim', label: '认领岗位', detail: '把一个空岗认领到自己名下', group: group('session', '对会话') },
       { cmd: 'handoff', label: '交接', detail: '把在任身份交给下一条会话（二级可选是否顺手退役）', group: group('session', '对会话') },
-      { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 降权限 + 标题加（已退役）', group: group('session', '对会话') },
+      { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 写退役记录；不降沙箱，再认领一个岗位就回来', group: group('session', '对会话') },
       // ── 对体系 ────────────────────────────────────────────────────
       { cmd: 'post', label: '开新岗位', detail: '建空岗，或在二级里选"建会话并认领接岗"', group: group('system', '对体系') },
       { cmd: 'transfer', label: '让岗位换人', detail: '先选岗位，再指定目标会话（不建新会话）', group: group('system', '对体系') },
@@ -629,7 +725,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
          「让某个会话交接」是先有会话；同一条命令、两种切入顺序，不是两个功能。 */
       { cmd: 'transfer', alias: 'session', label: '让某个会话交接', detail: '先选来源会话，再把它持有的岗位转给目标会话', group: group('system', '对体系') },
       { cmd: 'unpost', label: '终结空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('system', '对体系') },
-      { cmd: 'deretire', label: '让某个会话退役', detail: '代别人退役（需体系主 / 同项目项目主）', group: group('system', '对体系') },
+      { cmd: 'deretire', label: '让某个会话退役', detail: '让指定的会话退出体系（需体系主 / 同项目项目主）', group: group('system', '对体系') },
       { cmd: 'initialize', label: '检查 / 补全文件骨架', detail: '只补缺失文件，已有内容一字不动', group: group('system', '对体系') },
     ]
     // 只保留**真有菜单分支**的命令：拿它再跑一次本函数，unknown-command 的直接剔掉。
@@ -725,29 +821,9 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
           group: group('how', '① 怎么开'),
         },
         ...whereRows,
-        // ③ 已有空岗：来自原 newpost。选中一个空岗＝建会话去接它（这些是**可点**的）。
-        ...(vacantPosts.length
-          ? vacantPosts.map((row) =>
-              option(row.key, `接已有空岗 ${row.key}`, '新建一条会话、把开工任务排给它，再由这条命令以你的身份代它认领', {
-                group: group('vacant', '③ 或直接接一个现有的空岗'),
-                confirmation: {
-                  title: `确认新开一条会话去接 ${row.key}？`,
-                  description: '会新建会话并把开工任务排进去，然后代它认领这个空岗。建会话失败则什么都不动（不会留下半个状态）。',
-                  confirmLabel: '确认新建并认领',
-                  cancelLabel: '取消',
-                  acknowledgeLabel: '我知道会多一条会话',
-                },
-              }),
-            )
-          : [
-              {
-                id: '',
-                label: '现在没有空岗可接',
-                detail: '要先开岗，才有"接"的对象（用上面①）',
-                action: false,
-                group: group('vacant', '③ 或直接接一个现有的空岗'),
-              },
-            ]),
+        /* 2026-11-11（用户）：删掉「③ 或直接接一个现有的空岗」整组。
+           它与「认领岗位」（`/claim`）和「建会话并开岗」（`/spawn`）重复，
+           而且"接已有空岗"这个说法本身意义不明。`/post` 只该管"开一个新岗位"。 */
       ],
     }
   }
@@ -1174,7 +1250,10 @@ export function registerMenuRoutes(ctx, deps) {
       } catch {
         cwd = null
       }
-      const built = buildMenuOptions(ctx, deps, { command: String(body.command || ''), sessionId, cwd })
+      /* 2026-11-11：`path` 是二级内部的下一屏标记（客户端回传）。只收字符串数组，
+         其余一律当第一屏——坏请求不该把菜单推进到一个不存在的层级。 */
+      const path = Array.isArray(body.path) ? body.path.filter((seg) => typeof seg === 'string') : []
+      const built = buildMenuOptions(ctx, deps, { command: String(body.command || ''), sessionId, cwd, path })
       writeJson(res, 200, built)
     },
   })
