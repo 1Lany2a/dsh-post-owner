@@ -1832,12 +1832,12 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       register: { cn: '认领岗位', hint: '认领一个**空岗**（岗位已有人时不可认领，换人走 /handoff）；底层就是 `claim` 原语' },
       initialize: { cn: '初始化体系', hint: '在目录里补齐体系骨架文件' },
       handoff: { cn: '换届交接', hint: '逐项设置接任会话（标题 / 模式 / 模型 / 权限）' },
-      retire: { cn: '退役岗位', hint: '结束整段任职：交出该会话全部岗位，并记一条退役记录' },
+      retire: { cn: '退役岗位', hint: '结束整段任职：交出它那个岗位，并记一条退役记录' },
       release: { cn: '卸岗', hint: '只交出这一个岗位（会话保留，不退役）' },
       post: { cn: '开岗', hint: '在一个项目里开一个空岗（还没有负责人）' },
       newpost: { cn: '建会话并开岗', hint: '新建一个会话，并把它排在某个岗位上（编排动作）' },
       unpost: { cn: '终结空岗', hint: '把一个没有负责人的岗位终结成墓碑（postId 不再复用）' },
-      deretire: { cn: '代退役', hint: '主会话代别人退役（交出全部岗位 + 记一条退役记录）' },
+      deretire: { cn: '代退役', hint: '主会话代别人退役（交出它那个岗位 + 记一条退役记录）' },
     }
 
     const MENU_EMPTY_TEXT = '没有可用选项'

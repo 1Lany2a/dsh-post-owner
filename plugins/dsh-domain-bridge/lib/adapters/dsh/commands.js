@@ -237,7 +237,7 @@ function registerCommand(ctx, deps) {
         lines.push('· `/register system`　注册为**体系主会话**（cwd 应含体系口径源 SYSTEM-OVERVIEW.md；新建体系根时加 `--confirm`）')
         lines.push('· `/register project [项目名]`　注册为**项目主会话**（默认用 cwd 目录名；骨架还没建也能先注册，之后再 `/initialize`）')
         lines.push('· `/register domain <岗位>`　认领一个**空岗**（岗位已有人时不可认领；换人走 `/handoff`；退役由本人 `/retire`）')
-        lines.push('· `/handoff`　把职责交给新建会话　·　`/release <项目:岗位>`　只交出**一个**岗位（会话继续在岗）　·　`/retire`　结束整个会话的任职（交出全部岗位 + 撤注册 + session 暂停 + 改标题）')
+        lines.push('· `/handoff`　把职责交给新建会话　·　`/release <项目:岗位>`　只交出岗位（会话继续在岗）　·　`/retire`　结束整个会话的任职（交出它那个岗位 + 撤注册 + session 暂停 + 改标题）')
         return reply(true, lines)
       }
 
@@ -991,7 +991,7 @@ function retireCommand(ctx, deps) {
  * `/release <项目:岗位>` —— **只交出自己持有的那一个岗位**（会话继续在岗）。
  *
  * 为什么需要它（线上事故的根因）：`release_domain` 一直只有工具入口，面板上"只交出一个岗位"无路可走，
- * 只能用 `/retire`——而 `/retire` 是**会话级**的（交出全部岗位 + 撤注册 + session 级暂停 + 标题加
+ * 只能用 `/retire`——而 `/retire` 是**会话级**的（交出它那个岗位 + 撤注册 + session 级暂停 + 标题加
  * 「（已退役）」）。只想让出一个岗位的人，被它顺手把整个窗口也退了。
  *
  * 契约（与其余命令一致）：解析一行、挡住明显错误、调**一个**已有工具定义（release_domain）、
@@ -1019,7 +1019,7 @@ function releaseCommand(ctx, deps) {
           `**你持有的岗位**：${mine.length ? mine.map((row) => `\`${row.key}\``).join('、') : '无'}`,
           `**用法**：\`/release <项目:岗位>\`（也接受纯岗位名，项目取 cwd 目录名小写：${project || '(推不出)'}）`,
           '· 只交出**这一个**岗位：写墓碑（terminatedAt / terminatedBy），**不撤注册、不按会话暂停、不改标题**——会话继续在岗。',
-          '· 要结束整个会话（交出全部岗位 + 撤注册 + session 级暂停 + 标题加「（已退役）」）用 `/retire`。',
+          '· 要结束整个会话（交出它那个岗位 + 撤注册 + session 级暂停 + 标题加「（已退役）」）用 `/retire`。',
         ])
       }
       // 一次只处理一个键：多余参数**不忽略**（这是删在任声明的动作，宁可拒绝也不猜）。
@@ -1027,7 +1027,7 @@ function releaseCommand(ctx, deps) {
         return reply(false, [
           '用法：`/release <项目:岗位>`　一次只交出一个岗位。',
           `收到的：\`${tokens.join(' ')}\``,
-          '· 要一次交出全部岗位用 `/retire`。',
+          '· 要连任职一起结束（撤注册 + 暂停 + 降权限档）用 `/retire`。',
         ])
       }
       // 纯岗位名：按调用者 cwd 推项目（与 `/register domain` / claim 同一口径）。
@@ -1562,14 +1562,14 @@ function unpostCommand(ctx, deps) {
 
 /**
  * `/deretire <会话id> [原因]` —— **主会话专用**：代某个会话退役。
- * 释放它持有的全部岗位（直接改册 + 写墓碑，不走 release_domain——那只认调用者本人）、撤它的注册、
+ * 释放它那个岗位（直接改册 + 写墓碑，不走 release_domain——那只认调用者本人）、撤它的注册、
  * 按 session 级暂停并写退役判据；不改目标标题（无窗口句柄可改时如实说）。
  * 这是「正规代操作」，不是 force 开关：只有体系主/项目主能做。
  */
 function deretireCommand(ctx, deps) {
   return {
     name: 'deretire',
-    description: '【主会话专用】代指定会话退役：代它交出账本里的全部岗位 + 写退役判据 + 降权限档（不改目标标题、不删任何历史）',
+    description: '【主会话专用】代指定会话退役：代它交出账本里它那个岗位 + 写退役判据 + 降权限档（不改目标标题、不删任何历史）',
     input: { hint: '<会话id> [原因]' },
     async handler(invocation) {
       const agent = invocation && invocation.agent

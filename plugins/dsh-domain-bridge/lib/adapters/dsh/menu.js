@@ -429,6 +429,78 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     }
   }
 
+  // ── 2026-11-11（用户第二次指出）：一级目录的「认领岗位」需要一个独立分支。
+  //
+  // 命令层的真实入口是 `/register domain <岗位键>`（commands.js:288 用法原文），
+  // 但一级目录把它当成**独立入口**摆出来，所以这里给它自己的 id `claim`。
+  // id 用 `claim` 而不是 `register domain`：一级目录的 id 必须是命令名（menu.test 14-8
+  // 会拿它回跑 buildMenuOptions），派发时由命令层把它映射成 `/register domain <key>`。
+  if (command === 'claim') {
+    const vacant = vacantPosts
+    if (!vacant.length) {
+      return {
+        ok: true,
+        options: [
+          option('', '现在没有空岗可认领', '所有岗位都有人在任。要先开岗（对体系 · 开新岗位），才能认领', {
+            group: group('claim', '空岗 · 只读'),
+            action: false,
+          }),
+        ],
+      }
+    }
+    return {
+      ok: true,
+      options: vacant.map((row) =>
+        option(row.key, `认领 ${row.key}`, '把这个空岗认领到自己名下（1.0：认领即写账本，立即生效）', {
+          group: group('claim', '可认领的空岗'),
+          confirmation: {
+            title: `确认认领 ${row.key}？`,
+            description: '认领后你就成为这个岗位的负责人。一个会话最多占一个岗位（公理二）——你若有在任岗位，认领会失败。',
+            confirmLabel: '确认认领',
+            cancelLabel: '取消',
+            acknowledgeLabel: '我知道认领后要在岗履职',
+          },
+        }),
+      ),
+    }
+  }
+
+  // ── 2026-11-11（用户点名）：一级目录的「让岗位换人」需要一个独立入口。
+  //
+  // 与「交接」的区别（用户原话把两者分属两块）：
+  //   交接       = 对我自己：**新建**一条会话，把在任身份转给它
+  //   让岗位换人 = 对体系：把**某个岗位**直接转给**指定的一条已有会话**，不建新会话
+  // 命令层落地对应 `/handoff target=<会话id> <岗位键>`（handoffToExisting 那条路）。
+  if (command === 'transfer') {
+    const held = activePostRows.filter((row) => row.sessionId)
+    if (!held.length) {
+      return {
+        ok: true,
+        options: [
+          option('', '现在没有在任的岗位可转', '「让岗位换人」转的是**有负责人**的岗位；空岗请用「认领岗位」', {
+            group: group('transfer', '在任岗位 · 只读'),
+            action: false,
+          }),
+        ],
+      }
+    }
+    return {
+      ok: true,
+      options: held.map((row) =>
+        option(`${row.key}`, `把 ${row.key} 转给别的会话`, `现负责人 ${shortId(row.sessionId)}；选中后指定目标会话（不新建会话）`, {
+          group: group('transfer', '选一个在任岗位'),
+          confirmation: {
+            title: `确认让 ${row.key} 换人？`,
+            description: '会把该岗位的负责人改成你指定的会话。目标会话必须**没有**在任岗位（公理二）。原负责人不会被退役。',
+            confirmLabel: '继续选目标会话',
+            cancelLabel: '取消',
+            acknowledgeLabel: '我知道这会改账本里的负责人',
+          },
+        }),
+      ),
+    }
+  }
+
   if (command === 'unpost') {
     const vacant = vacantPosts
     if (!vacant.length) {
@@ -511,21 +583,17 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       ? { system: '体系主', project: '项目主' }[identity.roles[0].layer] || '岗位负责人'
       : '无在任身份'
     const catalog = [
-      // ── 对会话：管我自己这个会话的身份与去留 ────────────────────────
-      { cmd: 'register', label: '查看身份与岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
-      // 「交出一个岗位」＝只放一个岗、会话继续在岗。它对的是**我自己持有的**某个岗，
-      // 不是"体系里的某个岗"（那个是 handoff 二级里的「让岗位换人」），所以归"对会话"。
-      { cmd: 'release', label: '交出一个岗位', detail: '只放一个岗，会话继续在岗', group: group('session', '对会话') },
-      // 交接：一级只出现**一次**——它的二级里既有"新建替身"，也有"直接把岗位转给已有会话"。
-      // ⚠️ 不能把 handoff 在一级列两次（曾试过用 `handoff:别名` 做第二个入口）：
-      // menu.test.mjs 的 14-8 会拿每个 id 再跑一次 buildMenuOptions，别名不是真命令 ⇒ 判成幽灵项。
-      { cmd: 'handoff', label: '交接 / 让岗位换人', detail: '交给新会话，或直接把岗位转给某个已有会话', group: group('session', '对会话') },
-      { cmd: 'retire', label: '退役', detail: '交出全部岗位 + 降权限 + 标题加（已退役）', group: group('session', '对会话') },
-      // ── 对体系：管岗位本身和别的会话 ────────────────────────────────
-      { cmd: 'post', label: '开新岗位', detail: '建空岗，或建空岗并直接建会话接岗', group: group('system', '对体系') },
+      // ── 对会话 ────────────────────────────────────────────────────
+      { cmd: 'register', label: '查看身份与所在岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
+      { cmd: 'claim', label: '认领岗位', detail: '把一个空岗认领到自己名下', group: group('session', '对会话') },
+      { cmd: 'handoff', label: '交接', detail: '把在任身份交给下一条会话（二级可选是否顺手退役）', group: group('session', '对会话') },
+      { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 降权限 + 标题加（已退役）', group: group('session', '对会话') },
+      // ── 对体系 ────────────────────────────────────────────────────
+      { cmd: 'post', label: '开新岗位', detail: '建空岗，或在二级里选"建会话并认领接岗"', group: group('system', '对体系') },
+      { cmd: 'transfer', label: '让岗位换人', detail: '把某个岗位直接转给指定会话，不建新会话', group: group('system', '对体系') },
       { cmd: 'unpost', label: '终结空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('system', '对体系') },
       { cmd: 'deretire', label: '让某个会话退役', detail: '代别人退役（需体系主 / 同项目项目主）', group: group('system', '对体系') },
-      { cmd: 'initialize', label: '检查 / 补全骨架', detail: '只补缺失文件，已有内容一字不动', group: group('system', '对体系') },
+      { cmd: 'initialize', label: '检查 / 补全文件骨架', detail: '只补缺失文件，已有内容一字不动', group: group('system', '对体系') },
     ]
     // 只保留**真有菜单分支**的命令：拿它再跑一次本函数，unknown-command 的直接剔掉。
     // 这样以后补了新分支，目录自动出现，不需要改这里。
