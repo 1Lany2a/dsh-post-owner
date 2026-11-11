@@ -455,20 +455,55 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
         }
       }
 
+      /* ⑤ 标题（2026-11-11 用户：模型 / 标题都要能在这里填）。
+         标题是**自由文本**，选择列表装不下 ⇒ 这屏给两行：
+           · 「不设标题」＝普通 enter 行（path 里放一个空的 `title:` 段）
+           · 「自定义标题」＝带 `input` 声明的行，客户端把它渲染成输入框；
+             提交时把 `input.pathPrefix + 值` 拼进 path 的下一段。
+         值原样透传（不清洁、不替换空格）；最终执行时走 `params` 而不是拼进命令行，
+         原因见 `runCommandLine` 上方那段注释（宿主执行器只吃命令行文本，会被空白切碎）。 */
+      const hasTitle = rest.some((s) => s.startsWith('title:'))
+      if (!hasTitle) {
+        return {
+          ok: true,
+          options: [
+            option('title:', '⑤ 不设标题（默认）', '接任者的标题由宿主自动生成，通常是「[岗位] 时间 · 任务首句」', {
+              group: group('w5', '逐项设置 · ⑤ 标题'),
+              enter: true,
+              path: ['wizard', ...rest, 'title:'],
+            }),
+            option('', '⑤ 自定义标题', '在下面的输入框里写，回车确认；留空等于不设', {
+              group: group('w5', '逐项设置 · ⑤ 标题'),
+              /* 这一行不是动作：它带的是输入控件，客户端见到 `input` 就渲染成输入框 */
+              action: false,
+              input: {
+                placeholder: '比如：ASR 岗位接任',
+                submitLabel: '用这个标题',
+                pathPrefix: 'title:',
+              },
+            }),
+          ],
+        }
+      }
+      const titleValue = seg('title:')
+
       const presetName = (listAgentPresets().items.find((row) => row.id === mode) || {}).name || mode
       const modelPart = model && model !== 'inherit' ? ` model=${model}` : ''
       const modelWord = modelPart ? `模型 ${model}` : '模型跟随当前会话'
+      const titleWord = titleValue ? `标题「${titleValue}」` : '标题自动生成'
       const base = `key=${layerKey} preset=${mode} perm=${perm}${modelPart}`
       return {
         ok: true,
         options: [
-          option(base, '⑤ 就这么建', `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord}`, {
-            group: group('w5', '逐项设置 · ⑤ 建它'),
+          option(base, '⑥ 就这么建', `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord} ｜ ${titleWord}`, {
+            group: group('w6', '逐项设置 · ⑥ 建它'),
             action: true,
+            /* 标题走结构化 params：命令行那条路会被空白切碎（见 runCommandLine 上方注释）。 */
+            ...(titleValue ? { params: { title: titleValue } } : {}),
             confirmation: {
               title: '确认按这组参数新建接班会话？',
               description:
-                `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord}。` +
+                `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord} ｜ ${titleWord}。` +
                 '会新建一条会话、把交接任务排进去、并把在任身份转给它。**建成功后你会自动退役**（交出岗位 + 写退役记录，不降沙箱）。',
               confirmLabel: '确认新建',
               cancelLabel: '取消',
@@ -795,7 +830,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
       // ── 对会话 ────────────────────────────────────────────────────
       { cmd: 'register', label: '查看身份与所在岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
       { cmd: 'claim', label: '认领岗位', detail: '把一个空岗认领到自己名下', group: group('session', '对会话') },
-      { cmd: 'handoff', label: '交接', detail: '把在任身份交给下一条会话（二级可选是否顺手退役）', group: group('session', '对会话') },
+      { cmd: 'handoff', label: '交接', detail: '把在任身份交给一条新会话；建成功你就自动退役', group: group('session', '对会话') },
       { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 写退役记录；不降沙箱，再认领一个岗位就回来', group: group('session', '对会话') },
       // ── 对体系 ────────────────────────────────────────────────────
       { cmd: 'post', label: '开新岗位', detail: '建空岗，或在二级里选"建会话并认领接岗"', group: group('system', '对体系') },
@@ -916,9 +951,16 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
  * Run ONE slash-command tail through the host executor (preferred: it logs command/run + command/done,
  * so the receipt renders as a persistent flow node) with the in-process fallback.
  */
-async function runCommandLine(ctx, definition, agent, line, rawInput) {
+async function runCommandLine(ctx, definition, agent, line, rawInput, params) {
   const commands = serviceOf(ctx, 'commands')
-  if (commands && typeof commands.execute === 'function') {
+  /* 2026-11-11（用户要「标题也能在逐项设置里填」）：
+     带结构化 `params` 时**必须**走 in-process，不能用宿主执行器。
+     因为宿主执行器只吃一行命令文本（`commands.execute(agent, line, ...)`），
+     而 `handoffCommand` 解析 flag 用的是 `parseFlags(words(...))` —— 按空白切、不解释引号。
+     标题这种自由文本一旦进那行字符串，`title=我的 标题` 会被切成两段。
+     代价：这条命令在宿主看来不是一个 flow 节点（少了 command/run 日志），
+     但它照样执行、回执一样返回；比"把用户输入的标题悄悄改写掉"更能接受。 */
+  if (!params && commands && typeof commands.execute === 'function') {
     try {
       const execution = await commands.execute(agent, line, [], new AbortController().signal)
       if (execution && execution.result) {
@@ -935,7 +977,12 @@ async function runCommandLine(ctx, definition, agent, line, rawInput) {
   }
   // Fallback: run the definition in-process (no flow node, but the action still happens).
   try {
-    const result = await definition.handler({ agent, rawInput: String(rawInput ?? ''), commandId: 'menu' })
+    const result = await definition.handler({
+      agent,
+      rawInput: String(rawInput ?? ''),
+      commandId: 'menu',
+      ...(params ? { params } : {}),
+    })
     return { ok: result.kind === 'success', kind: result.kind, text: result.text }
   } catch (error) {
     return { ok: false, kind: 'error', text: `菜单动作执行失败：${error?.message || String(error)}` }
@@ -943,7 +990,7 @@ async function runCommandLine(ctx, definition, agent, line, rawInput) {
 }
 
 /** Execute one menu choice through the very same command definition the typed line uses. */
-export async function runMenuChoice(ctx, deps, { command, sessionId, input }) {
+export async function runMenuChoice(ctx, deps, { command, sessionId, input, params }) {
   const definition = (deps.commandDefs || []).find((item) => item.name === command)
   if (!definition) return { ok: false, kind: 'error', text: `未知命令：${command}` }
   let agent = null
@@ -983,7 +1030,7 @@ export async function runMenuChoice(ctx, deps, { command, sessionId, input }) {
 
   // 1.0（2026-11-03）：`/pause-all` 的「写待确认 → 带 --confirm 执行」两步协议随该命令一起下线，
   // 菜单里这段一次点选走两步的补丁没有命令能触发 ⇒ 删除（能力不存在了，不是忘了搬）。
-  return runCommandLine(ctx, definition, agent, line, input)
+  return runCommandLine(ctx, definition, agent, line, input, params)
 }
 
 /**
@@ -1357,10 +1404,21 @@ export function registerMenuRoutes(ctx, deps) {
       if (!parsed.ok) return rejectBody(res, parsed)
       const body = parsed.body
       try {
+        /* 2026-11-11：结构化参数透传（目前只开 `title` 一个键）。
+           为什么只开一个：`params` 会被原样交进命令 handler 的 `invocation.params`，
+           那是「分步表单」的通道。开成通用字典等于让前端能绕过命令行直接设任意 flag ——
+           现在唯一需要它的是「标题里有空格」这一种情况，所以只放 title。 */
+        const params = {}
+        const rawParams = body.params
+        if (rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams)) {
+          const title = typeof rawParams.title === 'string' ? rawParams.title.trim() : ''
+          if (title) params.title = title
+        }
         const out = await runMenuChoice(ctx, deps, {
           command: String(body.command || ''),
           sessionId: String(body.sessionId || ''),
           input: body.input ?? '',
+          ...(Object.keys(params).length ? { params } : {}),
         })
         writeJson(res, 200, out)
       } catch (error) {

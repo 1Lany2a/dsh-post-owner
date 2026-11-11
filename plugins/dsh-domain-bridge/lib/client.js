@@ -1800,6 +1800,19 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
 .dbhm-ack input:checked::after{content:"✓";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dbhp-on-accent);font-size:9px;line-height:1;font-weight:700}
 .dbhm-ack input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dbhp-accent-line)}
 .dbhm-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:11px}
+/* 执行结果区（2026-11-11）：回执进这里，不再挤进 footer 那一行 */
+.dbhm-result{margin:8px 10px 10px;padding:11px 12px;border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);background:var(--dbhp-well-deep);display:flex;flex-direction:column;gap:8px;min-height:0}
+.dbhm-result[hidden]{display:none}
+.dbhm-result-head{font-size:11px;letter-spacing:.08em;color:var(--dbhp-dim2)}
+.dbhm-result-text{margin:0;max-height:min(46vh,420px);overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:var(--dbhp-mono);font-size:11.5px;line-height:1.65;color:var(--dbhp-fg);user-select:text}
+.dbhm-result-text::-webkit-scrollbar{width:9px}
+.dbhm-result-text::-webkit-scrollbar-thumb{background:var(--dbhp-line);border-radius:8px;border:3px solid transparent;background-clip:content-box}
+.dbhm-result-actions{display:flex;justify-content:flex-end;gap:8px}
+/* 自由文本输入行（标题这类）：输入框 + 确定，不是可选中的动作行 */
+.dbhm-input-row{display:flex;align-items:center;gap:8px;padding:8px 9px}
+.dbhm-input{flex:1;min-width:0;box-sizing:border-box;padding:7px 10px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:12px;outline:none;box-shadow:inset 0 1px 2px rgba(60,60,70,.06)}
+.dbhm-input:focus{border-color:var(--dbhp-accent-line)}
+.dbhm-input::placeholder{color:var(--dbhp-dim2)}
 .dbhm-btn{padding:6px 13px;border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-well);background:none;color:var(--dbhp-dim);font:inherit;font-size:11.5px;cursor:pointer}
 .dbhm-btn:hover,.dbhm-btn:focus-visible{color:var(--dbhp-fg);background:var(--dbhp-well-hover);outline:none}
 .dbhm-btn.is-danger{border-color:var(--dbhp-danger);color:var(--dbhp-danger)}
@@ -1909,6 +1922,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       let confirmEl = null
       let footEl = null
       let statusEl = null
+      let resultEl = null
       let doneBtn = null
       let backBtn = null
       let mounted = false
@@ -2008,7 +2022,12 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         listEl.hidden = true
         confirmEl = el('div', 'dbhm-confirm')
         confirmEl.hidden = true
-        bodyEl.append(stateEl, errorEl, listEl, confirmEl)
+        /* 2026-11-11（用户）：「命令执行结果显示不方便查看，我觉得开一个文本显示框会好一些」。
+           回执不再塞进 footer 那一行，而是进这块可滚动的文本区（保留换行、等宽、可选中）。
+           footer 的 `.dbhm-status` 留着只放一行摘要（正在执行 / 失败原因）。 */
+        resultEl = el('div', 'dbhm-result')
+        resultEl.hidden = true
+        bodyEl.append(stateEl, errorEl, listEl, confirmEl, resultEl)
 
         footEl = el('footer', 'dbhm-foot')
         const keys = el('span', 'dbhm-keys', '↑↓ 选 · Enter 定 · Esc 关')
@@ -2071,6 +2090,8 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         confirmEl.textContent = ''
         listEl.hidden = true
         errorEl.hidden = true
+        resultEl.hidden = true
+        resultEl.textContent = ''
         stateEl.hidden = false
         backdrop.hidden = false
         if (typeof card.focus === 'function') card.focus({ preventScroll: true })
@@ -2095,6 +2116,10 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         backdrop.hidden = true
         confirmEl.hidden = true
         confirmEl.textContent = ''
+        if (resultEl) {
+          resultEl.hidden = true
+          resultEl.textContent = ''
+        }
         if (listEl) listEl.textContent = ''
         if (searchEl) searchEl.value = ''
         log(`[结果] trace=${trace} 关闭命令菜单 /${state.command}`)
@@ -2231,6 +2256,13 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
                只是把连续的同组行包成一个壳（不重排），所以 indexOf 与视觉顺序一致。
                以后改 `filtered()` 的排序规则时，这里不用再动。 */
             const at = rows.indexOf(row)
+            /* 自由文本输入行（2026-11-11）：后端在这一行声明了 input（placeholder /
+               submitLabel / pathPrefix），客户端渲染成「输入框 + 确定」。它不是动作行，
+               点它不执行命令，只把值拼进 path 的下一段再请求下一屏。 */
+            if (row && row.input && typeof row.input === 'object') {
+              wrap.append(buildInputRow(row, at))
+              continue
+            }
             const id = row && row.id != null ? String(row.id) : ''
             const isCurrent = row && row.active === true
             /* v1.2（对齐样稿）：三类行视觉分开
@@ -2266,6 +2298,49 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           }
           listEl.append(wrap)
         }
+      }
+
+      /* 自由文本输入行（2026-11-11）。为什么不复用顶部的搜索框：那个是「过滤当前列表」，
+         语义完全不同；混用会让"我在输入标题"和"我在筛选项"互相踩。 */
+      function buildInputRow(row, at) {
+        const spec = (row && row.input) || {}
+        const wrap = el('div', 'dbhm-input-row')
+        wrap.dataset.index = String(at)
+        const box = document.createElement('input')
+        box.type = 'text'
+        box.className = 'dbhm-input'
+        box.placeholder = spec.placeholder || '在这里输入…'
+        box.dataset.act = 'input-field'
+        box.setAttribute('aria-label', spec.placeholder || '输入内容')
+        const go = el('button', 'dbhm-btn', spec.submitLabel || '确定')
+        go.type = 'button'
+        go.dataset.act = 'input-submit'
+        go.dataset.index = String(at)
+        wrap.append(box, go)
+        return wrap
+      }
+
+      /* 执行结果 → 主体里的可滚动文本区（2026-11-11 用户：结果不方便查看，开个文本框）。
+         footer 那行 `.dbhm-status` 只留一句摘要，完整回执进这里；保留换行、等宽、可选中复制。 */
+      function showResult(text, kind) {
+        const body = String(text == null ? '' : text).replace(/\r\n/g, '\n')
+        resultEl.hidden = false
+        resultEl.textContent = ''
+        resultEl.append(el('div', 'dbhm-result-head', kind === 'err' ? '执行失败' : '执行结果'))
+        const pre = document.createElement('pre')
+        pre.className = 'dbhm-result-text'
+        pre.textContent = body || '（没有回执内容）'
+        const actions = el('div', 'dbhm-result-actions')
+        const back = el('button', 'dbhm-btn', '返回上一屏')
+        back.type = 'button'
+        back.dataset.act = 'result-back'
+        const closeBtn = el('button', 'dbhm-btn', '关闭')
+        closeBtn.type = 'button'
+        closeBtn.dataset.act = 'close'
+        actions.append(back, closeBtn)
+        resultEl.append(pre, actions)
+        listEl.hidden = true
+        confirmEl.hidden = true
       }
 
       function renderConfirm(option) {
@@ -2327,32 +2402,37 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         setStatus('正在执行…', 'busy')
         log(`[入口] trace=${trace} 执行 /${state.command} input=${id} key=${state.key || '-'}`)
         try {
-          const outcome = await post('run', { command: state.command, sessionId: state.sessionId, key: state.key, input: id })
+          const outcome = await post('run', {
+            command: state.command,
+            sessionId: state.sessionId,
+            key: state.key,
+            input: id,
+            /* 结构化参数（目前只有 title）：标题这类自由文本不能拼进命令行 ——
+               宿主执行器只吃一行文本，按空白切、不解释引号。后端见到 params 会强制走 in-process。 */
+            ...(option && option.params ? { params: option.params } : {}),
+          })
           if (!state.open) return
           state.submitting = false
           if (outcome && outcome.ok === false) {
-            setStatus(`执行失败：${outcome.text || '后端没有给出原因'}`, 'err')
-            renderList()
-            log(`[异常] trace=${trace} 执行失败 /${state.command}：${outcome.text || '-'}`)
+            const why = String((outcome && outcome.text) || '后端没有给出原因')
+            setStatus(`执行失败：${why.replace(/\s+/g, ' ').slice(0, 80)}`, 'err')
+            showResult(why, 'err')
+            log(`[异常] trace=${trace} 执行失败 /${state.command}：${why}`)
             return
           }
           state.receipt = (outcome && outcome.text) || '已执行'
-          setStatus(`已执行 · ${state.receipt.replace(/\s+/g, ' ').slice(0, 120)}`, 'ok')
-          listEl.hidden = true
-          if (!doneBtn) {
-            doneBtn = el('button', 'dbhm-btn', '关闭')
-            doneBtn.type = 'button'
-            doneBtn.title = '关闭命令菜单'
-            doneBtn.setAttribute('aria-label', '关闭命令菜单')
-            doneBtn.dataset.act = 'close'
-            footEl.append(doneBtn)
-          }
+          /* 完整回执在结果区，footer 只留一句「已执行」——
+             以前这里塞前 120 字摘要，长回执会把 footer 撑成两行、还右对齐挤在一起，
+             正是用户说的"结果不方便查看"。摘要短到一眼能扫过就够。 */
+          setStatus('已执行', 'ok')
+          showResult(state.receipt, 'ok')
           log(`[结果] trace=${trace} 执行成功 /${state.command} input=${id}`)
         } catch (error) {
           if (!state.open) return
           state.submitting = false
           const text = error && error.message ? error.message : String(error)
-          setStatus(`执行失败：${text}`, 'err')
+          setStatus(`执行失败：${text.replace(/\s+/g, ' ').slice(0, 80)}`, 'err')
+          showResult(text, 'err')
           log(`[异常] trace=${trace} 执行异常 /${state.command}：${text}`)
         }
       }
@@ -2372,6 +2452,28 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         /* v1.1：从二级回一级目录（不是关闭整个菜单） */
         if (act === 'back') {
           open('', state.sessionId, '')
+          return
+        }
+        /* 结果区里的「返回上一屏」：回到产生这个结果的那一屏（同一个 path），
+           否则执行完就只能关掉重开，等于把用户赶出去。 */
+        if (act === 'result-back') {
+          const keep = Array.isArray(state.path) ? [...state.path] : []
+          open(state.command, state.sessionId, state.key, { fromRoot: state.fromRoot, path: keep })
+          return
+        }
+        /* 输入行的「确定」：把输入框里的值拼进 path 的下一段。
+           值**原样**带过去（不 trim 中间、不替换空格）—— 用户写什么就该是什么。 */
+        if (act === 'input-submit') {
+          const index = Number(button.dataset.index)
+          const rows = filtered()
+          const option = rows[Number.isFinite(index) ? index : -1]
+          const row = button.closest('.dbhm-input-row')
+          const box = row ? row.querySelector('.dbhm-input') : null
+          const value = box ? String(box.value == null ? '' : box.value) : ''
+          const prefix = (option && option.input && option.input.pathPrefix) || ''
+          const next = [...state.path, prefix + value]
+          log(`[分支] trace=${card.dataset.trace || '-'} /${state.command} 输入并进入下一层`)
+          open(state.command, state.sessionId, state.key, { fromRoot: state.fromRoot, path: next })
           return
         }
         if (act === 'retry') {
