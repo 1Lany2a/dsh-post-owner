@@ -2032,6 +2032,17 @@ function initTheme() {
   if (t !== 'light' && t !== 'dark') { t = 'dark'; try { t = localStorage.getItem('space-theme') || 'dark'; } catch (e) {} }
   setTheme(t);
 }
+/* 父窗口（hub）切主题时走 postMessage **原地换色**，不重载本页（2026-11-11 修）。
+   以前 hub 用"换 iframe src"的方式通知 ⇒ 每次切主题都整页重载：重新下载 HTML、
+   重新执行脚本、重新 fetch /state、重建全部布局，看起来就是"拓扑图要重新等几秒"。
+   而 setTheme() 本来就只改 CSS token + markDirty 重绘，完全没必要重来一遍。 */
+window.addEventListener('message', (e) => {
+  if (e.source !== window.parent) return;      /* 只认父窗口 */
+  const d = e.data;
+  if (!d || d.type !== 'space-theme') return;
+  if (d.theme !== 'light' && d.theme !== 'dark') return;
+  setTheme(d.theme);
+});
 function toast(msg, bad) {
   const box = $('toast');
   box.textContent = msg;

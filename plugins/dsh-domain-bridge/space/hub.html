@@ -2128,19 +2128,34 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     setShade(view, false);
   }
 
-  /** 主题切换：两层都按新主题重设地址；正在看的那层必须"就绪后再露"。 */
+  /**
+   * 主题切换：**只通知，不重载**（2026-11-11 修）。
+   *
+   * 以前这里对每层调 `loadFrame` ⇒ 换 iframe 的 `src` ⇒ 整页重载（HTML + 脚本 +
+   * fetch /state + 全量重绘）。用户看到的就是"每次切主题，拓扑图都要重新等几秒"。
+   *
+   * 而两个子页本来就有**原地换色**的能力：`setTheme()` 只做三件事——改 `data-theme`、
+   * `readTokens()` 重读 CSS 变量、`markDirty()` 重绘，**不重建场景、不重新拉数据**
+   * （见 topology.html / network.html 的 setTheme）。所以"必须重载才能换色"这个前提
+   * 从来不成立，是这里通知方式选错了。
+   *
+   * 现在改成 postMessage 通知；url 里的 `theme=` 只留给**冷启动第一帧**。
+   * 只有已经加载完的层才发（正在加载的层会从自己的 url 拿到新主题）；
+   * 还没加载过的层不用管——它下次 load 时 `frameUrl()` 会带上当前主题。
+   */
   function reloadFramesForTheme() {
     if (!frames.topology) return;
+    const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     for (const v of FRAME_VIEWS) {
       const f = frames[v];
       if (!f) continue;
-      const everLoaded = f.dataset.loaded === '1' || Boolean(f.getAttribute('src'));
-      if (v === viewNow) {
-        /* 正在看的这一层：遮罩立刻盖上，等就绪再淡出 —— 期间这一层始终 is-on（可见） */
-        void (async () => { await loadFrame(v); setShade(v, false); })();
-      } else if (everLoaded) {
-        /* 没在看的：静默换；下次切过去会因 loaded=0 重新等就绪 */
-        void loadFrame(v);
+      if (f.dataset.loaded !== '1' || f.dataset.loading === '1') continue;
+      try {
+        const w = f.contentWindow;
+        if (w) w.postMessage({ type: 'space-theme', theme }, '*');
+      } catch (e) {
+        /* 跨源 / blob 上下文里拿不到 contentWindow 也不该炸：换色是锦上添花，
+           拿不到就等下次冷启动用 url 里的 theme。 */
       }
     }
   }
