@@ -29,7 +29,11 @@ import { hostIdentity, projectFromCwd, forgedIdentityHints } from '../../core/id
 import { resolveProjectForState } from '../../core/project-resolver.js'
 import { claimPost, handoffPost, openPost, releasePost, terminatePost } from '../../core/primitives.js'
 import { readBoard, refreshBoard } from '../../core/board.js'
-import { stateRoot } from '../../core/shared.js'
+import { stateRoot, SCOPE_SESSION } from '../../core/shared.js'
+// 2026-11-11「退役可逆」：认领成功后要清退役标记。判据（retire.js 的 `retiredStateOf`）
+// 与写入口（session-records.js 的原子写）**都复用现成的**，工具层只做"把两件事接起来"。
+import { readSessionRecord, retiredStateOf } from '../../core/retire.js'
+import { writeDomainStateAtomic } from '../../core/session-records.js'
 
 function textOf(value) {
   return value === undefined || value === null ? '' : String(value).trim()
@@ -64,6 +68,55 @@ function withIdentityNote(result, args) {
   const note = identityNote(args)
   if (!note || !result || typeof result !== 'object') return result
   return { ...result, identityNote: note }
+}
+
+/**
+ * 退役可逆（2026-11-11 用户拍板）：退役者**认领成功**后自动解除退役。
+ *
+ * 为什么放在工具层而不是 `core/primitives.js`：`claimPost` 只认账本，不该知道
+ * "会话状态文件"这种东西（core 层连 `session-records.js` 都不 import，见 `retire.js` 头注释）。
+ * 工具层是宿主适配层，正好夹在"账本变了"和"会话状态要跟着变"之间。
+ *
+ * 三条判据全中才写（缺一都不写，也不报错）：
+ *   ① 这次 claim 真的成功了（回执 `ok`）；
+ *   ② 认领的**目标会话就是调用者自己**——代别人认领不许动别人的退役状态；
+ *   ③ 它当前处于"生效中的退役"（`retiredAt` 有值且没被 `retiredClearedAt` 解除过）。
+ * 已经解除过的不再写：幂等，不刷新时间戳。
+ *
+ * 写失败**绝不**把一次成功的认领变成失败（账本已经变了）：如实挂 `reentry` 字段，
+ * 让人看见"岗位拿到了、但闸仍按退役算"。
+ */
+function clearRetiredAfterSelfClaim(receipt, sessionId, stateDir) {
+  if (!receipt || receipt.ok !== true) return receipt
+  const detail = receipt.detail || {}
+  const newOwner = textOf(detail.newOwner)
+  const actor = textOf(sessionId)
+  if (!newOwner || !actor || newOwner !== actor) return receipt
+  const read = readSessionRecord(stateDir, actor)
+  if (!retiredStateOf(read).retired) return receipt
+  const at = new Date().toISOString()
+  let written = null
+  try {
+    written = writeDomainStateAtomic(
+      stateDir,
+      actor,
+      {
+        retiredClearedAt: at,
+        retiredClearedBy: actor,
+        retiredClearedNote: '认领岗位后自动回到体系（退役可逆，2026-11-11）',
+      },
+      SCOPE_SESSION,
+    )
+  } catch (error) {
+    warn(`[retire-reentry] traceId=${textOf(receipt.operationId) || 'none'} 异常：清 ${actor} 的退役标记时抛错（${error && error.message ? error.message : String(error)}）；岗位已认领成功，闸仍按退役算。`)
+    return { ...receipt, reentry: { retiredCleared: false, reason: 'threw', error: error && error.message ? error.message : String(error) } }
+  }
+  if (written && written.ok) {
+    warn(`[retire-reentry] traceId=${textOf(receipt.operationId) || 'none'} 结果：${actor} 认领成功后退役标记已解除（retiredClearedAt=${at}）。`)
+    return { ...receipt, reentry: { retiredCleared: true, retiredClearedAt: at } }
+  }
+  warn(`[retire-reentry] traceId=${textOf(receipt.operationId) || 'none'} 异常：${actor} 的退役标记**没清掉**（${(written && written.reason) || 'unknown'}）；岗位已认领成功，但闸仍按退役算。`)
+  return { ...receipt, reentry: { retiredCleared: false, reason: (written && written.reason) || 'unknown' } }
 }
 
 // ---------------------------------------------------------------- D2：代退役后的 inject 通知
@@ -225,20 +278,19 @@ export function buildPostOwnerTools(ctx, config) {
         if (!who.ok) return who.receipt
         const src = args || {}
         if (!textOf(src.postId) && !resolveProject(src, who.cwd)) return projectRequired()
-        return withIdentityNote(
-          claimPost(stateDir(), {
-            postId: src.postId,
-            name: src.name,
-            project: resolveProject(src, who.cwd),
-            targetSessionId: src.targetSessionId,
-            expectedRevision: src.expectedRevision,
-            actorSessionId: who.sessionId,
-            operationId: src.operationId,
-            kind: 'work',
-            securityEnabled,
-          }),
-          src,
-        )
+        const receipt = claimPost(stateDir(), {
+          postId: src.postId,
+          name: src.name,
+          project: resolveProject(src, who.cwd),
+          targetSessionId: src.targetSessionId,
+          expectedRevision: src.expectedRevision,
+          actorSessionId: who.sessionId,
+          operationId: src.operationId,
+          kind: 'work',
+          securityEnabled,
+        })
+        // 退役可逆：自己认领成功后自动解除退役（判据与写入口都在现成模块里）。
+        return withIdentityNote(clearRetiredAfterSelfClaim(receipt, who.sessionId, stateDir()), src)
       },
     ),
 

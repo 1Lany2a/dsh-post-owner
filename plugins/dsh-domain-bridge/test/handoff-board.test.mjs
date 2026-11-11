@@ -215,8 +215,13 @@ try {
     for (const name of ['send', 'board']) {
       eq(gate(name).allow, true, `D2 退役者仍可用通讯面工具 ${name}`)
     }
-    for (const name of ['claim', 'handoff', 'release', 'terminate', 'post']) {
-      eq(gate(name).allow, false, `D3 退役者不能用治理工具 ${name}`)
+    /* 2026-11-11（用户拍板「退役可逆」）：`claim` 从"被拒"改成"放行"——
+       它是退役者**回到体系的唯一通道**，认领成功后由工具层写 `retiredClearedAt` 自动解除退役。
+       其余治理工具仍然被拒：用户要的是"能回来干活"，不是"能绕开退役这把闸"。 */
+    eq(gate('claim').allow, true, 'D3 退役者可以 claim（回归通道：认领空岗后自动解除退役）')
+    eq(Retire.REENTRY_TOOL_NAMES.includes('claim'), true, 'D3b 回归通道白名单导出（可被测试/文档引用）')
+    for (const name of ['handoff', 'release', 'terminate', 'post']) {
+      eq(gate(name).allow, false, `D3c 退役者不能用治理工具 ${name}`)
     }
     // 2.0（T16 收尾）：只读白名单里的工具名必须**真在 1.0 工具面上**。
     // 这条原来是 `list_domain_sessions`——它随工具面收敛到 11 个已经下线，拿它做探针等于

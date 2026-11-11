@@ -57,6 +57,23 @@ export const READONLY_TOOL_NAMES = [
 // 1.0（T16a-1）：能用的只有 `send` 与 `board`（`who`/`withdraw_domain_message`/`list_domain_queue` 已随工具面收敛下线）。
 export const MESSAGING_TOOL_NAMES = ['send', 'board']
 
+/**
+ * 退役者**可以自己重新入体**的工具（2026-11-11 用户拍板「退役可逆」）。
+ *
+ * 只放 `claim`：它既是「认领一个空岗」，也是退役者回到体系的**唯一通道**。
+ * 认领成功后由工具层（`tools-v2.js` 的 claim handler）写 `retiredClearedAt` 解除退役。
+ *
+ * 为什么不直接加进 `READONLY_TOOL_NAMES`：那张表是"只读查询"，`claim` 是写操作，
+ * 混在一起会让下一个读代码的人以为"claim 只读"。语义分表，判据可以合并。
+ * 为什么不把 `post` / `handoff` 也放进来：那会让退役者重新拿到**治理权**，
+ * 而用户要的是"能回来干活"，不是"能绕开退役这把闸"。回来之后有了岗位，
+ * 权限自然按新岗位算，那时闸也已经不再拦它了。
+ */
+export const REENTRY_TOOL_NAMES = ['claim']
+
+/** 退役者可以执行的**回归通道**命令（与 `REENTRY_TOOL_NAMES` 同一口径，只是命令面）。 */
+export const REENTRY_COMMAND_NAMES = ['claim']
+
 /** 把一行命令原文切成 argv（与 commands.js 的 `words()` 同口径：空白分隔、不解释引号）。 */
 export function splitArgv(rawInput) {
   return String(rawInput ?? '')
@@ -137,23 +154,28 @@ export function retiredStateOf(read) {
   }
 }
 
-/** 解除退役的标准姿势文案：**必须由别的会话**执行，且显式带 clearRetired + note。 */
-export function clearRetiredHowTo(sessionId) {
-  const id = String(sessionId ?? '<它的会话id>')
+/**
+ * 解除退役的标准姿势文案（2026-11-11 用户拍板「退役可逆」改口径）：
+ * **再认领一个空岗就自动回来** —— 不需要第二个人批准，也不需要调任何"恢复"工具。
+ *
+ * 旧文案让退役者去找 `set_domain_state(..., clearRetired:true)`，那个工具在 1.0 已经下线
+ * （`shared/text.js` 里明写"不在了"）⇒ 等于把人指向一个不存在的出口。
+ * 参数不再使用，保留形参只是为了不改调用点。
+ */
+export function clearRetiredHowTo() {
   return (
-    `让**别的会话**（体系主 / 项目主 / 人）执行：` +
-    `set_domain_state(scope='session', domain='${id}', state='active', clearRetired:true, note='为什么解除')。` +
-    `退役者自己解除会被拒（retired-self-clear）。`
+    '再认领一个空岗就自动回到体系：`/claim <项目:岗位>`（不知道有哪些空岗就裸跑 `/claim` 列出来），' +
+    '或在面板上点那个空岗的「认领」图标。认领成功后退役标记由系统自动清掉，不需要别人批准。'
   )
 }
 
 /** 退役者再敲 `/retire` 时的幂等回执（不是错误）。 */
 export const ALREADY_RETIRED_TEXT =
   '你已经退役（脱离协作体系），这条命令是幂等的：不会再改任何账。' +
-  '要回来请让体系主或人在面板上解除（退役只能由别人解除）。'
+  '要回来，再认领一个空岗就行（`/claim`）——退役不是禁令，只表示你当前没有岗位。'
 
 const RETIRED_COMMAND_REFUSAL =
-  '你已退役（脱离协作体系），这条命令不再执行。要回来请让体系主或人在面板上解除。'
+  '你已退役（脱离协作体系），这条治理命令不再执行。要回来：再认领一个空岗（`/claim`）。'
 
 /**
  * 命令闸：退役者只放行 `READONLY_COMMAND_SHAPES` 里的只读形态。
@@ -180,14 +202,11 @@ export function commandRetireGate({ name, rawInput, sessionId, stateDir } = {}) 
 
   const command = String(name ?? '')
   if (command === 'retire') return { allow: true, retired: true, reason: 'already-retired', text: ALREADY_RETIRED_TEXT }
-  if (command === 'resume' && argv.length > 0) {
-    return {
-      allow: false,
-      retired: true,
-      reason: 'retired-self-clear',
-      text: `你已退役（脱离协作体系），**不能自己解除**（retired-self-clear）。退役只能由别人解除：${clearRetiredHowTo(key)}`,
-    }
-  }
+  /* 2026-11-11（用户拍板「退役可逆」）：`/claim` 是退役者回到体系的通道，放行。
+     这里原本是 `command === 'resume'` 的 `retired-self-clear` 拒绝分支 —— 那条是**死代码**
+     （`/resume` 在 1.0 里根本不存在，`buildCommandDefs` 没有它），留着只会让人以为
+     还有一条"自己解除会被拒"的路径需要维护。整段删除。 */
+  if (REENTRY_COMMAND_NAMES.includes(command)) return { allow: true, retired: true, reentry: true }
   const shape = READONLY_COMMAND_SHAPES[command]
   const readonly = typeof shape === 'function' && shape(argv) === true
   if (readonly) return { allow: true, retired: true }
@@ -214,6 +233,9 @@ export function toolRetireGate({ name, sessionId, stateDir } = {}) {
   }
   if (!retiredStateOf(read).retired) return { allow: true, retired: false }
   if (READONLY_TOOL_NAMES.includes(String(name ?? ''))) return { allow: true, retired: true }
+  // 2026-11-11（用户拍板「退役可逆」）：`claim` 是退役者回来的通道，放行；
+  // 认领成功后由 `tools-v2.js` 的 claim handler 写 `retiredClearedAt` 解除退役。
+  if (REENTRY_TOOL_NAMES.includes(String(name ?? ''))) return { allow: true, retired: true, reentry: true }
   // T9：通讯面与告示板对退役者始终开放（退役≠闭麦）。
   if (MESSAGING_TOOL_NAMES.includes(String(name ?? ''))) return { allow: true, retired: true, comms: true }
   return {
@@ -221,7 +243,7 @@ export function toolRetireGate({ name, sessionId, stateDir } = {}) {
     retired: true,
     reason: 'retired-write-tool',
     text:
-      `你已退役（脱离协作体系），「${name}」是写操作，不再执行（写盘能力是否被收回另说：降档不是硬隔离）。` +
-      `要回来：${clearRetiredHowTo(key)}`,
+      `你已退役（脱离协作体系），「${name}」是治理写操作，不再执行。` +
+      `要回来：${clearRetiredHowTo()}`,
   }
 }

@@ -139,11 +139,15 @@ const EXPECTED_COMMANDS = [
   'spawn',
   'newpost',
   'unpost',
+  // 2026-11-11（用户九条清单）：菜单有「认领岗位」「让岗位换人」两个入口，
+  // 命令层补齐了 `/claim` / `/transfer`（补之前从菜单点进去必然失败）。
+  'claim',
+  'transfer',
   'deretire',
 ].sort()
 ok(
   JSON.stringify(commandDefs.map((d) => d.name).sort()) === JSON.stringify(EXPECTED_COMMANDS),
-  `斜杠命令必须恰好十条（实际：${commandDefs.map((d) => d.name).join(', ')}）`,
+  `斜杠命令必须恰好十二条（实际：${commandDefs.map((d) => d.name).join(', ')}）`,
 )
 
 // ③ 路由面：菜单 3 条 + hub 7 条（路径都是固定 exact，不接子路径）

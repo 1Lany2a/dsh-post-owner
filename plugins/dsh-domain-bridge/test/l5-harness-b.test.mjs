@@ -219,7 +219,12 @@ try {
     //   CLI 与 harness-b 走同一份卡逻辑，所以这轮改动对三个适配器**同时**生效。
     //   ⚠️ 这条不放松 C1/C3 的判据：白名单只吃"**为什么这属于内核语义**"这个理由，
     //   不含任何宿主调用（C6 的 ctx=0 仍然逐行验）。
-    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js'])
+    // `retire.js`（2026-11-11，用户拍板「退役可逆 / 退役不降沙箱」）改了三处，全是退役判据的
+    // **内核语义**，零宿主调用（C6 的 ctx=0 仍然逐行验）：
+    //   ① 回归通道 `REENTRY_TOOL_NAMES` / `REENTRY_COMMAND_NAMES` 放行 `claim`——退役者能自己回来；
+    //   ② 删掉 `retired-self-clear` 那条**死分支**（`/resume` 在 1.0 根本不存在，留着只会误导）；
+    //   ③ 三处文案改口径（旧文案让人去找已下线的 `set_domain_state`，等于指向不存在的出口）。
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true

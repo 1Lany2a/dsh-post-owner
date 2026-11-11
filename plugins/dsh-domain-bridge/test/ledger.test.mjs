@@ -289,8 +289,13 @@ try {
     const sdRetired = stateDirOf('tool-retired')
     const retired = retireSessionAtomic(sdRetired, ID_A, { by: ID_B, note: '退役：事件流测试' })
     ok(retired && retired.ok === true, 'C15 退役夹具就绪')
-    const claimDef = toolDef('claim', async () => ({ ok: true, key: 'misas:asr' }), sdRetired)
-    const denied = await callTool(claimDef, { domain: 'asr' }, ID_A)
+    /* 2026-11-11：样本从 `claim` 换成 `post`。
+       用户拍板「退役可逆」后，`claim` 是退役者**回到体系**的通道
+       （`retire.js` 的 `REENTRY_TOOL_NAMES`），不再被闸拒；而 `post` 仍是治理写工具、
+       仍然被拒。这条用例的语义（写工具被拒 ＋ 拒绝路径零写盘）**一字未变**，
+       换的只是那个"代表写工具"的工具名。 */
+    const writeToolDef = toolDef('post', async () => ({ ok: true, key: 'misas:asr' }), sdRetired)
+    const denied = await callTool(writeToolDef, { name: 'asr' }, ID_A)
     ok(denied && denied.ok === false && denied.retired === true, 'C16 退役者写工具仍被闸拒（回执形状不变）')
     eq(denied && denied.reason, 'retired-write-tool', 'C17 拒绝原因仍是 retired-write-tool')
     ok(!fs.existsSync(path.join(sdRetired, 'ledger')), 'C18 工具侧拒绝路径零写盘：连 <stateDir>/ledger 都不许建（R26 同一口径）')

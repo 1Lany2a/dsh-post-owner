@@ -28,10 +28,10 @@ import path from 'node:path'
 import { dutiesOf, describeSelf, splitDomainTarget, projectOfCwd } from '../../core/identity.js'
 import { resolveProjectForState } from '../../core/project-resolver.js'
 import { retireSessionAtomic } from '../../core/session-records.js'
-import { sessionOf, markRetired, minuteStamp, downgradeRetiredSession } from './session-factory.js'
+import { sessionOf, markRetired, minuteStamp } from './session-factory.js'
 import { commandRetireGate, splitArgv } from '../../core/retire.js'
 import { eventFromCommandCall, noteEvent } from '../../core/ledger.js'
-import { stateRoot, isFullSessionId, isSessionIdLike, messageOf, emptyIndex } from '../../core/shared.js'
+import { stateRoot, isFullSessionId, isSessionIdLike, messageOf, emptyIndex, shortId } from '../../core/shared.js'
 import { webOrigin } from './host-glue.js'
 import { warn } from './tools.js'
 import { buildHandoffCard, handoffTaskText } from '../../core/handoff-card.js'
@@ -883,7 +883,7 @@ function handoffCommand(ctx, deps) {
 function retireCommand(ctx, deps) {
   return {
     name: 'retire',
-    description: '结束当前会话的任职：交出账本里它持有的**全部**岗位 + 写退役判据 + 降权限档 + 标题加「（已退役）」（不删任何历史）',
+    description: '结束当前会话的任职：交出它那个岗位 + 写退役判据 + 标题加「（已退役）」（不降沙箱、不删任何历史；再认领一个空岗就自动回来）',
     input: { hint: '[原因]' },
     async handler(invocation) {
       const agent = invocation && invocation.agent
@@ -950,21 +950,12 @@ function retireCommand(ctx, deps) {
         lines.push(`· 退役判据写入失败：${error?.message || String(error)}`)
       }
 
-      // ── v0.9.0（D1）：判据**先落地**，降档是加成。能拿到 Session 对象就降成 read-only 并把
-      //    approval 压成 never；拿不到（窗口关着）就如实说「只收回了协作命令，写盘没收回」。
-      //    降档失败**不许**让退役整体失败，所以整段包 try/catch。
-      if (st && st.ok) {
-        try {
-          const downgrade = downgradeRetiredSession(ctx, sessionId)
-          lines.push(
-            downgrade.permissionDowngraded
-              ? '· 权限档已降到 read-only 并把 approval 压成 never（只影响后续回合；正在跑的那一轮不中断）'
-              : `· 权限档**没降**（${downgrade.reason}）⇒ 只收回了协作命令，**写盘能力没被收回**：${downgrade.hint || ''}`,
-          )
-        } catch (error) {
-          lines.push(`· 权限档没降（降档异常：${error?.message || String(error)}）⇒ 只收回了协作命令，写盘能力没被收回`)
-        }
-      }
+      /* 2026-11-11（用户拍板「退役不降沙箱」）：这里原来会把会话降到 `read-only` +
+         `approval:never`。**去掉了** —— 体系权限（岗位带来的治理权）和沙箱权限是两个域，
+         退役只该收回前者；替人关掉写盘能力属于越域。
+         退役判据 `retiredAt` 仍然写（上面那段是闸的依据），治理命令仍然被拦，
+         但退役者的文件读写能力由它自己的沙箱档决定，不由体系代关。
+         配套口径：再认领一个空岗就自动回来（不需要谁批准）。 */
 
       // 宿主现已支持会话自己改标题：退役时把自己标成（已退役），下一个窗口一眼能认出来。
       try {
@@ -1113,6 +1104,344 @@ function releaseReceipt({ result, key, raw, derivedKey, sessionId, mine, sameSho
     `[${TRACE_ID_RELEASE}] 分支：未交出 ${key}（code=${code}${reason ? '/' + reason : ''}，操作人=${sessionId}）；本命令不 force、不猜人。`,
   )
   return reply(false, [`❌ 交不出去：${why}`, `· code=${code}${reason ? ` / reason=${reason}` : ''}`])
+}
+
+/* ------------------------------------------------- /claim 与 /transfer（2026-11-11） */
+
+/**
+ * 2026-11-11（用户九条清单）：菜单一级目录里早就有「认领岗位」和「让岗位换人」两个入口，
+ * 但命令层一直没有对应的 `/claim` / `/transfer` ⇒ 从菜单点进去**执行失败**（死入口）。
+ * 这两条命令补的就是那个缺口。两者都只做编排：业务判定一律落在 `primitives.js`
+ * （`claimPost` / `handoffPost`），命令层不重写治理逻辑、不 force、不猜人。
+ *
+ * 退役者可执行 `/claim`（`retire.js` 的 `REENTRY_COMMAND_NAMES`）——认领成功后
+ * 由 `tools-v2.js` 的 claim handler 自动写 `retiredClearedAt`，不需要第二个人批准。
+ */
+const TRACE_ID_CLAIM = 'bridge-claim-1111'
+const TRACE_ID_TRANSFER = 'bridge-transfer-1111'
+
+/**
+ * 读账本里的**未终结**岗位行（可带过滤）。读不到一律回 `[]`：命令层据此如实回绝，绝不猜。
+ *
+ * ⚠️ 必须过 `stateRoot()`：部署配置里 `stateDir` 通常是空串（默认值由 `stateRoot` 补成
+ * `<home>/state`）。拿裸 `config.stateDir` 会让本函数恒回 `[]` —— 账本明明有行、命令却说"没有"。
+ * 这是本文件 `ownedPostsInBook` / `findActivePostByKey` 都已经踩过的同一个坑，别再踩第三次。
+ */
+function ledgerPosts(deps, predicate) {
+  try {
+    const stateDir = stateRoot(deps && deps.config ? deps.config.stateDir : '')
+    if (!stateDir) return []
+    const file = path.join(stateDir, 'posts.json')
+    if (!fs.existsSync(file)) return []
+    const book = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const keyed = Object.values((book && book.posts) || {})
+      .filter((row) => row && !row.terminatedAt)
+      .map((row) => ({
+        key: `${row.project}:${row.name}`,
+        name: row.name,
+        project: row.project,
+        layer: row.layer,
+        postId: row.postId,
+        owner: row.ownerSessionId || null,
+      }))
+    return typeof predicate === 'function' ? keyed.filter(predicate) : keyed
+  } catch {
+    return []
+  }
+}
+
+/** 会话 id 的显示短号：直接用 `shared.js` 的 `shortId`（`session-<uuid>` → `sess-<前 8 位>`）。
+ *  不要自己 `slice(0,13)` —— 那会把手写的 id 截成 `session-sim-c` 这种不可辨的碎片。 */
+function shortSid(id) {
+  return shortId(id) || String(id || '')
+}
+
+/**
+ * `/claim [<项目:岗位> | <岗位>]` —— 把一个**空岗**认领到自己名下。
+ *
+ * 与 `/register` 的分工：`/register` 是"在 cwd 对应的项目里认领/登记身份"（参数是 `domain <名>`），
+ * `/claim` 是**按岗位键精确认领账本里已有的空岗**（不推 cwd、不猜项目）。两者最终都落到
+ * 同一个 `claimPost`，没有第二套判定。
+ */
+function claimCommand(ctx, deps) {
+  return {
+    name: 'claim',
+    description: '把一个**空岗**认领到自己名下（裸跑＝列出所有空岗；退役者认领成功后自动回到体系）',
+    input: { hint: '<项目:岗位> | <岗位>　（留空 ＝ 列出所有空岗）' },
+    async handler(invocation) {
+      const agent = invocation && invocation.agent
+      const sessionId = callerId(agent)
+      if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法认领。请在会话窗口里直接执行这条命令。'])
+
+      const tokens = words(invocation.rawInput)
+      const cwd = callerCwd(ctx, agent)
+      const project = projectNameOf(cwd)
+
+      if (tokens.length === 0) {
+        const vacant = ledgerPosts(deps, (row) => !row.owner)
+        return reply(true, [
+          `**可认领的空岗**：${vacant.length ? vacant.map((row) => `\`${row.key}\``).join('、') : '无'}`,
+          `**用法**：\`/claim <项目:岗位>\`（也接受纯岗位名，项目取 cwd 目录名小写：${project || '(推不出)'}）`,
+          '· 只能认领**空岗**；有人担任的岗位要换人请走 `/transfer`。',
+          '· 一个会话最多占一个岗位：你还占着别的岗位时会被拒，先 `/release` 再认领。',
+        ])
+      }
+      if (tokens.length > 1) {
+        return reply(false, [
+          '用法：`/claim <项目:岗位>`　一次只认领一个岗位。',
+          `收到的：\`${tokens.join(' ')}\``,
+        ])
+      }
+
+      const raw = tokens[0]
+      // 纯岗位名：按调用者 cwd 推项目（与 `/release` / claim 同一口径）。
+      const derivedKey = !raw.includes(':') && project ? `${project}:${raw}` : null
+      const key = derivedKey || raw
+      // 只依赖**真正要用的那个原语**：`deps.defs` 是旧工具面，这两条新命令一次都不碰它。
+      // （照抄 `/release` 的 `!deps.defs` 会多一条与实现无关的前置，把"原语其实在"报成
+      //  "工具不可用"——真机验证时就这么误报过一次。）
+      if (!deps.prims || !deps.prims.claim) {
+        return reply(false, ['claim 原语不可用（插件未完整加载），认领不了。'])
+      }
+      const targetPostId = resolvePostIdByKey(deps, key)
+      if (!targetPostId) {
+        return reply(false, [`❌ 账本里找不到岗位 ${key}，无法认领（不会动你自己的岗）。`])
+      }
+      warn(`[${TRACE_ID_CLAIM}] 入口：/claim 认领 key=${key} postId=${targetPostId} 操作人=${sessionId}`)
+
+      let result
+      try {
+        result = await deps.prims.claim.execute({ postId: targetPostId }, { agent })
+      } catch (error) {
+        warn(`[${TRACE_ID_CLAIM}] 异常：claim 执行失败 key=${key} 操作人=${sessionId} ⇒ ${messageOf(error)}；按失败回报。`)
+        return reply(false, [
+          `❌ 认领失败：claim 执行抛错（${messageOf(error)}）。`,
+          '· 无法确认账本有没有被改动 ⇒ 用 `/register` 核对一次当前身份，再决定要不要重跑。',
+        ])
+      }
+      return claimReceipt({ result, key, sessionId })
+    },
+  }
+}
+
+/** `/claim` 的回执：成功报岗位键与"回来"的事实，失败按 `code` + `detail.reason` 说清是哪一种。 */
+function claimReceipt({ result, key, sessionId }) {
+  const detail = (result && result.detail) || {}
+  if (result && result.ok === true) {
+    const claimedKey =
+      detail.name && detail.project ? `${detail.project}:${detail.name}` : detail.name || key
+    const lines = [
+      `✅ 已认领岗位：**${claimedKey}**`,
+      `· 会话：${sessionId}`,
+      '· 这个岗位现在归你；想只放手岗位用 `/release`，想整个退出体系用 `/retire`。',
+    ]
+    // 退役者认领成功后会被工具层自动解除退役（`tools-v2.js` 的 claim handler）。
+    // 这里只在**回执里真的带了 reentry 字段**时才说，不猜。
+    if (result.reentry && result.reentry.retiredCleared === true) {
+      lines.push('· 你的退役标记已自动清掉——你已经回到体系，不再是退役状态。')
+    }
+    warn(`[${TRACE_ID_CLAIM}] 结果：已认领 ${claimedKey}（操作人=${sessionId}）。`)
+    return reply(true, lines)
+  }
+
+  const code = (result && result.code) || 'unknown'
+  const reason = detail.reason || ''
+  const why =
+    {
+      'no-actor': '拿不到调用者身份（宿主没注入会话 id）。',
+      'not-found': `账本里没有 ${key} 这个岗位。`,
+      'invalid-args': '参数不合法（岗位名 / 项目名没给对）。',
+      terminated: `${key} 已经终结了（墓碑还在，postId 不复用）。`,
+      occupied: `${key} 现在有负责人（${shortSid(detail.owner)}）；要换人请走 \`/transfer\`。`,
+      'session-busy': `你还占着岗位 ${detail.heldPostId || '（账本里另有一个）'}；一个会话最多占一个岗位，先 \`/release\` 再认领。`,
+      'handoff-pending': `这个岗有一个进行中的交接（目标 ${shortSid(detail.to)}），先撤回或等它结束。`,
+      authority: '代认领需要覆盖该岗位的权限（体系主 / 同项目项目主）。',
+      'system-claim-denied':
+        '体系主岗不许由普通会话直接认领（它会带来全局权限）。只有开这个岗的人、或已持有体系主权限的人能认领。',
+    }[reason] ||
+    (result && result.message) ||
+    `未知失败（code=${code}）`
+  warn(`[${TRACE_ID_CLAIM}] 分支：未认领 ${key}（code=${code}${reason ? '/' + reason : ''}，操作人=${sessionId}）；不 force、不猜人。`)
+  return reply(false, [`❌ 认领不了：${why}`, `· code=${code}${reason ? ` / reason=${reason}` : ''}`])
+}
+
+/**
+ * `/transfer <项目:岗位> [目标会话id]` ／ `/transfer by-session <来源会话id> [目标会话id]`
+ *
+ * 语义＝把**某个在任岗位**直接换给指定会话：不建新会话、不开交接窗口、不改标题。
+ * 底层就是 `handoffPost`（**已有的换人原语**），命令层没有第二套换人逻辑。
+ *
+ * 两个视角对应菜单里的两个入口（用户九条清单里它们分属两处）：
+ *   · 「让岗位换人」   ＝ 先选**岗位**，再选目标会话 → `/transfer <岗位键> <目标>`
+ *   · 「让某个会话交接」＝ 先选**来源会话**，再选目标会话 → `/transfer by-session <来源> <目标>`
+ *     （内部把来源会话换算成它持有的岗位，再走同一条路）
+ *
+ * ⚠️ 菜单是两级导航，选完岗位就拿不到"再选一个会话"的机会了 —— 所以只给一个参数时，
+ * 本命令**不执行**，而是回一屏"还差目标会话 id"的用法说明。这样点下去不会失败，
+ * 也不会被猜成"转给某个默认会话"。
+ */
+function transferCommand(ctx, deps) {
+  return {
+    name: 'transfer',
+    description: '把某个**在任岗位**直接换给指定会话（不建新会话、不开交接窗口；底层就是 handoff 原语）',
+    input: { hint: '<项目:岗位> [目标会话id]　|　by-session <来源会话id> [目标会话id]　（留空 ＝ 列在任岗位）' },
+    async handler(invocation) {
+      const agent = invocation && invocation.agent
+      const sessionId = callerId(agent)
+      if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法换人。请在会话窗口里直接执行这条命令。'])
+
+      const tokens = words(invocation.rawInput)
+      const cwd = callerCwd(ctx, agent)
+      const project = projectNameOf(cwd)
+      const staffed = ledgerPosts(deps, (row) => Boolean(row.owner))
+
+      // 裸跑：列在任岗位（菜单里"没有在任岗位"那行也走这里）。
+      if (tokens.length === 0) {
+        return reply(true, [
+          `**在任岗位**：${staffed.length ? staffed.map((row) => `\`${row.key}\`（负责人 ${shortSid(row.owner)}）`).join('、') : '无'}`,
+          '**用法**：`/transfer <项目:岗位> <目标会话id>`',
+          '· 也可以按**来源会话**换人：`/transfer by-session <来源会话id> <目标会话id>` —— 自动查出它持有的岗位。',
+          '· 目标会话必须**没有**在任岗位（一个会话最多占一个岗位，公理二）。',
+          '· 这里是"换人"：不建新会话、不开交接窗口、不改标题。要**建一条新会话**接任请用 `/handoff`。',
+        ])
+      }
+
+      const bySession = String(tokens[0]).toLowerCase() === 'by-session'
+      const args = bySession ? tokens.slice(1) : tokens
+      if (args.length > 2) {
+        return reply(false, [
+          bySession
+            ? '用法：`/transfer by-session <来源会话id> <目标会话id>`'
+            : '用法：`/transfer <项目:岗位> <目标会话id>`',
+          `收到的：\`${tokens.join(' ')}\``,
+        ])
+      }
+
+      // ── 解析"要换哪个岗位"
+      let key = null
+      let heldBySource = null
+      if (bySession) {
+        const source = args[0]
+        if (!source) {
+          return reply(false, [
+            '用法：`/transfer by-session <来源会话id> <目标会话id>`',
+            `· 来源会话现在持有的岗位：${staffed.length ? staffed.map((row) => `\`${row.key}\`（${shortSid(row.owner)}）`).join('、') : '（没有任何人在任）'}`,
+          ])
+        }
+        heldBySource = staffed.filter((row) => String(row.owner) === String(source))
+        if (!heldBySource.length) {
+          return reply(false, [`❌ 会话 ${shortSid(source)} 现在没有在任岗位，没有可交接的东西。`])
+        }
+        if (heldBySource.length > 1) {
+          // 公理二下不该发生；真发生了就如实报，不替人挑一个。
+          return reply(false, [
+            `❌ 会话 ${shortSid(source)} 账本里挂着 ${heldBySource.length} 个岗位（违反"一个会话最多一个岗位"）⇒ 不替它挑，请逐条用 \`/transfer <岗位键> <目标>\`。`,
+            `· 分别是：${heldBySource.map((row) => `\`${row.key}\``).join('、')}`,
+          ])
+        }
+        key = heldBySource[0].key
+      } else {
+        const raw = args[0]
+        const derivedKey = !raw.includes(':') && project ? `${project}:${raw}` : null
+        key = derivedKey || raw
+      }
+
+      const targetPostId = resolvePostIdByKey(deps, key)
+      if (!targetPostId) {
+        return reply(false, [`❌ 账本里找不到岗位 ${key}，无法换人。`])
+      }
+
+      // ── 缺目标会话：**不执行**，回一屏可操作的用法（见函数头注释：菜单是两级导航）。
+      //    但先分清"这岗位是空岗"——空岗没有可换的人，必须直接指路 `/claim`；
+      //    只回一句"还差目标会话 id"会让人以为填个 id 就能转。
+      if (args.length < 2) {
+        const row = staffed.find((item) => item.key === key) || null
+        if (!row) {
+          return reply(false, [
+            `❌ ${key} 现在是**空岗**，没有可换的人。`,
+            `· 空岗请用 \`/claim ${key}\` 认领（认领即写账本）。`,
+            '· 本次**没有改任何账**。',
+          ])
+        }
+        return reply(true, [
+          `**还差一个目标会话 id**：\`/transfer ${bySession ? `by-session ${args[0]}` : key} <目标会话id>\``,
+          `· 岗位 \`${key}\` 现在的负责人：${shortSid(row.owner)}`,
+          '· 目标会话 id 可以在这条会话的卡片/面板上看到（形如 `session-xxxxxxxx`）。',
+          '· 本次**没有改任何账**。',
+        ])
+      }
+
+      const to = String(args[1])
+      if (!isFullSessionId(to)) {
+        return reply(false, [
+          `❌ 目标会话 id 看起来不像完整会话 id：\`${to}\``,
+          '· 需要完整 id（`session-…`），不接受昵称或短号——换人写的是账本里的负责人字段，写错了就是脏数据。',
+        ])
+      }
+      // 同 `/claim`：只判真正要用的那个原语，不看旧工具面 `deps.defs`。
+      if (!deps.prims || !deps.prims.handoff) {
+        return reply(false, ['handoff 原语不可用（插件未完整加载），换不了人。'])
+      }
+
+      warn(
+        `[${TRACE_ID_TRANSFER}] 入口：/transfer 换人 key=${key} postId=${targetPostId} → ${to}` +
+          `${bySession ? '（by-session 视角）' : ''} 操作人=${sessionId}`,
+      )
+      let result
+      try {
+        result = await deps.prims.handoff.execute(
+          { postId: targetPostId, toSessionId: to, reason: 'transfer 命令（直接换人）' },
+          { agent },
+        )
+      } catch (error) {
+        warn(`[${TRACE_ID_TRANSFER}] 异常：handoff 执行失败 key=${key} → ${to} ⇒ ${messageOf(error)}；按失败回报。`)
+        return reply(false, [
+          `❌ 换不了人：handoff 执行抛错（${messageOf(error)}）。`,
+          '· 无法确认账本有没有被改动 ⇒ 用 `/register` 或面板核对一次负责人。',
+        ])
+      }
+      return transferReceipt({ result, key, to, sessionId })
+    },
+  }
+}
+
+/** `/transfer` 的回执：成功说清"换了谁、没做什么"，失败按 `code` + `detail.reason` 归类。 */
+function transferReceipt({ result, key, to, sessionId }) {
+  const detail = (result && result.detail) || {}
+  if (result && result.ok === true) {
+    const movedKey =
+      detail.name && detail.project ? `${detail.project}:${detail.name}` : detail.name || key
+    const previous = detail.previousOwner || null
+    warn(`[${TRACE_ID_TRANSFER}] 结果：${movedKey} 已换给 ${shortSid(to)}（原负责人 ${shortSid(previous) || '无'}，操作人=${sessionId}）。`)
+    return reply(true, [
+      `✅ 已换人：**${movedKey}** → \`${to}\``,
+      `· 原负责人：${previous ? `\`${previous}\`` : '无'}——**不会被退役**，它只是不再担任这个岗位（可能因此变成无岗）。`,
+      '· 没做的事：没有建新会话、没有开交接窗口、没有改任何标题。',
+      '· 岗位仍在同一层（`layer` 不变），权限跟着岗位走。',
+    ])
+  }
+
+  const code = (result && result.code) || 'unknown'
+  const reason = detail.reason || ''
+  const why =
+    {
+      'no-actor': '拿不到调用者身份（宿主没注入会话 id）。',
+      'not-found': `账本里没有 ${key} 这个岗位。`,
+      terminated: `${key} 已经终结了。`,
+      'post-vacant': `${key} 现在**是空岗**，没有可交接的人——空岗请用 \`/claim\` 认领。`,
+      'same-owner': `目标会话 \`${to}\` 已经是 ${key} 的负责人，不用换。`,
+      'session-busy': `目标会话 \`${to}\` 已经占着别的岗位；一个会话最多一个岗位（公理二），先让那边 \`/release\`。`,
+      'handoff-pending': '这个岗有进行中的交接窗口，且目标与窗口不一致；先撤回再换。',
+      'window-expired': '这个岗的交接窗口已过期，要重来请重新发起。',
+      'window-target-mismatch': '这个岗有一个进行中的交接，目标是另一个人；先撤回再换目标。',
+      'window-superseded': '交接窗口打开后账本又被改过 ⇒ 旧窗失效，请重新发起。',
+      authority: `你没有权限给 ${key} 换人（既不是现任负责人，也没有覆盖该岗位的权限）。`,
+      'invalid-args': '目标会话 id 不合法。',
+    }[reason] ||
+    (result && result.message) ||
+    `未知失败（code=${code}）`
+  warn(`[${TRACE_ID_TRANSFER}] 分支：未换人 ${key}（code=${code}${reason ? '/' + reason : ''}，操作人=${sessionId}）；不 force、不猜人。`)
+  return reply(false, [`❌ 换不了人：${why}`, `· code=${code}${reason ? ` / reason=${reason}` : ''}`])
 }
 
 /**
@@ -1616,7 +1945,7 @@ function deretireCommand(ctx, deps) {
           ])
         }
       } else {
-        lines.push('· 它在账本里没有持有任何岗位（只做退役判据与降档）')
+        lines.push('· 它在账本里没有持有任何岗位（只写退役判据）')
       }
 
       // 3) session 级暂停 + 退役判据
@@ -1627,15 +1956,16 @@ function deretireCommand(ctx, deps) {
         lines.push(`· 退役判据写入失败：${messageOf(error)}`)
       }
 
-      // 4) 尽力降档（拿得到句柄才降）
-      try {
-        const dg = downgradeRetiredSession(ctx, target)
-        lines.push(dg && dg.permissionDowngraded ? '· 权限已降到 read-only' : `· 权限档没降（${(dg && dg.reason) || '?'}；只收回了协作命令）`)
-      } catch (error) {
-        lines.push(`· 权限档没降（${messageOf(error)}）`)
-      }
+      /* 2026-11-11（用户拍板「退役不降沙箱」）：这里原来也会把目标降到 read-only。
+         与 /retire 同一个理由 —— 体系权限和沙箱权限是两个域，代退役也不该替人关写盘。
+         两处必须同口径，否则 `/retire` 不降、`/deretire` 降，同一个"退役"有两种结果。 */
 
-      lines.push('', '· 目标会话**标题未改**（代退役不改别人标题；它若还开着，重开后才只读）。', '· 只是移出体系，不是删除：存档与墓碑都还在。')
+      lines.push(
+        '',
+        '· 目标会话**标题未改**（代退役不改别人标题）。',
+        '· 只是移出体系，不是删除：存档与墓碑都还在。',
+        '· 它想回来：再认领一个空岗就自动恢复（`/claim`），不需要谁批准。',
+      )
       return reply(true, lines)
     },
   }
@@ -1668,6 +1998,10 @@ export function buildCommandDefs(ctx, deps) {
     spawnCommand(ctx, shared),
     newpostCommand(ctx, shared),
     unpostCommand(ctx, shared),
+    // 2026-11-11（用户九条清单）：菜单一级目录有「认领岗位」「让岗位换人」两个入口，
+    // 命令层却一直没有对应的命令 ⇒ 从菜单点进去必然执行失败（死入口）。这两条补的就是那个缺口。
+    claimCommand(ctx, shared),
+    transferCommand(ctx, shared),
     // D2（2026-10-30）：主会话专用「代退役」（正规代操作，不是 force）。
     deretireCommand(ctx, shared),
   ]

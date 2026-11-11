@@ -429,12 +429,12 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     }
   }
 
-  // ── 2026-11-11（用户第二次指出）：一级目录的「认领岗位」需要一个独立分支。
+  // ── 2026-11-11：一级目录的「认领岗位」独立分支。
   //
-  // 命令层的真实入口是 `/register domain <岗位键>`（commands.js:288 用法原文），
-  // 但一级目录把它当成**独立入口**摆出来，所以这里给它自己的 id `claim`。
-  // id 用 `claim` 而不是 `register domain`：一级目录的 id 必须是命令名（menu.test 14-8
-  // 会拿它回跑 buildMenuOptions），派发时由命令层把它映射成 `/register domain <key>`。
+  // 二级每行的 id 是**岗位键**，点它＝执行 `/claim <岗位键>`（`commands.js` 的 `claimCommand`；
+  // 2026-11-11 才补上这条命令 —— 在此之前从这一行点下去执行的是一条不存在的命令，是死入口）。
+  // 一级目录的 id 用 `claim` 而不是 `register domain`：它必须是命令名
+  // （menu.test 14-8 会拿它回跑 buildMenuOptions）。
   if (command === 'claim') {
     const vacant = vacantPosts
     if (!vacant.length) {
@@ -465,23 +465,55 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
     }
   }
 
-  // ── 2026-11-11（用户点名）：一级目录的「让岗位换人」需要一个独立入口。
+  // ── 2026-11-11（用户点名）：「让岗位换人」与「让某个会话交接」是**同一条命令的两个入口**。
   //
   // 与「交接」的区别（用户原话把两者分属两块）：
-  //   交接       = 对我自己：**新建**一条会话，把在任身份转给它
-  //   让岗位换人 = 对体系：把**某个岗位**直接转给**指定的一条已有会话**，不建新会话
-  // 命令层落地对应 `/handoff target=<会话id> <岗位键>`（handoffToExisting 那条路）。
-  if (command === 'transfer') {
+  //   交接           = 对我自己：**新建**一条会话，把在任身份转给它
+  //   让岗位换人     = 对体系：先选**岗位**，再指定目标会话，不建新会话
+  //   让某个会话交接 = 对体系：先选**来源会话**，再指定目标会话（同一个动作，切入顺序反过来）
+  // 命令层落地＝ `/transfer <岗位键> <目标>` 与 `/transfer by-session <来源> <目标>`
+  // （底层都是 `handoffPost` 原语；旧注释里写的 `/handoff target=<id>` 那条路在 1.0 是明确拒绝的）。
+  if (command === 'transfer' || command === 'transfer:session') {
+    const bySession = command === 'transfer:session'
     const held = activePostRows.filter((row) => row.sessionId)
     if (!held.length) {
       return {
         ok: true,
         options: [
-          option('', '现在没有在任的岗位可转', '「让岗位换人」转的是**有负责人**的岗位；空岗请用「认领岗位」', {
-            group: group('transfer', '在任岗位 · 只读'),
-            action: false,
-          }),
+          option(
+            '',
+            bySession ? '现在没有会话在任，没有可交接的对象' : '现在没有在任的岗位可转',
+            bySession
+              ? '「让某个会话交接」需要先有会话在任；空岗请用「认领岗位」'
+              : '「让岗位换人」转的是**有负责人**的岗位；空岗请用「认领岗位」',
+            { group: group('transfer', '在任岗位 · 只读'), action: false },
+          ),
         ],
+      }
+    }
+    if (bySession) {
+      /* 按来源会话归并。公理二下一个会话只有一个岗；真出现多个就如实列出来
+         （命令层遇到多岗会拒绝并让人逐条转，不替人挑一个）。 */
+      const bySid = new Map()
+      for (const row of held) {
+        const sid = String(row.sessionId)
+        if (!bySid.has(sid)) bySid.set(sid, [])
+        bySid.get(sid).push(row)
+      }
+      return {
+        ok: true,
+        options: [...bySid.entries()].map(([sid, rows]) =>
+          option(`by-session ${sid}`, `让 ${shortId(sid)} 交出 ${rows.map((r) => r.key).join('、')}`, '选中后还需要指定目标会话；同一个会话最多一个岗位', {
+            group: group('transfer', '选一个来源会话'),
+            confirmation: {
+              title: `确认让 ${shortId(sid)} 的岗位换人？`,
+              description: '会把该会话持有的岗位改成你指定的负责人。目标会话必须**没有**在任岗位（公理二）。原负责人不会被退役。',
+              confirmLabel: '继续选目标会话',
+              cancelLabel: '取消',
+              acknowledgeLabel: '我知道这会改账本里的负责人',
+            },
+          }),
+        ),
       }
     }
     return {
@@ -590,7 +622,12 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd }) {
       { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 降权限 + 标题加（已退役）', group: group('session', '对会话') },
       // ── 对体系 ────────────────────────────────────────────────────
       { cmd: 'post', label: '开新岗位', detail: '建空岗，或在二级里选"建会话并认领接岗"', group: group('system', '对体系') },
-      { cmd: 'transfer', label: '让岗位换人', detail: '把某个岗位直接转给指定会话，不建新会话', group: group('system', '对体系') },
+      { cmd: 'transfer', label: '让岗位换人', detail: '先选岗位，再指定目标会话（不建新会话）', group: group('system', '对体系') },
+      /* 同一个命令的**第二个入口**，视角反过来：先选来源会话，再选目标会话。
+         用 `alias` 区分（一级目录的 id 是 `transfer:session`，客户端拿 alias 做去重键）。
+         为什么必须有两个入口：用户九条清单里它们分属两处——「让岗位换人」是先有岗位，
+         「让某个会话交接」是先有会话；同一条命令、两种切入顺序，不是两个功能。 */
+      { cmd: 'transfer', alias: 'session', label: '让某个会话交接', detail: '先选来源会话，再把它持有的岗位转给目标会话', group: group('system', '对体系') },
       { cmd: 'unpost', label: '终结空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('system', '对体系') },
       { cmd: 'deretire', label: '让某个会话退役', detail: '代别人退役（需体系主 / 同项目项目主）', group: group('system', '对体系') },
       { cmd: 'initialize', label: '检查 / 补全文件骨架', detail: '只补缺失文件，已有内容一字不动', group: group('system', '对体系') },
@@ -1062,10 +1099,12 @@ export function registerMenuRoutes(ctx, deps) {
         if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
         const commands = serviceOf(ctx, 'commands')
         const agentsService = serviceOf(ctx, 'agents')
-        // 1.0（2026-11-03）：与 `buildCommandDefs` 的九条逐字对齐（原来还挂着已下线的
+        // 1.0（2026-11-03）：与 `buildCommandDefs` 的命令表逐字对齐（原来还挂着已下线的
         // pause / resume / pause-all，那三项在 /health 里永远 false，反而掩盖真问题）。
-        // 2026-11-09（施工清单 C1/C2）：`/spawn` 新增、`/newpost` 保留成它的别名 ⇒ 现在是十条。
-        // 名单必须**逐字**跟着走，否则 /health 会把新增的 `/spawn` 报成永远 false（"没注册"），
+        // 2026-11-09（施工清单 C1/C2）：`/spawn` 新增、`/newpost` 保留成它的别名。
+        // 2026-11-11（用户九条清单）：补上 `/claim` 与 `/transfer` —— 菜单早就有
+        // 「认领岗位」「让岗位换人」两个入口，命令层却没有这两条，点进去必然执行失败。
+        // 名单必须**逐字**跟着走，否则 /health 会把新增命令报成永远 false（"没注册"），
         // 而那正是这条注释开头说的"掩盖真问题"。顺序与 `buildCommandDefs` 的注册顺序无关，
         // 但 `test/menu.test.mjs` 是排序后比的，所以这里按字母序对齐起来更好读。
         const names = [
@@ -1078,6 +1117,8 @@ export function registerMenuRoutes(ctx, deps) {
           'spawn',
           'newpost',
           'unpost',
+          'claim',
+          'transfer',
           'deretire',
         ]
         const present = {}

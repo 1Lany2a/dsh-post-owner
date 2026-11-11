@@ -186,7 +186,13 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 {
   const { buildCommandDefs } = await import('../lib/adapters/dsh/commands.js')
   const real = buildCommandDefs({}, { config, primitives: {}, commandDefs: [] }).map((def) => def.name).sort()
-  ok(real.length === 10, `真实命令表应是十条（实际 ${real.length}：${real.join('/')}）`)
+  /* 2026-11-11：命令面从十条变**十二条**（补 `/claim` `/transfer` —— 菜单早就有这两个
+     入口、命令层却没有，从菜单点进去必然失败）。
+     这条断言**没有放宽**：判据是"两份名单逐字相同"，数字只是跟着名单走。 */
+  ok(real.length === 12, `真实命令表应是十二条（实际 ${real.length}：${real.join('/')}）`)
+  // 反向钉子：新增的两条必须在里面（防止"数量对了但补错了命令"）。
+  ok(real.includes('claim'), '命令表里必须有 /claim（认领空岗，菜单一级目录有入口）')
+  ok(real.includes('transfer'), '命令表里必须有 /transfer（直接换人，菜单一级目录有入口）')
   // 反向钉子：新增的 `/spawn` 必须在里面，而且别名 `/newpost` 也还在（C2 的口径是"并存"不是"替换"）。
   ok(real.includes('spawn'), '命令表里必须有 /spawn（施工清单 C1）')
   ok(real.includes('newpost'), '/newpost 必须保留成 /spawn 的别名（施工清单 C2）')
