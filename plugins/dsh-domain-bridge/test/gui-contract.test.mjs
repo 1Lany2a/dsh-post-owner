@@ -62,7 +62,10 @@ try {
   // ── C6–C9 交接中必须"看得见"（体系主 2026-11-02 明确要求，不许只挂数据不渲染）
   ok(text.includes('is-handoff'), 'C6 槽位有 is-handoff 类（交接中的视觉标记）')
   ok(text.includes('交接中'), 'C7 页面文案里出现「交接中」字样')
-  ok(text.includes('${labHtml(s.kind, s.name)}${handoffTag}'), 'C8 交接标签真的插进了槽位标题行（不是只定义变量）')
+  /* 2026-11-11：标题行里现在多了「层级小标签」（`${subTag}`，用于体系卡里的 main 这种
+     "层级上的主"），所以不再按整串字面量比对 —— 改用「labHtml 与 handoffTag 在同一条
+     模板里相邻出现」这个结构判据，加标签也不会误报。 */
+  ok(/\$\{labHtml\(s\.kind, s\.name\)\}[^\n]*\$\{handoffTag\}/.test(text), 'C8 交接标签真的插进了槽位标题行（不是只定义变量）')
   ok(text.includes('.slot.is-handoff'), 'C9 有配套样式（虚线边框），不是空 class')
 
   // ── D. 脚本块仍能解析（把每个 inline script 抽出来喂 node --check 由外部做；这里只做粗检）

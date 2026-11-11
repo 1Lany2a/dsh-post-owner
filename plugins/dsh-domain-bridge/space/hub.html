@@ -294,10 +294,23 @@ html[data-pref="auto"] #btnTheme::after{
   box-shadow:var(--shadow-slot);
   transition:background 150ms,border-color 150ms,box-shadow 150ms;
 }
-/* 2026-11-11：**卡内岗位平权**。体系卡与项目卡同构——卡头只放卡名，
-   所有岗位（含 system / main）一视同仁挂在 .tree 里，不再有「主槽 / 副槽」。
-   原来的 .is-main / .is-sys-main / .main-extra 三档视觉分级随之删除：
-   它们的存在前提是「卡头必须有一个会话」，而那个前提正是错的。 */
+/* 卡头＝主会话槽（2026-11-11 用户收回上一轮"把主会话删掉"的做法）：
+   **一张卡只有一个主会话** —— 体系卡取体系主、项目卡取项目主。
+   `projMain`（第二个主槽）**不恢复**，那才是用户否掉的错。
+   视觉分级只有两档：`.is-main`（项目主）与 `.is-sys-main`（体系主，更强）。
+   **不用左侧竖色条**（用户 2026-10-21 明令禁止），靠字号、字重、描边与内发光分级。 */
+.slot.is-main{background:var(--slot-main);box-shadow:var(--shadow-slot-main)}
+.slot.is-sys-main{
+  background:var(--slot-main);
+  box-shadow:var(--shadow-slot-main),inset 0 1px 0 rgba(255,255,255,.06);
+  border-color:var(--accent-line);
+  padding-top:9px;padding-bottom:8px;
+}
+.slot.is-sys-main .nm{font-size:21px;letter-spacing:-.02em}
+.slot.is-sys-main .kind{color:var(--accent);font-weight:600}
+/* 岗位行上的层级小标签：体系卡的 `main`（体系自己的项目主）、项目卡的 `system` 这类
+   「层级上的主、但不是这张卡的卡头」——不占卡头，但也不能看起来毫无身份。 */
+.tag-sub{font-size:10px;color:var(--dim);border:1px solid var(--hair);border-radius:3px;padding:0 4px;white-space:nowrap}
 .slots{display:flex;flex-direction:column;gap:6px}
 .slot-top{display:flex;align-items:center;gap:6px;min-width:0}
 
@@ -1151,13 +1164,16 @@ function slotHtml(c, s){
   const handoffCls = s.pendingHandoff ? ' is-handoff' : '';
   const handoffTitle = s.pendingHandoff ? ` data-tip="交接进行中：目标 ${esc(handoffTo)}，到 ${esc(handoffAt)} 为止（体系主可撤回）"` : '';
   const handoffTag = s.pendingHandoff ? '<span class="tag tag-handoff">交接中</span>' : '';
-  /* 2026-11-11：卡内岗位平权。这里不再有 caret（那曾是「主槽」标记）、
-     也不再拼 is-main / is-sys-main（那两档是「卡头必须有会话」时代的视觉分级）。
-     层级信息交给 .tree 的母线与短横线，岗位之间只有先后、没有高低。 */
-  return `<div class="slot${handoffCls}"${handoffTitle} data-sid="${s.sid}" data-domain="${esc(s.domain || '')}" data-state="${s.state}">
+  /* 卡头主会话（2026-11-11 恢复）：一张卡只有一个主会话，它多一个折叠箭头与
+     `is-main` 底色；体系卡的主会话再加 `is-sys-main` 一档，与项目主拉开视觉强度。
+     岗位行（含体系卡里的 `main` 这种「层级上的主」）保持平权，只带一个层级小标签。 */
+  const sysMainCls = (c.isSystem && c.main === s) ? ' is-sys-main' : '';
+  const subTag = s.subKind ? `<span class="tag-sub">${esc(s.subKind)}</span>` : '';
+  return `<div class="slot ${s.main ? 'is-main' : ''}${sysMainCls}${handoffCls}"${handoffTitle} data-sid="${s.sid}" data-domain="${esc(s.domain || '')}" data-state="${s.state}">
       <div class="slot-top">
+        ${s.main ? '<i class="caret" aria-hidden="true"></i>' : ''}
         <i class="dot ${s.state}"></i>
-        ${labHtml(s.kind, s.name)}${handoffTag}
+        ${labHtml(s.kind, s.name)}${subTag}${handoffTag}
         ${extra}
         ${actsHtml(c, s)}
       </div>
@@ -1406,8 +1422,11 @@ function domainsSection(c){
     if (String(c.fill.domain || '') !== String(dom || '')) return '';
     return `<div class="tnode">${fillFormHtml(c, c.fill.domain, false)}</div>`;
   };
+  /* 卡头已经占掉一个主会话行，岗位区不再重复它 —— 只在这一层过滤渲染，**不动 c.domains**
+     （sid 映射、兼任统计、heldSids 都还在用整份 domains）。 */
+  const rows = (c.domains || []).filter((d) => d && !d.main);
   const kids = [];
-  for (const s of c.domains) {
+  for (const s of rows) {
     kids.push(`<div class="tnode ${s.vacant ? 'is-empty' : ''}">${s.vacant ? vacantSlotHtml(c, s) : slotHtml(c, s)}</div>`);
     if (s.vacant) {
       if (c.claim && String(c.claim.key || '') === String(s.domain || '')) kids.push(`<div class="tnode">${claimPanelHtml(c, s)}</div>`);
@@ -1427,7 +1446,7 @@ function domainsSection(c){
         </button>
       </div>`);
   return `<div class="tree">
-      <div class="sect"><span>岗位</span><span class="n">${c.domains.length + (c.tombs ? c.tombs.length : 0)}</span><i class="rule"></i></div>
+      <div class="sect"><span>岗位</span><span class="n">${rows.length + (c.tombs ? c.tombs.length : 0)}</span><i class="rule"></i></div>
       ${kids.join('')}
     </div>`;
 }
@@ -1478,13 +1497,15 @@ function receiptsHtml(c){
 }
 
 function cardHtml(c){
-  /* 卡头＝纯标题（2026-11-11 用户定案）。
-     以前卡头渲染的是「主会话槽」，体系卡还得再塞一个 projMain 副槽放项目主 ——
-     「主槽 / 副槽」这套位置分级正是【体系】/【项目】/【岗位】糊成一团的根源，已整体删除。
-     现在：卡头只回答「这张卡是谁」，卡里有哪些岗位一律平权下沉到 .tree，
-     体系卡与项目卡结构完全同构，区别只有卡名标【体系】还是【项目】。 */
+  /* 卡头＝主会话槽（2026-11-11 用户定案，收回"把主会话删掉"那一轮）：
+     **一张卡只有一个主会话** —— 体系卡是体系主、项目卡是项目主。
+     `projMain`（第二个主槽）不恢复，那才是用户否掉的错。
+     没有主会话时（岗位空着 / 未接入）退回纯标题行：**不硬造一个空槽**；
+     那个空着的主岗仍在 .tree 里当普通空岗行，照样可以认领。 */
   const n = (c.domains || []).length + (c.tombs || []).length;
-  const head = `<div class="card-title">
+  const head = c.main
+    ? slotHtml(c, c.main)
+    : `<div class="card-title">
       <i class="caret" aria-hidden="true"></i>
       ${labHtml(c.kind, c.name)}
       <span class="card-n" data-tip="${c.kind === '体系' ? '这张体系卡下的岗位数（含已终结）' : '这个项目下的岗位数（含已终结）'}">${n}</span>
@@ -2205,8 +2226,8 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     const byId = new Map(sessions.map((s) => [s.id, s]));
     const hist = (st.history || []).filter((h) => h && h.sessionId);
     const recs = st.records || {};
-    /* `so()` 造一行「岗位/会话片」。第 5 个参数 main 已停用（2026-11-11 卡内平权），
-       保留形参只为不改所有调用点；slot 上不再有任何「主槽」标记。 */
+    /* `so()` 造一行「岗位/会话片」。第 5 个参数 `main` ＝ 这一行是不是**卡头主会话**
+       （2026-11-11 恢复：一张卡只有一个主会话；`projMain` 那种第二主槽不恢复）。 */
     const so = (kind, name, domain, s, main) => ({
       kind, name, domain: domain || '',
       sid: s.short || String(s.id).slice(0, 13), sessionId: s.id,
@@ -2310,10 +2331,29 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       const LAYER_ORDER = { system: 0, project: 1, domain: 2 };
       domains.sort((a, b) => (LAYER_ORDER[a.layer] ?? 9) - (LAYER_ORDER[b.layer] ?? 9)
         || String(a.name).localeCompare(String(b.name)));
-      /* ⑤ 代操作身份：这张卡里第一个「窗口已开」的在任会话；没有在线的就退回任意在任会话。
-            以前是 c.main（卡头主槽），卡头不再是会话后那个概念已不存在。 */
+      /* ⑤ 代操作身份：这张卡里第一个「窗口已开」的在任会话；没有在线的就退回任意在任会话。 */
       const caller = domains.find((d) => d.sessionId && d.state === 'on')
         || domains.find((d) => d.sessionId) || null;
+
+      /* ⑥ 卡头主会话（2026-11-11 恢复，收回上一轮"把主会话删掉"的做法）：
+            一张卡只有**一个**主会话 —— 体系卡取 `layer='system'`（体系主），
+            项目卡取 `layer='project'`（项目主）。**必须真有人担任**才占卡头；
+            空着的主岗留在岗位区当普通空岗（可以认领），不硬造一个空头。
+            `projMain`（第二个主槽）**不恢复**：那才是用户否掉的错。
+            体系卡里那个 `main`（体系自己的项目主）不是卡头主会话，
+            留在岗位区并标一层「项目主」小标签 —— 不丢身份，也不抢卡头。 */
+      const mainLayer = p.isSystem ? 'system' : 'project';
+      const mainSlot = domains.find((d) => d.layer === mainLayer && d.sessionId) || null;
+      if (mainSlot) {
+        mainSlot.main = true;
+        mainSlot.kind = kinds;        /* 卡头显示【体系】/【项目】，不是【岗位】 */
+        mainSlot.name = p.name;       /* 显示卡名，不是岗位名（岗位名在 data-domain 里） */
+      }
+      for (const d of domains) {
+        if (d.main) continue;
+        if (d.layer === 'project') d.subKind = '项目主';
+        else if (d.layer === 'system') d.subKind = '体系主';
+      }
 
       /* 旧版这里还有一段「用 posts 给声明派生的槽位做补全」。
          2026-11-11 起主从关系正好反过来 —— 账本 `st.posts[]` 是主来源、声明只做兜底，
@@ -2338,8 +2378,9 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       return {
         id: p.name, kind: kinds, name: p.name,
         isSystem: Boolean(p.isSystem),
-        /* 卡头只渲染标题，所以这里不再有 main / projMain 两个「槽位」字段。
-           callerSid ＝ 代操作用哪个会话的身份（空岗认领、填表表单靠它）。 */
+        /* 卡头槽（**唯一**）。null ⇒ 卡头退回纯标题行（见 cardHtml）；不存在 projMain。 */
+        main: mainSlot,
+        /* callerSid ＝ 代操作用哪个会话的身份（空岗认领、填表表单靠它）。 */
         callerSid: caller ? caller.sessionId : '',
         domains, tombs: tomb, unmoored,
         /* 未接入项目：连 PROJECT.md 都还没登记，给它"建岗位"没有意义 —— 卡里不画岗位槽区（见 cardHtml） */
