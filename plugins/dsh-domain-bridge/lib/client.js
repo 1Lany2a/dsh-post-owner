@@ -1726,9 +1726,16 @@ body[data-ds-dark-theme] .dbhp-row-body .dbhp-hint,.dbhp-host[data-dbhp-theme="d
    与面板同一套 token：亮色暖纸、暗色冷黑细网格；层级靠凹陷。
    ───────────────────────────────────────────────────────────── */
 .dbhm-host{position:fixed;inset:0;z-index:41;pointer-events:none}
-.dbhm-backdrop{position:fixed;inset:0;pointer-events:auto;display:flex;align-items:flex-end;justify-content:center;padding:0 16px 84px;background:rgba(40,40,50,.12);animation:dbhp-fade .14s ease-out}
+/* 2026-11-11（用户拍板）：容器从"贴窗口底部的小卡"改成**窗口中央的大面板**。
+   用户原话——宿主弹窗壳「太小、没有动画、不美观、没有下拉选项」，要窗口中央那种。
+   这次补的三样：① 居中（原来的 align-items:flex-end + 84px 底部留白是"贴着输入框"的形态）；
+   ② 放大到 760px / 84vh（原来 432px / 64vh，一级九条挤在里面像个弹窗）；
+   ③ 一次缩放淡入（宿主壳完全没有动画）。 */
+.dbhm-backdrop{position:fixed;inset:0;pointer-events:auto;display:flex;align-items:center;justify-content:center;padding:clamp(14px,3.5vh,40px) 16px;background:rgba(40,40,50,.22);animation:dbhp-fade .16s ease-out}
 .dbhm-backdrop[hidden]{display:none}
-.dbhm-card{box-sizing:border-box;width:min(432px,100%);max-height:min(64vh,520px);display:flex;flex-direction:column;background:var(--dbhp-panel-bg);background-image:var(--dbhp-grid);color:var(--dbhp-fg);border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-card);box-shadow:var(--dbhp-shadow-card);font-family:var(--dbhp-sans);font-size:12.5px;line-height:var(--dbhp-lh);overflow:hidden;animation:dbhp-rise .16s cubic-bezier(.2,.7,.3,1)}
+.dbhm-card{box-sizing:border-box;width:min(760px,100%);max-height:min(84vh,760px);display:flex;flex-direction:column;background:var(--dbhp-panel-bg);background-image:var(--dbhp-grid);color:var(--dbhp-fg);border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-card);box-shadow:var(--dbhp-shadow-card);font-family:var(--dbhp-sans);font-size:12.5px;line-height:var(--dbhp-lh);overflow:hidden;animation:dbhp-pop .18s cubic-bezier(.2,.7,.3,1)}
+@keyframes dbhp-pop{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.dbhm-backdrop{animation:none}.dbhm-card{animation:none}}
 .dbhm-card:focus{outline:none}
 .dbhm-head{display:flex;align-items:flex-start;gap:10px;padding:14px 16px 10px}
 .dbhm-head-text{min-width:0;flex:1}
@@ -2037,7 +2044,9 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
 
         const meta = isRoot ? { cn: '体系操作', hint: '按你要动的东西分类；点一条进去选具体目标' } : labelOf(state.command)
         titleEl.textContent = isRoot ? '体系' : `/${state.command}`
-        cnEl.textContent = meta.cn
+        /* v1.3（2026-11-11）：二级头部给面包屑，一眼看出自己在「体系 › 某条命令」这一层。
+           配合返回按钮与 Esc 退层——就是下拉选项该有的心智模型。 */
+        cnEl.textContent = isRoot ? meta.cn : `体系 › ${meta.cn}`
         subEl.textContent = meta.hint || '点一行执行，不用背语法'
         if (backBtn) backBtn.hidden = !state.fromRoot
         searchEl.value = ''
@@ -2445,6 +2454,13 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
             confirmEl.textContent = ''
             listEl.hidden = false
             renderList()
+            return
+          }
+          /* v1.3（2026-11-11 用户拍板）：从一级目录进来的二级，Esc **退一层回一级**，
+             退到底才关整个菜单。用户的心智模型是"下拉选项"，Esc 的直觉是「返回上一级」；
+             原来在这里直接 close()，人还没选完就得从头重开。 */
+          if (state.fromRoot) {
+            open('', state.sessionId, '')
             return
           }
           close()
