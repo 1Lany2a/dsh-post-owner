@@ -229,18 +229,20 @@ kase('T5', '「现在归谁」不许由 claim 段推断（断账后 outcome 恒�
   assert.ok(!src.includes("created.claim.outcome !== 'conflict'"), '不许再出现旧判据 outcome !== \'conflict\'')
 })
 
-kase('T6', '`/handoff target=new` 必须**明确拒绝**，且拒绝点在 retireSelf 之前（不许先退役再报绿）', () => {
+kase('T6', '`/handoff target=new` 必须**明确拒绝**；自动退役只挂在"建会话成功"分支里', () => {
   const src = fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'commands.js'), 'utf8')
   assert.ok(src.includes('换届接线未完成'), '回执必须明说"1.0 换届接线未完成"')
   assert.ok(src.includes('不会改身份'), '回执必须明说"本命令不会改身份"')
-  const refuseAt = src.indexOf('换届接线未完成')
-  assert.ok(refuseAt !== -1, '必须能找到拒绝文案')
-  // 只比较**拒绝点之后**真正会执行的那一处（`await deps.retireSelf(`）；注释里提到名字不算。
-  // 文件里 540 行那个属于 handoffToExisting（"交给已存在会话"），在拒绝点之前。
-  const retireAt = src.indexOf('await deps.retireSelf(', refuseAt)
+  /* 2026-11-11（用户）：交接**成功即自动退役**，所以 `await deps.retireSelf(` 现在合法地
+     出现在文件里了。但它的位置必须在「建会话成功」判定之后 —— 那才叫"真换了人才退役"。
+     这条断言从"文件里不许有"改成"必须挂在成功分支里"：
+     原判据用文件位置去猜执行路径，别处新增一次调用就误报，本来就脆。 */
+  const createdOkAt = src.indexOf('created.created === true')
+  const retireAt = src.indexOf('await deps.retireSelf(')
+  assert.ok(createdOkAt !== -1, '必须能找到"建会话成功"的判定（created.created === true）')
   assert.ok(
-    retireAt === -1,
-    'target=new 的路径上不允许再执行 retireSelf（它在没换人时执行会把岗位变空）',
+    retireAt > createdOkAt,
+    '自动退役必须挂在 created.created === true 分支内（没换人就退役会把岗位变空）',
   )
 })
 

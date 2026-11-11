@@ -839,11 +839,10 @@ function handoffCommand(ctx, deps) {
       let handoffNotice = null
       if (created && created.created === true) {
         {
-          lines.push(
-            '',
-            '⚠️ **本会话还在任**：退役不会自己发生。确认新窗口真的建对了，就在**本窗口**执行 `/retire`；',
-            '   想一步到位的话，下次直接选菜单里那条「建完立刻退役我」。',
-          )
+          /* 2026-11-11（用户）：release 与 retire 收敛之后，**交接成功即自动退役前任**。
+             「交接成功后就退役」那个附加选项已删——不用在"选谁接任"之前先答一次"要不要退役"。
+             自动退役在本块末尾执行（见下面 retireSelf 那段），失败只报警、不回滚接任者。 */
+          lines.push('', '· 交接成功 ⇒ **前任自动退役**（不用再手动 `/retire`）。')
         }
         // v0.8.13（用户第 61 条）：交接前后流程固化成清单。回执是**旧 lead 当场看的那一屏**，
         // 所以把最容易漏的一步放在这里点名——实测漏了它就是"负责人回报投给旧 lead、悬空"。
@@ -870,6 +869,25 @@ function handoffCommand(ctx, deps) {
         }
         const noticeLine = summarizeBroadcast(handoffNotice)
         if (noticeLine) lines.push('', noticeLine)
+
+        /* ── 2026-11-11（用户拍板）：交接建成功后**自动退役前任**，不再问、不再留选项。
+           口径与收敛后一致：交出它那个岗位 + 写 retiredAt，**不降沙箱**（沙箱是另一个域）。
+           建会话失败走不到这里 ⇒ 失败什么都不做，前任仍在任（那是正确的兜底）。 */
+        let autoRetired = null
+        try {
+          autoRetired = await deps.retireSelf({ agent, rawInput: '交接成功，前任自动退役' })
+        } catch (error) {
+          autoRetired = { ok: false, error: messageOf(error) }
+        }
+        if (autoRetired && autoRetired.ok === true) {
+          lines.push('', '· **前任已退役**：岗位已交出、退役记录已写。要回来再认领一个空岗就行。')
+        } else {
+          const why = (autoRetired && (autoRetired.error || autoRetired.code || autoRetired.message)) || '未知原因'
+          lines.push(
+            '',
+            `· ⚠️ 自动退役**没成功**（${why}）——接任者已经建好，但你仍在任。请手动跑一次 \`/retire\`，别让它悬着。`,
+          )
+        }
       }
       const receipt = reply(true, lines)
       if (handoffNotice && handoffNotice.counts && handoffNotice.counts.total > 0) receipt.handoffNotice = handoffNotice

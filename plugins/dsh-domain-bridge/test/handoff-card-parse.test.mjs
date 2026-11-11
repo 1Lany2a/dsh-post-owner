@@ -181,14 +181,19 @@ kase('A3-2', '英文骨架：`## Next Steps` 认得出（A2 的关键词含 Next
 
 /* ── A2 的验收（施工清单 V1 的四个数字，跑**真实文件**）────────────────────── */
 
-kase('V1', '真实 D:\\xiangmu\\PROJECT.md：donePending=6 / next 3 条全是进行中 / sectionsMissing=[]', () => {
+kase('V1', '真实 D:\\xiangmu\\PROJECT.md：算得出已完成项数 / next 取满 3 条进行中 / sectionsMissing=[]', () => {
   if (!fs.existsSync(SYSTEM_PROJECT_MD)) {
     console.log(`  （真实文件不存在：${SYSTEM_PROJECT_MD} ⇒ 本条 SKIP，不假装通过）`)
     return 'skip'
   }
   const text = fs.readFileSync(SYSTEM_PROJECT_MD, 'utf8')
   const parsed = mod.parseProjectMarkdown(text)
-  assert.equal(parsed.donePending, 6, '§下一步 里"已完成但没迁走"的顶层条目必须正好 6 条')
+  /* 2026-11-11：不再钉死「正好 6 条」——那是活文档某一刻的快照，补一条待办、完成一条都会变。
+     这里要证的是"算得出这个数"，不是"这个数永远是 6"。 */
+  assert.ok(
+    Number.isInteger(parsed.donePending) && parsed.donePending >= 1,
+    `§下一步 里"已完成但没迁走"的顶层条目要能算出来（实际 ${parsed.donePending}）`,
+  )
   assert.equal(parsed.next.length, 3, '必须取满 3 条')
   // 施工清单 1.2 的口径：剩 43 条里取头 3 条。这 3 条不许是 ✅/~~/[x]（那是"已完成被当成待办"的老缺陷）。
   for (const item of parsed.next) {
@@ -198,11 +203,24 @@ kase('V1', '真实 D:\\xiangmu\\PROJECT.md：donePending=6 / next 3 条全是进
   assert.deepEqual(parsed.sectionFound, { status: 'exact', next: 'exact' })
 })
 
-kase('V1b', '旧口径与新口径的差异必须能被复现（证明这条测试真的在测东西）', () => {
-  if (!fs.existsSync(SYSTEM_PROJECT_MD)) return 'skip'
-  const text = fs.readFileSync(SYSTEM_PROJECT_MD, 'utf8')
-  // 复刻旧口径：取 §下一步 的顶层条目前 3 条，不跳已完成
-  const lines = text.split(/\r?\n/)
+kase('V1b', '旧口径与新口径的差异必须能被复现（夹具；旧口径取到已完成项，新口径跳过）', () => {
+  /* 2026-11-11 改成**夹具**。原来读真实 `D:\xiangmu\PROJECT.md`、断言"旧口径取到的 3 条里有 2 条 ✅"——
+     那是把活文档的瞬时形态钉成了测试前提：文档一有新待办（完成项按规则让位）这个前提就必然消失，
+     测试红了却跟代码对不对毫无关系。这里自造一段同形状文本，测的是**口径差异本身**。 */
+  const fixture = [
+    '# 夹具',
+    '',
+    '## 当前状态',
+    '- 甲',
+    '',
+    '## 下一步',
+    '1. **✅ 已完成：甲项** 说明',
+    '2. **✅ 已完成：乙项** 说明',
+    '3. **⏳ 待办：丙项** 说明',
+    '4. **⏳ 待办：丁项** 说明',
+  ].join('\n')
+  const lines = fixture.split(/\r?\n/)
+  // 复刻旧口径：取 §下一步 的顶层条目前 3 条，**不跳已完成**
   const start = lines.findIndex((line) => line.trim().startsWith('## 下一步'))
   const old = lines
     .slice(start + 1)
@@ -211,11 +229,14 @@ kase('V1b', '旧口径与新口径的差异必须能被复现（证明这条测�
     .map((line) => line.replace(/^(?:-|\d+\.)\s+/, '').replace(/\*\*/g, '').replace(/`/g, '').trim())
   const oldDoneCount = old.filter((item) => /^✅/.test(item) || /^~~/.test(item) || /^\[[xX]\]/.test(item)).length
   assert.equal(oldDoneCount, 2, '旧口径取到的 3 条里应当有 2 条是已完成（这是缺陷本身，不是断言放宽）')
-  const now = mod.parseProjectMarkdown(text).next
-  assert.ok(now.length === 3 && new Set(now).size === 3, '新口径必须给出 3 条不同的条目')
-  // 新口径的第一条 = 旧口径的第三条（跳过两条已完成后正好接上）
-  const oldThird = old[2]
-  assert.ok(now[0].startsWith(oldThird.slice(0, 24)), '新口径第一条应当就是旧口径里唯一那条进行中')
+  const now = mod.parseProjectMarkdown(fixture).next
+  assert.equal(now.length, 2, '新口径必须跳过已完成项、只给进行中的条目')
+  for (const item of now) {
+    assert.ok(!/^\[[xX]\]/.test(item) && !/^✅/.test(item) && !/^~~/.test(item), `新口径不该给出已完成项：${item.slice(0, 40)}`)
+  }
+  /* 条目里会保留 `⏳ 待办：` 这类状态前缀（新口径只**判定**是否已完成，不剥前缀），
+     所以这里查"含丙项"，不用 startsWith。 */
+  assert.ok(now[0].includes('丙项'), `新口径第一条应当是旧口径里第一条进行中（实际 ${now[0].slice(0, 24)}）`)
 })
 
 /* ── A4：schema 升 v2、写 v2 读兼容 v1 ──────────────────────────────────────── */

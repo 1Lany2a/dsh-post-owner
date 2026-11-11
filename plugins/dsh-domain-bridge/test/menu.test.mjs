@@ -290,9 +290,16 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   ok(first.options.every((o) => o.enter === true && Array.isArray(o.path)), '第一屏每一行都是"进下一屏"，必须带 path')
   for (const preset of ['preset:standard', 'preset:cordis']) {
     const second = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd, path: [preset] })
-    const row = second.options.find((o) => String(o.id).includes('retire=now'))
-    ok(!!row, `选定 ${preset} 之后才应出现「建完之后顺手退役我」`)
-    ok(row.confirmation && row.confirmation.confirmLabel, '它必须带确认')
+    /* 2026-11-11（用户）：交接**成功即自动退役**，「顺手退役我」这个选项整条删掉了。
+       所以这里从"必须出现"改成"必须不出现"，并钉住那一屏仍有真动作。 */
+    ok(
+      !second.options.some((o) => String(o.id).includes('retire=now')),
+      `选定 ${preset} 之后也不该再有「建完之后顺手退役我」——现在交接成功会自动退役`,
+    )
+    ok(
+      second.options.some((o) => o.action === true),
+      `选定 ${preset} 之后必须有"就用它交接"这个真动作（不能整屏都是只读行）`,
+    )
   }
   // 逐项设置：以前点进去只回一个「已执行 + 网址」，现在第一屏必须是真选项。
   const w1 = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd, path: ['wizard'] })

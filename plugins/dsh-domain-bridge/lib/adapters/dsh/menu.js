@@ -31,6 +31,48 @@ import { warn } from './tools.js'
 import { commandRetireGate } from '../../core/retire.js'
 import { activePosts, readBook } from '../../core/posts.js'
 import { stateRoot } from '../../core/shared.js'
+import { catalogFromController, catalogFromLlm } from './session-factory.js'
+import { listAgentPresets } from './presets.js'
+
+/**
+ * 宿主模型目录（async）。**只在 async 的路由上下文里调用**，结果塞进 `deps.modelCatalog`。
+ *
+ * 为什么不在 `buildMenuOptions` 里直接 await：那个函数是同步的，几十处测试都在同步调它；
+ * 为了让一屏模型列表把它改成 async，代价是整套测试重写 —— 不值。
+ * 所以取数放在 `/menu` 路由（本来就是 async），菜单只是**读**传进来的结果。
+ *
+ * 与 `list_models` 同一套取源顺序：`sessionController.modelCatalog()` → `ctx.llm` 兜底。
+ * 永不抛；两份都拿不到 ⇒ `{ok:false, groups:[]}`，菜单如实说"拿不到目录，跟随当前会话"。
+ */
+async function safeModelCatalog(ctx) {
+  const attempts = []
+  try {
+    const first = await catalogFromController(ctx, attempts)
+    if (first && Array.isArray(first.groups) && first.groups.length) return { ok: true, ...first }
+    const second = await catalogFromLlm(ctx, attempts)
+    if (second && Array.isArray(second.groups) && second.groups.length) return { ok: true, ...second }
+    return { ok: false, groups: [], source: (first && first.source) || (second && second.source) || 'none', attempts }
+  } catch (error) {
+    return { ok: false, groups: [], source: 'error', error: error?.message || String(error), attempts }
+  }
+}
+
+/** 把模型目录摊成一行一个 `provider/model`（最多 24 行，避免一屏几十项）。 */
+function modelRowsOf(catalog) {
+  const rows = []
+  const groups = catalog && Array.isArray(catalog.groups) ? catalog.groups : []
+  for (const group of groups) {
+    const provider = String((group && group.provider) || '').trim()
+    const models = group && Array.isArray(group.models) ? group.models : []
+    for (const model of models) {
+      const id = String((model && (model.id || model.name)) || '').trim()
+      if (!provider || !id) continue
+      rows.push({ provider, model: id, name: String((model && model.name) || id) })
+      if (rows.length >= 24) return rows
+    }
+  }
+  return rows
+}
 
 const ROUTE_PREFIX = '/api/dsh-domain-bridge'
 
@@ -319,6 +361,7 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
       const layerKey = seg('layer:')
       const mode = seg('mode:')
       const perm = seg('perm:')
+      const model = seg('model:')
       const push = (pathSeg, label, detail, groupName, groupLabel) =>
         option(pathSeg, label, detail, { group: group(groupName, groupLabel), enter: true, path: ['wizard', ...rest, pathSeg] })
 
@@ -344,50 +387,97 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
         }
       }
       if (!mode) {
+        /* ② 屏改成**动态列出宿主预设**（用户：应该还能选 PTC 等）。
+           以前写死 standard / cordis 两个 —— 宿主加了预设菜单也不知道，那是"两个真值"的另一种形态。 */
+        const presets = listAgentPresets()
+        const rows = presets.items.length
+          ? presets.items
+          : [{ id: 'standard', name: '标准', description: '', source: 'fallback' }]
+        const tail = presets.scanned ? '' : '（宿主预设目录没扫到，这里给的是已知内置名单）'
         return {
           ok: true,
-          options: [
-            push('mode:standard', '② 标准模式', 'agent 预设 standard；接任者工作区内可写', 'w2', '逐项设置 · ② 用哪种模式'),
-            push('mode:cordis', '② 创造模式', 'agent 预设 cordis；接任者能力更强，配合下一屏的沙箱权限', 'w2', '逐项设置 · ② 用哪种模式'),
-          ],
+          options: rows.map((row) =>
+            push(
+              `mode:${row.id}`,
+              `② ${row.name || row.id}`,
+              `${row.description || `agent 预设 ${row.id}`}${tail}`,
+              'w2',
+              '逐项设置 · ② 用哪个 agent 预设',
+            ),
+          ),
         }
       }
       if (!perm) {
+        /* 2026-11-11（用户）：「沙箱权限应该还能选择只读」——补第三档。
+           三档都是宿主的真实 vocabulary，不新造档位名。`danger-full-access` 仍是最危险的一档，
+           选中它时确认区会再问一次（G-07：永不作缺省）。 */
         return {
           ok: true,
           options: [
+            push('perm:read-only', '③ 只读', '接任者只能看不能写（连自己的工作区也改不了）', 'w3', '逐项设置 · ③ 沙箱权限'),
             push('perm:workspace-write', '③ 工作区内可写', '接任者只能在自己的工作区里改文件（默认、较稳）', 'w3', '逐项设置 · ③ 沙箱权限'),
-            push('perm:danger-full-access', '③ 完全权限', '接任者可写本机任意路径，也能免审批执行', 'w3', '逐项设置 · ③ 沙箱权限'),
+            push('perm:danger-full-access', '③ 完全权限（危险）', '接任者可写本机任意路径，也能免审批执行 —— 只有确实需要时才选它', 'w3', '逐项设置 · ③ 沙箱权限'),
           ],
         }
       }
-      const base = `key=${layerKey} preset=${mode} perm=${perm}`
-      const modeWord = mode === 'cordis' ? '创造模式' : '标准模式'
+      /* ④ 模型：跟随当前会话 / 从宿主模型目录里挑一个。
+         目录由 `/menu` 路由预先取好塞进 `deps.modelCatalog`（本函数是同步的，这里不能 await）。
+         拿不到目录就只留「跟随」这一项，并**如实说明**拿不到，而不是假装有列表。 */
+      if (!model) {
+        const rows = modelRowsOf(deps && deps.modelCatalog)
+        const inherit = push(
+          'model:inherit',
+          '④ 跟随当前会话（默认）',
+          '不指定模型：接任者沿用组织默认，最省事也最不容易配错',
+          'w4',
+          '逐项设置 · ④ 用哪个模型',
+        )
+        if (!rows.length) {
+          return {
+            ok: true,
+            options: [
+              inherit,
+              option('', '拿不到宿主的模型目录', '这一屏只能选「跟随当前会话」；要指定模型请直接 `/handoff model=provider/model`', {
+                action: false,
+                group: group('w4x', '逐项设置 · ④ 用哪个模型'),
+              }),
+            ],
+          }
+        }
+        return {
+          ok: true,
+          options: [
+            inherit,
+            ...rows.map((row) =>
+              push(`model:${row.provider}/${row.model}`, `④ ${row.name}`, `${row.provider}/${row.model}`, 'w4', '逐项设置 · ④ 用哪个模型'),
+            ),
+          ],
+        }
+      }
+
+      const presetName = (listAgentPresets().items.find((row) => row.id === mode) || {}).name || mode
+      const modelPart = model && model !== 'inherit' ? ` model=${model}` : ''
+      const modelWord = modelPart ? `模型 ${model}` : '模型跟随当前会话'
+      const base = `key=${layerKey} preset=${mode} perm=${perm}${modelPart}`
       return {
         ok: true,
         options: [
-          option(base, '④ 就这么建', `${layerKey} ｜ ${modeWord} ｜ 沙箱 ${perm}`, {
-            group: group('w4', '逐项设置 · ④ 建它'),
+          option(base, '⑤ 就这么建', `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord}`, {
+            group: group('w5', '逐项设置 · ⑤ 建它'),
             action: true,
             confirmation: {
               title: '确认按这组参数新建接班会话？',
-              description: `${layerKey} ｜ ${modeWord} ｜ 沙箱 ${perm}。会新建一条会话、把交接任务排进去，并把在任身份转给它。你仍在任——要交出去就选下面那一行。`,
+              description:
+                `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord}。` +
+                '会新建一条会话、把交接任务排进去、并把在任身份转给它。**建成功后你会自动退役**（交出岗位 + 写退役记录，不降沙箱）。',
               confirmLabel: '确认新建',
               cancelLabel: '取消',
-              acknowledgeLabel: '我知道前任仍在任',
+              acknowledgeLabel: '我知道建成功后我会自动退役',
             },
           }),
-          option(`${base} retire=now`, '④ 建完之后，顺手退役我', '建成功后才退役；建失败则什么都不动', {
-            group: group('w5', '逐项设置 · 可选'),
-            action: true,
-            confirmation: {
-              title: '确认建完就退役你？',
-              description: '接任者建成功后，本会话立刻退役（交出岗位 + 写退役记录）。接任者要是建错了，你就没有在任的前任兜底了。',
-              confirmLabel: '确认建完就退役',
-              cancelLabel: '取消',
-              acknowledgeLabel: '我知道这会把兜底的前任一起收掉',
-            },
-          }),
+          /* 2026-11-11（用户）：交接成功即自动退役，「顺手退役我」这个选项**整条删除**。
+             理由：release 与 retire 收敛之后，"交接完还要不要退"不是用户要回答的问题——
+             建成功就退，建失败什么都不动。少一次选择，少一次误解。 */
         ],
       }
     }
@@ -405,24 +495,15 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
           confirmation: {
             title: `确认用「${presetWord}」新建接班会话？`,
             description: isStd
-              ? '会新建一条会话、把交接任务排进去、并把在任身份转给它。你仍在任——要交出去就选下面那一行。'
-              : 'agent 预设 cordis ＋ danger-full-access ＝ 该会话可写本机任意路径。你仍在任——要交出去就选下面那一行。',
+              ? '会新建一条会话、把交接任务排进去、并把在任身份转给它。**建成功后你会自动退役**（交出岗位 + 写退役记录，不降沙箱）。'
+              : 'agent 预设 cordis ＋ danger-full-access ＝ 该会话可写本机任意路径。**建成功后你会自动退役**。',
             confirmLabel: isStd ? '确认新建' : '确认创建',
             cancelLabel: '取消',
             acknowledgeLabel: isStd ? '我知道前任仍在任' : '我知道这是最高权限',
           },
         }),
-        option(`${baseArgs} retire=now`.trim(), '② 建完之后，顺手退役我', '建成功后才退役；建失败则什么都不动', {
-          group: group('then', '② 可选 · 建完之后'),
-          action: true,
-          confirmation: {
-            title: `确认用「${presetWord}」建完就退役我？`,
-            description: '接任者建成功后，本会话立刻退役（交出岗位 + 写退役记录）。接任者要是建错了，你就没有在任的前任兜底了。',
-            confirmLabel: '确认建完就退役',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道这会把兜底的前任一起收掉',
-          },
-        }),
+        /* 2026-11-11（用户）：预设路径同样**不再提供**「建完就退役我」——
+           交接成功即自动退役，见 commands.js 的 handoff 成功分支。 */
       ],
     }
   }
@@ -649,10 +730,10 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
           group: group('vacant', '终结 · 不可撤销'),
           confirmation: {
             title: `确认终结 ${row.key}？`,
-            description: '终结＝墓碑。postId 不会被复用；同名要新建必须显式确认。体系主岗一律不许终结（原语层拦截）。',
+            description: '终结之后不可撤销：这个名字会退出活跃岗位，同一个 id 也不会再被分配。同名要重新开必须显式确认。体系主岗一律不许终结。',
             confirmLabel: '确认终结',
             cancelLabel: '取消',
-            acknowledgeLabel: '我知道这是不可逆的墓碑',
+            acknowledgeLabel: '我知道这是不可逆的',
           },
         }),
       ),
@@ -1253,7 +1334,16 @@ export function registerMenuRoutes(ctx, deps) {
       /* 2026-11-11：`path` 是二级内部的下一屏标记（客户端回传）。只收字符串数组，
          其余一律当第一屏——坏请求不该把菜单推进到一个不存在的层级。 */
       const path = Array.isArray(body.path) ? body.path.filter((seg) => typeof seg === 'string') : []
-      const built = buildMenuOptions(ctx, deps, { command: String(body.command || ''), sessionId, cwd, path })
+      /* 模型目录是 **async** 的，而 `buildMenuOptions` 是同步的（几十处测试同步调它，
+         为了加一屏列表就把它改成 async，代价是整套测试重写）。所以在路由这一层先取，
+         塞进 deps。取不到就是 null —— 菜单那一屏会如实说"拿不到目录"，不假装有列表。 */
+      let modelCatalog = null
+      try {
+        modelCatalog = await safeModelCatalog(ctx)
+      } catch {
+        modelCatalog = null
+      }
+      const built = buildMenuOptions(ctx, { ...deps, modelCatalog }, { command: String(body.command || ''), sessionId, cwd, path })
       writeJson(res, 200, built)
     },
   })
