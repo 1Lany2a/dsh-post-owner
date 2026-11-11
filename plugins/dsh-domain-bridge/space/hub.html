@@ -274,6 +274,16 @@ html[data-pref="auto"] #btnTheme::after{
 
 .hd{position:relative;display:block;padding:9px 9px 8px;cursor:pointer;outline:none;border-radius:var(--r-card)}
 .hd:focus-visible{box-shadow:inset 0 0 0 2px var(--accent-line)}
+/* 卡头＝纯标题行（2026-11-11 改）：【体系】xx / 【项目】xx + 折叠箭头 + 岗位计数。
+   以前卡头本身就是「主会话槽」，于是体系卡不得不再造一个副槽塞项目主；
+   现在卡头只回答「这张卡是谁」，卡里有哪些岗位一律下沉到 .tree。 */
+.card-title{display:flex;align-items:center;gap:7px;min-width:0;padding:1px 2px}
+.card-title .lab{min-width:0}
+.card-title .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-n{
+  flex:none;margin-left:auto;font-family:var(--mono);font-size:9.5px;letter-spacing:0;
+  color:var(--dim2);padding:2px 5px;border:1px solid var(--hair);border-radius:3px;
+}
 
 /* ---------- 会话片：浮在卡片托盘上的一层白/亮片 ---------- */
 .slot{
@@ -284,21 +294,10 @@ html[data-pref="auto"] #btnTheme::after{
   box-shadow:var(--shadow-slot);
   transition:background 150ms,border-color 150ms,box-shadow 150ms;
 }
-.slot.is-main{background:var(--slot-main);box-shadow:var(--shadow-slot-main)}
-/* 体系卡的第一主槽（体系主会话）：2026-11-11 用户拍板「项目主不缩进，而是增强体系主的
-   视觉强度，用来区分」。做法＝在 .is-main 之上再加一档：字号提升 + 左侧体量感 + 更强的
-   立体感。**不用左侧竖色条**（用户明令禁止），靠字号、字重与凹陷/浮起的层次分级。
-   两个槽仍然同宽并列（不缩进）——缩进在窄卡里差别几乎看不见，且会让 DOM 结构变形。 */
-.slot.is-sys-main{
-  background:var(--slot-main);
-  box-shadow:var(--shadow-slot-main),inset 0 1px 0 rgba(255,255,255,.06);
-  border-color:var(--accent-line);
-  padding-top:9px;padding-bottom:8px;
-}
-.slot.is-sys-main .nm{font-size:21px;letter-spacing:-.02em}
-.slot.is-sys-main .kind{color:var(--accent);font-weight:600}
-/* 项目主槽仍是 .is-main（保持同级底色），但与增强后的体系主自然拉开差距 */
-.main-extra{margin-top:6px}
+/* 2026-11-11：**卡内岗位平权**。体系卡与项目卡同构——卡头只放卡名，
+   所有岗位（含 system / main）一视同仁挂在 .tree 里，不再有「主槽 / 副槽」。
+   原来的 .is-main / .is-sys-main / .main-extra 三档视觉分级随之删除：
+   它们的存在前提是「卡头必须有一个会话」，而那个前提正是错的。 */
 .slots{display:flex;flex-direction:column;gap:6px}
 .slot-top{display:flex;align-items:center;gap:6px;min-width:0}
 
@@ -309,7 +308,8 @@ html[data-pref="auto"] #btnTheme::after{
   text-shadow:var(--emboss);
   white-space:normal;word-break:break-word;min-width:0;
 }
-.card.is-sys .slot.is-main .kind{color:var(--accent)}
+/* 体系卡与项目卡同构，区别只在卡名这一处：体系卡的【体系】用强调色。 */
+.card.is-sys .hd .kind{color:var(--accent);font-weight:600}
 
 .dot{width:5px;height:5px;border-radius:50%;flex:none;background:var(--dim2)}
 .dot.on{background:var(--on)}
@@ -1078,7 +1078,7 @@ function actsHtml(c, s){
         <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.handoff}</svg>
       </button>
       <button type="button" class="act" data-act="retire-confirm"
-              data-tip="退役（整段任职）：先确认释放该会话全部岗位" data-cmd="/retire"
+              data-tip="退役（整段任职）：交出这个会话担任的岗位" data-cmd="/retire"
               data-key="${esc(s.domain)}" data-sid="${esc(sid)}"
               aria-label="退役（整段任职）">
         <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.retire}</svg>
@@ -1098,15 +1098,16 @@ function stateOf(s){
   return { k:'off', t:'窗口未开' };
 }
 
-/* 该会话当前持的岗位数（主岗位 + 兼任） */
-function heldDomainCount(s){
-  return 1 + ((s && Array.isArray(s.extraDomains)) ? s.extraDomains.length : 0);
+/* 该会话是否还兼着别的岗位（同一会话被多个岗位挂住＝账本脏数据，如实标出） */
+function extraOf(s){
+  return (s && Array.isArray(s.extraDomains) && s.extraDomains.length) ? s.extraDomains : null;
 }
 
 function retireConfirmHtml(c, s){
-  const n = heldDomainCount(s);
+  /* 公理二：一个会话最多占一个未终结岗位。所以这里说的是「它担任的那个岗位」，
+     不再写「全部 N 个岗位」——那是把所有会话都当成多岗的错误说法。 */
   return `<div class="slot-meta cfm">
-        <span class="cfm-t">退役会结束整段任职：释放该会话持有的全部 ${n} 个岗位${n > 1 ? '（含兼任）' : ''}＋会话级暂停＋标（已退役）。若只剩这一个岗位，会话会落到「未挂岗位」行，不消失。</span>
+        <span class="cfm-t">退役＝结束这个会话的整段任职：交出它担任的岗位＋标「已退役」。会话本身不消失，会落到「未挂岗位」行。</span>
         <button type="button" class="cfm-ok" data-act="retire-ok" data-sid="${esc(s.sessionId || s.sid)}">确认退役</button>
         <button type="button" class="cfm-no" data-act="retire-no" data-sid="${esc(s.sessionId || s.sid)}">取消</button>
       </div>`;
@@ -1141,21 +1142,20 @@ function metaHtml(c, s){
 
 /* 填充岗位槽：一个会话一个槽；兼任时标「兼任 · 另挂 X」 */
 function slotHtml(c, s){
-  const extra = (s.extraDomains && s.extraDomains.length)
-    ? `<span class="extra" data-tip="这个会话同时担任多个岗位">兼任 · 另挂 ${esc(s.extraDomains.join('、'))}</span>` : '';
+  const extraList = extraOf(s);
+  const extra = extraList
+    ? `<span class="extra" data-tip="这个会话同时被多个岗位挂住（账本异常，一个会话只该占一个岗位）">兼任 · 另挂 ${esc(extraList.join('、'))}</span>` : '';
   // T15：交接进行中 → 槽位加 is-handoff 类 + title（数据来自 /state.posts[].pendingHandoff）
   const handoffTo = s.pendingHandoff ? String(s.pendingHandoff.to || '').slice(0, 13) : '';
   const handoffAt = s.pendingHandoff ? String(s.pendingHandoff.expiresAt || '') : '';
   const handoffCls = s.pendingHandoff ? ' is-handoff' : '';
   const handoffTitle = s.pendingHandoff ? ` data-tip="交接进行中：目标 ${esc(handoffTo)}，到 ${esc(handoffAt)} 为止（体系主可撤回）"` : '';
   const handoffTag = s.pendingHandoff ? '<span class="tag tag-handoff">交接中</span>' : '';
-  /* 2026-11-11：体系卡的**第一个**主槽（体系主）多带一个 is-sys-main，用来与紧跟其后的
-     【项目主】副槽拉开视觉层级（用户拍板：项目主不缩进，改增强体系主）。
-     判据同时要 c.isSystem 与 s 是卡片主槽 —— 项目主副槽虽然 main 为 true，但不是 c.main。 */
-  const sysMainCls = (c.isSystem && c.main === s) ? ' is-sys-main' : '';
-  return `<div class="slot ${s.main ? 'is-main' : ''}${sysMainCls}${handoffCls}"${handoffTitle} data-sid="${s.sid}" data-domain="${esc(s.domain || '')}" data-state="${s.state}">
+  /* 2026-11-11：卡内岗位平权。这里不再有 caret（那曾是「主槽」标记）、
+     也不再拼 is-main / is-sys-main（那两档是「卡头必须有会话」时代的视觉分级）。
+     层级信息交给 .tree 的母线与短横线，岗位之间只有先后、没有高低。 */
+  return `<div class="slot${handoffCls}"${handoffTitle} data-sid="${s.sid}" data-domain="${esc(s.domain || '')}" data-state="${s.state}">
       <div class="slot-top">
-        ${s.main ? '<i class="caret" aria-hidden="true"></i>' : (s.ghostCaret ? '<i class="caret" style="visibility:hidden" aria-hidden="true"></i>' : '')}
         <i class="dot ${s.state}"></i>
         ${labHtml(s.kind, s.name)}${handoffTag}
         ${extra}
@@ -1168,12 +1168,11 @@ function slotHtml(c, s){
 /* 空缺岗位槽：虚线占位 + 「认领」图标 + 「终结岗位」（2026-10-29 v1.1 合并为单个认领入口） */
 function vacantSlotHtml(c, s){
   const note = '岗位空着 · 还没有在任会话';
-  const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+  const callerSid = c.callerSid || '';
   const key = s.domain || '';
   const hasCaller = Boolean(callerSid);
   return `<div class="slot is-vacant" data-domain="${esc(key)}" data-state="vacant">
       <div class="slot-top">
-        <i class="caret" style="visibility:hidden" aria-hidden="true"></i>
         <i class="dot" style="background:transparent;border:1px dashed var(--dash)" aria-hidden="true"></i>
         ${labHtml('岗位', s.name)}
         <span class="vacant-acts">
@@ -1248,7 +1247,7 @@ function claimPanelHtml(c, s){
   if (!cl) return '';
   const key = cl.key || (s && s.domain) || '';
   const short = String(key).replace(/^.*:/, '');
-  const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+  const callerSid = c.callerSid || '';
   const head = `<div class="claim-hd"><b>认领 ${esc(short)}</b> <span class="claim-sub">空岗 · 还没有在任会话</span></div>`;
   const cancel = `<button type="button" class="ff-no" data-act="claim-cancel">取消</button>`;
   if (cl.mode === 'choose') {
@@ -1296,22 +1295,9 @@ function claimPanelHtml(c, s){
     </div>`;
 }
 
-/* 主会话空缺（项目/体系主，非岗位槽）：保留「接入」语义 */
-function vacantHtml(c){
-  const note = c.domains.length ? '主会话空缺 · 没有在任记录人' : '从未接入 · 目录里有 PROJECT.md';
-  return `<div class="slot is-vacant">
-      <div class="slot-top">
-        <i class="caret" aria-hidden="true"></i>
-        ${labHtml(c.kind, c.name)}
-        <!-- J6：/adopt 从未注册过（点了没反应）⇒ 摘掉，改指向真正可用的 /register -->
-        <span class="join-hint" data-tip="接入请用 /register（/adopt 从未注册，已摘掉）">接入请用 /register</span>
-      </div>
-      <div class="slot-meta">
-        <span class="st st-empty">空缺</span>
-        <span class="m-time">${note}</span>
-      </div>
-    </div>`;
-}
+/* 2026-11-11：`vacantHtml()` 已删除。它渲染的是「卡头里的主会话空缺槽」，
+   而卡头现在只剩标题 —— 空卡的接入入口由 .tree 里的「＋新岗位」与未接入提示承担。
+   删掉它同时消掉了一个错误暗示：一张卡"必须有一个主会话"。 */
 
 /* 墓碑派生空缺：默认折叠成一行「曾有空缺 N 个」，点开才展开 */
 /* 已终结（墓碑）：只读、不可填入；与「空缺（可填入）」分两组显示 */
@@ -1319,7 +1305,6 @@ function terminatedSlotHtml(t){
   const last = t.last ? ` · 终结于 ${esc(t.last)}` : '';
   return `<div class="slot is-terminated" data-domain="${esc(t.key || '')}" data-state="terminated">
       <div class="slot-top">
-        <i class="caret" style="visibility:hidden" aria-hidden="true"></i>
         <i class="dot" style="background:transparent;border:1px dashed var(--hair2)" aria-hidden="true"></i>
         ${labHtml('岗位', t.name)}
       </div>
@@ -1356,7 +1341,8 @@ function unmooredHtml(c){
        只要不是 paused 就印「离线」，窗口已开的会话也被标成离线，和左边绿点自相矛盾。
        改成走同一套 stateOf()（u.state 是 'on'/'off'/'paused' 那套），class 也跟着真实状态走。 */
     const ust = stateOf(u);
-    const extra = (u.extraDomains && u.extraDomains.length) ? `<span class="extra" data-tip="这一个会话被多个岗位挂住了">兼任 · 另挂 ${esc(u.extraDomains.join('、'))}</span>` : '';
+    const uExtraList = extraOf(u);
+    const extra = uExtraList ? `<span class="extra" data-tip="这一个会话被多个岗位挂住了（账本异常）">兼任 · 另挂 ${esc(uExtraList.join('、'))}</span>` : '';
     const fillBtn = vacantKeys.length
       ? `<button type="button" class="fill" data-act="fill-open" data-domain="${esc(vacantKeys[0])}" data-bearer="${esc(u.sessionId || '')}"
                  data-tip="把这个人填进这个卡的空缺岗位" aria-label="填入空缺">填入空缺</button>`
@@ -1364,7 +1350,6 @@ function unmooredHtml(c){
     return `<div class="tnode is-empty is-unmoored">
         <div class="slot is-vacant" data-sid="${u.sid}" data-state="${u.state}">
           <div class="slot-top">
-            <i class="caret" style="visibility:hidden" aria-hidden="true"></i>
             <i class="dot ${u.state}" aria-hidden="true"></i>
             ${labHtml('会话', u.name)}
             ${extra}
@@ -1381,7 +1366,8 @@ function unmooredHtml(c){
    - targetIsNew=false（找会话认领）：岗位名 + 挑一个已有会话 → `/register domain <岗位名> target=<会话>`（卡片主会话代认领）。 */
 function fillFormHtml(c, targetDomain, targetIsNew){
   const carryCandidates = [];
-  if (c.main && c.main.sessionId) carryCandidates.push({ sid: c.main.sessionId, name: c.main.name, note: c.kind + '主' });
+  /* 2026-11-11：卡内岗位平权后，能承载的会话就是「这张卡里所有在任的岗位行」。
+     以前这里给 c.main 一个优先位（标「体系主 / 项目主」），那个位置已随卡头改造消失。 */
   for (const d of c.domains) if (d.sessionId && !carryCandidates.some(x => x.sid === d.sessionId)) carryCandidates.push({ sid: d.sessionId, name: d.name, note: '岗位·' + d.name });
   for (const u of (c.unmoored || [])) if (u.sessionId && !carryCandidates.some(x => x.sid === u.sessionId)) carryCandidates.push({ sid: u.sessionId, name: u.name, note: '未挂岗位' });
   const prefer = c.fill && c.fill.bearer ? String(c.fill.bearer) : '';
@@ -1410,7 +1396,9 @@ function fillFormHtml(c, targetDomain, targetIsNew){
     </div>`;
 }
 
-/* 岗位槽区：填充槽 / 预留空岗 / 墓碑折叠 / 未挂岗位 / ＋新岗位
+/* 岗位区：在任岗位 / 预留空岗 / 墓碑折叠 / 未挂岗位 / ＋新岗位
+   （2026-11-11：「岗位槽」这个说法随卡头改造一起退役——卡里已经没有"槽位"了，
+     每一行就是一个岗位；`.slot` 只是沿用的内部类名，不对用户露出。）
    填入表单就地插在被点的那一行下面（墓碑里的也插在它自己那行下面） */
 function domainsSection(c){
   const formFor = (dom) => {
@@ -1439,7 +1427,7 @@ function domainsSection(c){
         </button>
       </div>`);
   return `<div class="tree">
-      <div class="sect"><span>岗位槽</span><span class="n">${c.domains.length + (c.tombs ? c.tombs.length : 0)}</span><i class="rule"></i></div>
+      <div class="sect"><span>岗位</span><span class="n">${c.domains.length + (c.tombs ? c.tombs.length : 0)}</span><i class="rule"></i></div>
       ${kids.join('')}
     </div>`;
 }
@@ -1490,14 +1478,17 @@ function receiptsHtml(c){
 }
 
 function cardHtml(c){
-  /* 体系卡有两个主槽（2026-11-04）：体系主（c.main）＋ 项目主（c.projMain）。
-     项目主会话在账本里属于 p.main，但体系卡只有一个头，以前它哪儿都放不下 ——
-     这里把它作为第二个主槽渲染在体系主下面，明确标【项目主】，不再掉进「未挂岗位」。
-     项目卡没有 c.projMain，走原路径，渲染结果不变。 */
-  const headMain = c.main ? slotHtml(c, c.main) : vacantHtml(c);
-  const head = c.projMain
-    ? headMain + `<div class="main-extra">${slotHtml(c, c.projMain)}</div>`
-    : headMain;
+  /* 卡头＝纯标题（2026-11-11 用户定案）。
+     以前卡头渲染的是「主会话槽」，体系卡还得再塞一个 projMain 副槽放项目主 ——
+     「主槽 / 副槽」这套位置分级正是【体系】/【项目】/【岗位】糊成一团的根源，已整体删除。
+     现在：卡头只回答「这张卡是谁」，卡里有哪些岗位一律平权下沉到 .tree，
+     体系卡与项目卡结构完全同构，区别只有卡名标【体系】还是【项目】。 */
+  const n = (c.domains || []).length + (c.tombs || []).length;
+  const head = `<div class="card-title">
+      <i class="caret" aria-hidden="true"></i>
+      ${labHtml(c.kind, c.name)}
+      <span class="card-n" data-tip="${c.kind === '体系' ? '这张体系卡下的岗位数（含已终结）' : '这个项目下的岗位数（含已终结）'}">${n}</span>
+    </div>`;
   const hasDetail = c.retired.length || c.records.length;
   /* 未接入项目：只留「接入」与一句说明，**不画岗位槽区、不画＋新岗位**。
      连 PROJECT.md 都没登记的项目给"建岗位"没有意义；此前 20 个未接入项目会各摊出
@@ -1614,7 +1605,8 @@ function patchReceipt(c, reqId, kind, text){
 }
 
 function findSession(c, sid){
-  return [c.main, c.projMain].concat(c.domains).filter(Boolean).find(x => x.sid === sid);
+  /* 卡内所有岗位行（含 system / main）—— 平权后不再有「主槽」这一特殊位置。 */
+  return (c.domains || []).filter(Boolean).find(x => x.sid === sid);
 }
 
 
@@ -2211,9 +2203,10 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     const systems = (st.systems || []).filter((s) => s && s.id);
     const projects = (st.projects || []).filter((p) => p && p.name);
     const byId = new Map(sessions.map((s) => [s.id, s]));
-    const sys = systems[0] || sessions.find((s) => s.layer === 'system') || null;
     const hist = (st.history || []).filter((h) => h && h.sessionId);
     const recs = st.records || {};
+    /* `so()` 造一行「岗位/会话片」。第 5 个参数 main 已停用（2026-11-11 卡内平权），
+       保留形参只为不改所有调用点；slot 上不再有任何「主槽」标记。 */
     const so = (kind, name, domain, s, main) => ({
       kind, name, domain: domain || '',
       sid: s.short || String(s.id).slice(0, 13), sessionId: s.id,
@@ -2221,107 +2214,118 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       state: stateOf(s), unread: s.pending || 0, main: Boolean(main),
     });
     const cards = projects.map((p) => {
-      const mainSess = p.isSystem ? sys : sessions.find((s) => s.layer === 'project' && s.project === p.name) || null;
       const kinds = p.isSystem ? '体系' : '项目';
-      /* 体系卡的项目主会话（2026-11-04）：p.isSystem 时 mainSess 取的是**体系主**，
-         项目主（p.main.sessionId）因此根本没有槽位可放 —— 在线时被当成「未挂岗位」，
-         窗口未开时整条消失。这里单独取出来，给体系卡一个明确标注【项目主】的槽位。 */
-      let projMain = null;
-      if (p.isSystem && p.main && p.main.sessionId) {
-        const pmId = String(p.main.sessionId);
-        const pm = sessions.find((s) => s.id === pmId) || {
-          id: pmId, short: p.main.short || String(pmId).slice(0, 13), model: '—',
-          online: p.main.online === true, paused: p.main.paused === true,
-          lastActivity: p.main.since || null, pending: p.main.pending || 0,
-        };
-        /* domain 传项目主的岗位键（tixiwei:main）：槽上的交接/退役图标靠它拼 /handoff 的 key，
-           传空会让「复制命令」变成 '/handoff ' 这样的半截指令。 */
-        projMain = so('项目主', p.name, p.main.key || (p.name + ':main'), pm, false);
-        /* 第二个主槽不是「卡片主槽」：隐藏占位箭头，只求与体系主槽左对齐（同 vacantSlotHtml 写法） */
-        projMain.ghostCaret = true;
-      }
-      /* ---- 槽模型：一个会话只占一个岗位槽（按 sessionId 去重），岗位是槽上的标签 ---- */
-      const decls = (p.domains || []).filter((d) => d && d.key);
-      const bySess = new Map();          // sessionId -> 该会话持的声明行
-      const reserved = [];               // 预留空岗：岗位在册、没在任会话（写侧由后端补）
-      for (const d of decls) {
-        if (d.sessionId) { if (!bySess.has(d.sessionId)) bySess.set(d.sessionId, []); bySess.get(d.sessionId).push(d); }
-        else reserved.push(d);
-      }
       const sessBySid = new Map(sessions.map((s) => [s.id, s]));
-      const domains = [];
-      for (const [sid, ds] of bySess) {
-        const first = ds[0];
-        const live = sessBySid.get(sid);
-        const s = live || {
-          id: sid, short: first.short || String(sid).slice(0, 13), model: first.model || '—',
-          online: false, paused: first.paused === true, lastActivity: first.since || null, pending: first.pending || 0,
-        };
-        const slot = so('岗位', first.domain || first.key, first.key, s);
-        slot.extraDomains = ds.slice(1).map((x) => x.domain || x.key);   /* 兼任 · 另挂 X */
-        domains.push(slot);
-      }
-      for (const d of reserved) domains.push({
-        kind: '岗位', name: d.domain || d.key, domain: d.key, sid: d.short || '—', sessionId: null,
-        model: '—', last: relTime(d.since), state: 'vacant', unread: 0, main: false, vacant: true, extraDomains: [],
-      });
+      /* 2026-11-11（用户定案）：**按 project 归卡，卡内所有岗位平权**。
+         layer 只用于权限判定与标签，**不用来分卡**；卡头不再承载会话，所以这里把
+         system / main / domain 三种层级的岗位一律拼成「岗位行」，一起进 .tree。
+         就此删掉的两样东西是病灶本身：
+           · `mainSess = p.isSystem ? sys : ...` —— 拿「任意一个 system 层会话」当体系卡主槽，
+             而 p.system 明明精确指向 <项目>:system；
+           · `projMain`（第二主槽）          —— 为了给项目主找位置而造的副槽补丁。
+         「主槽/副槽」这套位置分级，是「体系＝一种项目」这个错误建模的下游症状。 */
 
-      /* ---- 墓碑派生的空缺：读 /state.domainState.terminated（后端 F-11 提供的真字段）。
+      /* 岗位行的会话信息：优先用活会话（sessions[] 最准），离线退回账本/声明里的线索。 */
+      const liveOf = (sid, seed) => {
+        const live = sid ? sessBySid.get(sid) : null;
+        if (live) return live;
+        return {
+          id: sid || '',
+          short: seed && seed.short ? String(seed.short) : (sid ? String(sid).slice(0, 13) : '—'),
+          model: (seed && seed.model) || '—',
+          online: Boolean(seed && seed.online === true),
+          paused: Boolean(seed && seed.paused === true),
+          lastActivity: (seed && (seed.since || seed.lastActivity)) || null,
+          pending: (seed && seed.pending) || 0,
+        };
+      };
+
+      const domains = [];
+      const seenKeys = new Set();
+      const pushRow = (row, fallbackName) => {
+        const key = String((row && row.key) || '');
+        if (!key || seenKeys.has(key)) return;
+        const sid = row.sessionId ? String(row.sessionId) : '';
+        const name = row.name || row.domain || fallbackName || key.split(':').slice(1).join(':');
+        const slot = so('岗位', name, key, liveOf(sid, row));
+        slot.layer = row.layer || 'domain';
+        if (row.postId) slot.postId = row.postId;
+        if (row.revision != null) slot.revision = row.revision;
+        if (row.pendingHandoff) slot.pendingHandoff = row.pendingHandoff;
+        if (!sid) {
+          /* 空岗：账本里有这个岗位、只是没人担任。不能因为没有会话就不画 ——
+             「有这个岗、只是没人」正是岗位与会话解耦之后必须看得见的东西。 */
+          slot.sid = '—'; slot.sessionId = null; slot.state = 'vacant'; slot.vacant = true;
+          slot.unread = 0; slot.last = relTime(row.since || row.createdAt || null);
+        }
+        seenKeys.add(key);
+        domains.push(slot);
+      };
+
+      /* ---- 墓碑旧来源：/state.domainState.terminated（后端 F-11 提供的真字段）。
          条目形状 { key, scope:'domain', terminatedAt, terminatedBy, pausedWhenTerminated, pending, state }；
-         后端已按「有 terminatedAt && scope=domain && 当前不在册」筛过一遍，这里只按项目前缀归卡，
-         并排掉已经有人在任的键（双保险：真机上两者本就不该重叠）。 ---- */
+         后端已按「有 terminatedAt && scope=domain && 当前不在册」筛过一遍，这里只按项目前缀归卡。 ---- */
       const terminatedRows = (st.domainState && Array.isArray(st.domainState.terminated)) ? st.domainState.terminated : [];
       const tomb = terminatedRows
         .filter((r) => r && r.key)
         .map((r) => ({ key: String(r.key), last: r.terminatedAt ? relTime(r.terminatedAt) : '' }))
         .filter((r) => { const i = r.key.indexOf(':'); return i > 0 && r.key.slice(0, i) === p.name; })
-        .filter((r) => !domains.some((s) => s.domain === r.key))
         .map((r) => ({ type: 'tomb', key: r.key, name: r.key.slice(r.key.indexOf(':') + 1), last: r.last }));
 
-      /* T15（1.0 契约）：`posts[]` 是**真值岗位表**（含空岗 / 墓碑 / 交接窗口）。
-         上面两段仍按旧 /state 的 projects[].domains + domainState.terminated 派生，这里用 posts 做
-         **补全与标注**：已有槽位补 postId/postState/pendingHandoff；posts 里有而槽位没有的空岗补空槽；
-         墓碑缺的补墓碑行。这样"有这个岗但没人""交接进行中"都能看见。 */
-      const postsOfProject = (st.posts || []).filter((row) => row && row.project === p.name)
-      const slotByKey = new Map()
-      for (const slot of domains) if (slot.domain) slotByKey.set(String(slot.domain), slot)
+      /* ① 主来源：st.posts[]（**真值岗位表**）。每行都带 project + layer，归卡不靠猜、
+         也不靠「谁是主会话」这种位置假设。空岗 / 交接窗口 / 墓碑全在这一份里。 */
+      const postsOfProject = (st.posts || []).filter((row) => row && row.project === p.name);
+      const slotByKey = new Map();
       for (const row of postsOfProject) {
-        const key = String(row.key || row.postId || '')
-        if (!key) continue
-        const existing = slotByKey.get(key) || domains.find((slot) => slot.domain === key)
-        if (existing) {
-          existing.postId = row.postId || null
-          existing.postState = row.state || null
-          existing.revision = row.revision == null ? null : row.revision
-          if (row.pendingHandoff) existing.pendingHandoff = row.pendingHandoff
-          continue
-        }
-        if (row.state === 'vacant') {
-          const name = row.name || key.split(':').slice(1).join(':')
-          const slot = {
-            kind: '岗位', name, domain: key, sid: '—', sessionId: null, model: '—', last: '',
-            state: 'vacant', unread: 0, main: false, vacant: true, extraDomains: [],
-            postId: row.postId || null, postState: 'vacant',
-          }
-          domains.push(slot)
-          slotByKey.set(key, slot)
-        } else if (row.state === 'terminated') {
+        const key = String(row.key || '');
+        if (!key) continue;
+        if (row.state === 'terminated') {
           if (!tomb.some((t) => t.key === key)) {
-            tomb.push({ type: 'tomb', key, name: row.name || key.split(':').slice(1).join(':'), last: relTime(row.terminatedAt) })
+            tomb.push({ type: 'tomb', key, name: row.name || key.split(':').slice(1).join(':'), last: relTime(row.terminatedAt) });
           }
+          continue;
         }
+        pushRow(row);
       }
+      /* ② 兜底：在任声明里有、账本里没有的（旧账残留 / 迁移期）。
+            只补账本没有的 key，绝不用它覆盖账本 —— 否则又变成两个真值。 */
+      for (const d of (p.domains || [])) {
+        if (!d || !d.key) continue;
+        pushRow(d);
+      }
+      for (const slot of domains) if (slot.domain) slotByKey.set(String(slot.domain), slot);
+      /* ③ 同一会话被多个岗位挂住（账本异常，违反「一个会话最多一个岗」）：多出来的挂到第一行，
+            如实标「兼任 · 另挂 X」，不静默丢掉。 */
+      const slotsBySid = new Map();
+      for (const slot of domains) {
+        if (!slot.sessionId) continue;
+        if (!slotsBySid.has(slot.sessionId)) slotsBySid.set(slot.sessionId, []);
+        slotsBySid.get(slot.sessionId).push(slot);
+      }
+      for (const [, list] of slotsBySid) {
+        if (list.length < 2) continue;
+        list[0].extraDomains = list.slice(1).map((x) => x.name);
+      }
+      /* ④ 顺序：体系层在前、项目层次之，其余按岗位名。层级只影响**先后**，不影响高低。 */
+      const LAYER_ORDER = { system: 0, project: 1, domain: 2 };
+      domains.sort((a, b) => (LAYER_ORDER[a.layer] ?? 9) - (LAYER_ORDER[b.layer] ?? 9)
+        || String(a.name).localeCompare(String(b.name)));
+      /* ⑤ 代操作身份：这张卡里第一个「窗口已开」的在任会话；没有在线的就退回任意在任会话。
+            以前是 c.main（卡头主槽），卡头不再是会话后那个概念已不存在。 */
+      const caller = domains.find((d) => d.sessionId && d.state === 'on')
+        || domains.find((d) => d.sessionId) || null;
 
-      /* ---- 未挂岗位行：窗口已开的会话不持任何岗位、也不是项目/体系主，按 project 归到这张卡 ---- */
+      /* 旧版这里还有一段「用 posts 给声明派生的槽位做补全」。
+         2026-11-11 起主从关系正好反过来 —— 账本 `st.posts[]` 是主来源、声明只做兜底，
+         所以那段补全逻辑整体消失：它本来就是在给「两个真值」做缝合，缝得再好也不该留。 */
+
+      /* ---- 未挂岗位行：窗口已开、按 project 归到这张卡、但没占任何岗位的会话。
+         heldSids 现在直接就是 domains 里的全部在任会话（含 system / main 两种层级的岗位），
+         不再需要额外把「项目主」塞进来 —— 它已经是 domains 里的一行。 ---- */
       const heldSids = new Set();
       for (const s of domains) if (s.sessionId) heldSids.add(s.sessionId);
-      /* 项目主会话（2026-11-04）：体系卡上 p.main 不是 mainSess，必须在 heldSids 里登记，
-         否则它会被下面的 unmoored 过滤当成「没挂岗位」，再次渲染成「未挂岗位」。 */
-      if (projMain && projMain.sessionId) heldSids.add(projMain.sessionId);
-      const mainId = mainSess ? mainSess.id : (p.isSystem ? sys && sys.id : null);
       const unmoored = sessions
-        .filter((s) => s.online === true && s.project === p.name && !heldSids.has(s.id) && s.id !== mainId)
-        .filter((s) => !(p.main && p.main.sessionId && s.id === p.main.sessionId))
+        .filter((s) => s.online === true && s.project === p.name && !heldSids.has(s.id))
         .map((s) => so('会话', s.short || String(s.id).slice(0, 13), '', s));
 
       /* 卡归属在下面用**结构化字段**统一算（岗位声明 > 项目主 > 体系主 > 体系兜底）；
@@ -2333,13 +2337,10 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         : [];
       return {
         id: p.name, kind: kinds, name: p.name,
-        /* 2026-11-11：卡片对象此前**没有** isSystem 字段（只有 kind 字符串）。slotHtml 要判断
-           "这个槽是不是体系卡的第一个主槽"，靠 kind==='体系' 比较字符串是脆的（改文案就坏），
-           所以把结构化事实摆进来，判据用它。 */
         isSystem: Boolean(p.isSystem),
-        main: mainSess ? so(kinds, p.name, p.isSystem ? (p.system && p.system.key) || '' : '', mainSess, true) : null,
-        /* 体系卡的第二个主槽：项目主会话（见上面 projMain）。项目卡恒为 null，不影响原渲染。 */
-        projMain,
+        /* 卡头只渲染标题，所以这里不再有 main / projMain 两个「槽位」字段。
+           callerSid ＝ 代操作用哪个会话的身份（空岗认领、填表表单靠它）。 */
+        callerSid: caller ? caller.sessionId : '',
         domains, tombs: tomb, unmoored,
         /* 未接入项目：连 PROJECT.md 都还没登记，给它"建岗位"没有意义 —— 卡里不画岗位槽区（见 cardHtml） */
         unregistered: p.adoption === 'unregistered',
@@ -2366,17 +2367,17 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     };
     for (const p of projects) for (const d of (p.domains || [])) claim(d && d.sessionId, p.name);
     for (const p of projects) claim(p.main && p.main.sessionId, p.name);
+    /* 体系层岗位（<项目>:system）同样记在这张卡上；不补这一行，体系主的退役留痕
+       就只能靠 sysCardName 兜底，多项目时会归错卡。 */
+    for (const p of projects) claim(p.system && p.system.sessionId, p.name);
     for (const s of systems) claim(s.id, sysCardName);
 
     const pausedIds = new Set();
     for (const s of sessions) if (s.paused === true) pausedIds.add(s.id);
     const slotIds = new Set();
-    for (const c of cards) {
-      if (c.main && c.main.sessionId) slotIds.add(c.main.sessionId);
-      /* 项目主会话（体系卡的第二个主槽）也算「已作为会话片显示」，否则它的暂停留痕会再列进历史 */
-      if (c.projMain && c.projMain.sessionId) slotIds.add(c.projMain.sessionId);
-      for (const d of c.domains) if (d.sessionId) slotIds.add(d.sessionId);
-    }
+    /* 卡内所有岗位行（含 system / main 两种层级）都算「已作为会话片显示」，
+       否则同一条暂停留痕会在这里被重复列进历史。 */
+    for (const c of cards) for (const d of c.domains) if (d.sessionId) slotIds.add(d.sessionId);
 
     const rows = [];
     const seenHist = new Set();
@@ -2428,12 +2429,9 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     sidMap = new Map();
     if (!DATA) return;
     for (const c of DATA) {
-      if (c.main && c.main.sessionId) {
-        sidMap.set(c.main.sid, c.kind === '体系' ? 'session:' + c.main.sessionId : 'session:' + c.main.sessionId);
-      }
-      /* 项目主会话也要能点左栏 → 右栏定位（它现在有了自己的槽位） */
-      if (c.projMain && c.projMain.sessionId) sidMap.set(c.projMain.sid, 'session:' + c.projMain.sessionId);
-      for (const d of c.domains) if (d.sessionId) sidMap.set(d.sid, 'session:' + d.sessionId);
+      /* 卡内所有岗位行都能从左侧点到右侧定位（含 system / main 两种层级的岗位）。
+         以前这里还额外处理 c.main / c.projMain 两个「槽位」，那两个位置已随卡头改造消失。 */
+      for (const d of (c.domains || [])) if (d.sessionId) sidMap.set(d.sid, 'session:' + d.sessionId);
     }
   }
 
@@ -2458,8 +2456,6 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     try {
       return DATA.map((c) => [
         c.id, c.kind, c.unregistered ? 1 : 0,
-        c.main ? [c.main.sid, c.main.state, c.main.last, c.main.unread, c.main.model].join('~') : '',
-        c.projMain ? [c.projMain.sid, c.projMain.state, c.projMain.last, c.projMain.unread].join('~') : '',
         (c.domains || []).map((d) => [d.sid, d.domain, d.state, d.last, d.unread, d.vacant ? 1 : 0,
           (d.extraDomains || []).join('+')].join('~')).join('|'),
         (c.unmoored || []).map((u) => u.sid || u.name || '').join('~'),
@@ -2646,7 +2642,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     if (!domain) { toastMsg('先填一个岗位名'); if (domEl) domEl.focus(); return; }
     if (!/^[^\s:/\\.]+$/.test(domain)) { toastMsg('岗位名不能带空格或 : / \\'); if (domEl) domEl.focus(); return; }
     const fullKey = c.name + ':' + domain;
-    const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+    const callerSid = c.callerSid || '';
     const isNew = Boolean(c.fill.isNew);
     c.fill = null;
     if (isNew) {
@@ -2698,7 +2694,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
          旧写法把目标会话（bearer）当 caller 派发 `/register domain <岗位名>`——目标窗口没开时，
          menu.js 的「这条会话现在没有活 Agent」直接把它拒掉（离线必失败）。现在：
          /register domain <岗位名> target=<bearer> ⇒ 走 claim 原语的代认领，离线会话照样能接身份。 */
-      const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+      const callerSid = c.callerSid || '';
       if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你认领'); return; }
       const form = el && el.closest ? el.closest('.claimform') : null;
       const sel = form ? form.querySelector('[data-claim-sid]') : null;
@@ -2711,14 +2707,14 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     }
     if (act === 'claim-do-new') {
       const fullKey = String(d.domain || '');
-      const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+      const callerSid = c.callerSid || '';
       if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你建会话'); return; }
       c.claim = null;
       dispatch(c, '/newpost', fullKey, callerSid, { input: fullKey });
       return;
     }
     if (act === 'unpost') {
-      const callerSid = c.main && c.main.sessionId ? c.main.sessionId : '';
+      const callerSid = c.callerSid || '';
       const fullKey = String(d.domain || '');
       if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能终结这个空岗'); return; }
       dispatch(c, '/unpost', fullKey, callerSid, { input: fullKey });
