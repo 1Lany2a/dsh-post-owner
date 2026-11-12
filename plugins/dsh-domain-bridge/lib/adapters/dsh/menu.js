@@ -31,48 +31,6 @@ import { warn } from './tools.js'
 import { commandRetireGate } from '../../core/retire.js'
 import { activePosts, readBook } from '../../core/posts.js'
 import { stateRoot } from '../../core/shared.js'
-import { catalogFromController, catalogFromLlm } from './session-factory.js'
-import { listAgentPresets } from './presets.js'
-
-/**
- * 宿主模型目录（async）。**只在 async 的路由上下文里调用**，结果塞进 `deps.modelCatalog`。
- *
- * 为什么不在 `buildMenuOptions` 里直接 await：那个函数是同步的，几十处测试都在同步调它；
- * 为了让一屏模型列表把它改成 async，代价是整套测试重写 —— 不值。
- * 所以取数放在 `/menu` 路由（本来就是 async），菜单只是**读**传进来的结果。
- *
- * 与 `list_models` 同一套取源顺序：`sessionController.modelCatalog()` → `ctx.llm` 兜底。
- * 永不抛；两份都拿不到 ⇒ `{ok:false, groups:[]}`，菜单如实说"拿不到目录，跟随当前会话"。
- */
-async function safeModelCatalog(ctx) {
-  const attempts = []
-  try {
-    const first = await catalogFromController(ctx, attempts)
-    if (first && Array.isArray(first.groups) && first.groups.length) return { ok: true, ...first }
-    const second = await catalogFromLlm(ctx, attempts)
-    if (second && Array.isArray(second.groups) && second.groups.length) return { ok: true, ...second }
-    return { ok: false, groups: [], source: (first && first.source) || (second && second.source) || 'none', attempts }
-  } catch (error) {
-    return { ok: false, groups: [], source: 'error', error: error?.message || String(error), attempts }
-  }
-}
-
-/** 把模型目录摊成一行一个 `provider/model`（最多 24 行，避免一屏几十项）。 */
-function modelRowsOf(catalog) {
-  const rows = []
-  const groups = catalog && Array.isArray(catalog.groups) ? catalog.groups : []
-  for (const group of groups) {
-    const provider = String((group && group.provider) || '').trim()
-    const models = group && Array.isArray(group.models) ? group.models : []
-    for (const model of models) {
-      const id = String((model && (model.id || model.name)) || '').trim()
-      if (!provider || !id) continue
-      rows.push({ provider, model: id, name: String((model && model.name) || id) })
-      if (rows.length >= 24) return rows
-    }
-  }
-  return rows
-}
 
 const ROUTE_PREFIX = '/api/dsh-domain-bridge'
 
@@ -1170,16 +1128,10 @@ export function registerMenuRoutes(ctx, deps) {
       /* 2026-11-11：`path` 是二级内部的下一屏标记（客户端回传）。只收字符串数组，
          其余一律当第一屏——坏请求不该把菜单推进到一个不存在的层级。 */
       const path = Array.isArray(body.path) ? body.path.filter((seg) => typeof seg === 'string') : []
-      /* 模型目录是 **async** 的，而 `buildMenuOptions` 是同步的（几十处测试同步调它，
-         为了加一屏列表就把它改成 async，代价是整套测试重写）。所以在路由这一层先取，
-         塞进 deps。取不到就是 null —— 菜单那一屏会如实说"拿不到目录"，不假装有列表。 */
-      let modelCatalog = null
-      try {
-        modelCatalog = await safeModelCatalog(ctx)
-      } catch {
-        modelCatalog = null
-      }
-      const built = buildMenuOptions(ctx, { ...deps, modelCatalog }, { command: String(body.command || ''), sessionId, cwd, path })
+      /* 2026-11-12：模型目录以前是给交接菜单「④ 用哪个模型」那一屏准备的（async 取、塞进 deps）。
+         多级分支删掉后**没有任何分支读它** ⇒ 整段移除，别在每次开菜单时白跑一次宿主模型目录。
+         真要再加模型选择，再按当时的真实来源重新接（别恢复这份只为一个屏存在的管道）。 */
+      const built = buildMenuOptions(ctx, deps, { command: String(body.command || ''), sessionId, cwd, path })
       writeJson(res, 200, built)
     },
   })
