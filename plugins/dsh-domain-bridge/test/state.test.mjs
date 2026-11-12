@@ -333,5 +333,50 @@ const ctxWith = (agents, services = {}) => ({
   ok(selfDutyOf(config, 'session-ownerOnly02').dutyDomainKey === 'proj3:asr', 'selfDutyOf 与 /state 必须同一结论')
 }
 
+// 14. A+C（2026-11-12）：**骨架在子目录里 ≠ 未接入**（`qidongchengxu` 真实事故的回归护栏）
+//
+// 事故形态：PROJECT.md 在 `model-manager-package/` 子目录，项目根没有 ⇒ 旧 `hasProjectFile`
+// （＝`root/PROJECT.md` 存在与否）判成 false，GUI 把它当"没接入"，岗位槽整块消失。
+// 现在：① 接入与否**只看在任表**（与骨架无关）；② `skeleton` 这一段如实说"在哪、怎么来的、要不要确认"。
+{
+  const deepRoot = path.join(root, 'deep', 'qidongchengxu')
+  fs.mkdirSync(path.join(deepRoot, 'model-manager-package'), { recursive: true })
+  fs.writeFileSync(path.join(deepRoot, 'model-manager-package', 'PROJECT.md'), '# 在子目录里的骨架\n', 'utf8')
+  fs.writeFileSync(
+    indexFile,
+    JSON.stringify({ generatedAt: '2026-11-12T00:00:00.000Z', counts: { missions: 0 }, projectRoots: [deepRoot], missions: [] }),
+    'utf8',
+  )
+  const snap = buildStateSnapshot(ctx, deps, {})
+  const row = snap.projects.find((item) => item.name === 'qidongchengxu')
+  ok(!!row, '索引里的项目根必须被发现')
+  ok(row.skeleton && row.skeleton.source === 'discovered', `骨架要靠受限发现找到（实际 ${row.skeleton && row.skeleton.source}）`)
+  ok(row.skeleton.root === 'model-manager-package', `骨架根必须是那个子目录（实际 ${row.skeleton && row.skeleton.root}）`)
+  ok(row.skeleton.needsConfirm === true, '发现所得必须标「待确认」（人确认一次才由 /initialize 记账）')
+  ok(row.hasProjectFile === true, 'hasProjectFile 现在只表示「骨架文件找没找到」，找到就是 true')
+  ok(row.adoption === 'unregistered', '接入与否只看在任表：没 <项目>:main 就是 unregistered，与骨架在不在无关')
+  ok(row.skeleton.candidates.length === 1, '唯一候选要原样带出来，供 GUI 显示待确认')
+  // 账本里记过之后，来源必须变成 ledger（GUI 才能说"这是账本记的，不是在猜"）
+  const bookFile = path.join(stateDir, 'posts.json')
+  const bookDoc = JSON.parse(fs.readFileSync(bookFile, 'utf8'))
+  bookDoc.projects = {
+    'prj-deep01': {
+      projectId: 'prj-deep01',
+      name: 'qidongchengxu',
+      createdAt: '2026-11-12T00:00:00.000Z',
+      createdBy: null,
+      aliases: [],
+      root: deepRoot,
+      skeleton: { root: 'model-manager-package' },
+    },
+  }
+  fs.writeFileSync(bookFile, JSON.stringify(bookDoc, null, 2), 'utf8')
+  const after = buildStateSnapshot(ctx, deps, {}).projects.find((item) => item.name === 'qidongchengxu')
+  ok(after.skeleton.source === 'ledger', `账本记过之后来源必须是 ledger（实际 ${after.skeleton.source}）`)
+  ok(after.skeleton.needsConfirm === false, '账本记过就不需要再确认')
+  // 账本里记过之后：来源变 ledger，而且要**盖过索引**（索引是运行态投影，账本才是声明）
+  ok(after.rootSource === 'ledger', `账本记过之后项目根来源必须是 ledger（实际 ${after.rootSource}）`)
+}
+
 console.log(`[state] 用例 ${passed} 条全部通过`)
 process.exit(0)

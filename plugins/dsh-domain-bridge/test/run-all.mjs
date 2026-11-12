@@ -169,6 +169,9 @@ const ALL_SUITES = [
   'project-resolver.test.mjs',
   // 回归护栏：stateDir 为空时必须走 stateRoot 解析（否则绑定永不生效 —— 实测踩到的静默失败）。
   'project-resolver-statedir.test.mjs',
+  // A+C（2026-11-12）：项目根 + 骨架位置的唯一解析/记账入口（schema 兼容 / 受限深度发现 /
+  // 0-1-多候选 / 只读纪律）。事故原型：PROJECT.md 在 `model-manager-package/` 子目录里 ⇒ 被判未接入。
+  'project-facts.test.mjs',
   // L4 契约：三个适配器同一输入结论逐字相同（差异是事故）；信任分档真的在拦。
   'l4-contract.test.mjs',
   // L5 验收：假 harness-b 跑通全治理 + **core 相对基线零改动**（git + sha256 两种口径）。
