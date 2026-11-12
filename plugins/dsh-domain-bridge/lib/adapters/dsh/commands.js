@@ -37,6 +37,10 @@ import { warn } from './tools.js'
 import { buildHandoffCard, handoffTaskText } from '../../core/handoff-card.js'
 // A+C（2026-11-12）：骨架位置的唯一解析入口（交接卡 / projectlog 都按它取）。
 import { resolveProjectFacts } from '../../core/project-facts.js'
+// 2026-11-12「对体系」＝人直接操作：保留操作者 id 只有一个定义（在 core/posts.js），
+// 命令层只是把它当 `agent.id` 注入；`readBook` / `resolvePost` 给「人」补项目上下文用
+// （人没有 cwd，推不出项目；**但绝不猜**——裸名跨项目命中时按账本的消歧规则拒绝）。
+import { HUMAN_ACTOR_ID, readBook, resolvePost } from '../../core/posts.js'
 import { broadcastLeadChange, summarizeBroadcast } from './handoff-notice.js'
 // 1.0（T16a-1 ②）：岗位交接走六步编排（prepare → card → ack → confirm → swap → broadcast）。
 import { runDomainPostHandoff } from './handoff-wiring.js'
@@ -130,6 +134,80 @@ function callerId(agent) {
   return id || null
 }
 
+/* ------------------------------------------------------------------ 「人」操作（2026-11-12） */
+
+/**
+ * 「对体系」的动作 = **用户本人在界面上点的按钮**，不借任何会话的身份。
+ *
+ * 用户原话：「对体系的操作不是由当前会话所调用命令并执行的，而是相当于用户直接操作，是体系的前端」。
+ * 改之前这四个动作拿卡片的 `callerSid` 当代操作人 ⇒ 空体系（一条活的在岗会话都没有）**完全点不动**。
+ *
+ * 判定只认**字面量** `'human'`（`/run` 的 `actorKind`）：不接受任何自报的会话 id ——
+ * 人的身份由常量 `HUMAN_ACTOR_ID` 给出，不由请求体给出。
+ *
+ * ⚠️ 这不是鉴权：本机进程之间没有身份校验，这些端点的边界是「本机」，不是"验证过的人"。
+ */
+function humanOpOf(invocation) {
+  return Boolean(invocation && invocation.actorKind === 'human')
+}
+
+/**
+ * 「人」的最小 agent 壳。原语只读 `agent.id`（⇒ `hostIdentity()` ⇒ `args.actorSessionId`），
+ * 权限则来自 `posts.js` 的 `authorityOf()` 里那**唯一一条**豁免。
+ * 故意只给 `id`：人没有 session / cwd / header，给假的反而会让下游判据失真。
+ */
+function humanAgent() {
+  return { id: HUMAN_ACTOR_ID }
+}
+
+/**
+ * 「人」操作要用的 cwd。**只有两个来源，按确定性排序；拿不到就回 null（不猜、不兜底）**：
+ *   ① `invocation.cwd` —— `/run` 透传（GUI 知道那个项目在哪个目录时走这条）；
+ *   ② 账本里这个项目的根（`resolveProjectFacts`：ledger / binding 说了算，索引投影不算）。
+ *
+ * 为什么**不许**用插件自己的 cwd 兜底：`/spawn` 会拿它建一条**真会话**，
+ * 兜错了就是把会话建进插件目录，而新会话的第一条任务还会指向错的项目。
+ * 也因此 `/post` `/unpost` 在人操作时要求写全「项目:岗位」——人没有"当前会话"，推不出项目。
+ */
+function humanCwdOf(invocation, deps, project) {
+  const given = textOf(invocation && invocation.cwd)
+  if (given) return given
+  const name = textOf(project)
+  if (!name) return null
+  try {
+    const facts = resolveProjectFacts({ stateDir: deps && deps.config ? deps.config.stateDir : '', project: name })
+    return textOf(facts && facts.root) || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 账本里按「项目:岗位 | 岗位 | postId」找**未终结**的岗位行；裸名跨项目命中 ⇒ **不猜**，回原因。
+ *
+ * 只有「人」的 `/register domain` 用它：那条路本来只给岗位短名（界面上就是短名），
+ * 而有会话的老路径靠 `who.cwd` 推项目；人没有 cwd ⇒ 唯一的项目来源是账本自己。
+ * 消歧规则复用 `resolvePost()`（与五原语**逐字同一份**），不在命令层另写一套。
+ */
+function bookPostByKey(deps, key) {
+  try {
+    const raw = textOf(key)
+    if (!raw) return { ok: false, error: '岗位名是空的' }
+    const stateDir = stateRoot(deps && deps.config ? deps.config.stateDir : '')
+    if (!stateDir) return { ok: false, error: 'stateDir 未配置，读不到账本' }
+    const read = readBook(stateDir)
+    if (!read || read.ok !== true) return { ok: false, error: `账本读不懂（${(read && read.code) || 'unknown'}）` }
+    const colon = raw.indexOf(':')
+    const found = colon > 0
+      ? resolvePost(read.book, { name: raw.slice(colon + 1), project: raw.slice(0, colon) })
+      : resolvePost(read.book, { name: raw })
+    if (!found.post) return { ok: false, error: found.reason || `账本里没有 ${raw}` }
+    return { ok: true, post: found.post }
+  } catch (error) {
+    return { ok: false, error: messageOf(error) }
+  }
+}
+
 /**
  * 一段 cwd 属于哪个项目（**迁移阶梯阶段 2**：账本里的 bindings 优先，没绑才退回目录名）。
  *
@@ -207,11 +285,15 @@ function registerCommand(ctx, deps) {
     description: '认领岗位：体系主 / 项目主 / 空岗负责人（底层＝`claim` 原语；不带参数＝只看当前身份与可选项）',
     input: { hint: 'system | project [项目名] | domain <岗位>' },
     async handler(invocation) {
-      const agent = invocation && invocation.agent
+      /* ── 2026-11-12「人」分支：`/run` 传了 `actorKind:'human'` 就是人在界面上点的按钮。
+         人的身份＝常量 `human:gui`（不是任何一个会话）；下面每一处 `{ agent }` 用的都是这个壳。
+         人没有"自己"：`/register system` 与 `/register project` 是**把岗认给自己**，人不适用，明确拒。 */
+      const humanOp = humanOpOf(invocation)
+      const agent = humanOp ? humanAgent() : invocation && invocation.agent
       const sessionId = callerId(agent)
       if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法注册。请在会话窗口里直接执行这条命令。'])
 
-      const cwd = callerCwd(ctx, agent)
+      const cwd = humanOp ? humanCwdOf(invocation, deps, null) : callerCwd(ctx, agent)
       const tokens = words(invocation.rawInput)
       // v1.2（2026-10-29 奥卡姆）：删除「强制接手 / 代退役」——不再接受 takeover / --retire。
       if (tokens.some((t) => t === 'takeover' || t === '--takeover' || t === 'retire' || t === '--retire')) {
@@ -227,6 +309,18 @@ function registerCommand(ctx, deps) {
       const summary = identitySummary(deps, sessionId, cwd)
 
       if (tokens.length === 0) {
+        // 「人」没有身份可列：不要拿会话那套文案（"当前身份 / 持有的岗位"）糊他。
+        if (humanOp) {
+          return reply(true, [
+            '**你是「人」（GUI 前端）**，不是账本里的任何会话 —— 所以没有"当前身份"可列。',
+            '',
+            '**你能做的只有一条**：',
+            '· `/register domain <项目:岗位> target=<会话id>`　把某个**空岗**认给某个会话（人不能把岗位认给自己）。',
+            '',
+            '**你不能做**：`/register system` / `/register project` —— 那两条是「把岗认给自己」，',
+            '而人没有"自己"这个身份；体系主 / 项目主岗要在相应会话里注册。',
+          ])
+        }
         const lines = []
         lines.push(`**当前身份**：${summary.roles.length ? summary.roles.join('、') : '未注册任何身份'}`)
         lines.push(`**cwd**：${cwd || '(取不到)'}　**项目名**：${summary.project || '(推不出)'}`)
@@ -244,6 +338,20 @@ function registerCommand(ctx, deps) {
       }
 
       const layer = tokens[0].toLowerCase()
+      /* ── 边界③（2026-11-12）：**「人」不能 `/register system` / `/register project`**。
+         这两条的全部含义是「把这个岗认给**我自己**」，而人没有"自己"这个身份——
+         人既不是账本里的会话，也不该因为"在这台机器上点了一下"就变成体系主。
+         所以在命令层直接拒，并给出去处（体系主/项目主在自己的会话里注册）。
+         注意：**拒在这两条分支之前**，不依赖 `!cwd` 之类的副作用兜住 —— 那样会给
+         "碰巧有 cwd 就放行"留下一条缝。 */
+      if (humanOp && (layer === 'system' || layer === 'project')) {
+        return reply(false, [
+          `❌ 「人」不能 \`/register ${layer}\`：这两条是**把岗认给自己**，而人没有"自己"这个身份。`,
+          '· 人不是账本里的会话，不能持有任何岗位（否则会写出永远没人能退役的僵尸岗）。',
+          '· 体系主岗是**建制**，要在体系主/项目主会话里注册；界面上人能做的是「把空岗认给某个会话」：',
+          '  `/register domain <项目:岗位> target=<会话id>`。',
+        ])
+      }
       if (layer === 'system') {
         if (!cwd) return reply(false, ['拿不到 cwd，无法判断体系根。'])
         const project = projectNameOf(cwd, config)
@@ -317,10 +425,24 @@ function registerCommand(ctx, deps) {
         // v1.2：认领只走 claim（空岗才成；有人则 conflict）。不再传 force/retire。
         // 1.0：target 可能是「项目:岗位」——直接当 name 传会丢项目，claim 会按 cwd 猜错项目。
         const colon = String(target).indexOf(':')
-        const baseArgs =
+        let baseArgs =
           colon > 0
             ? { name: target.slice(colon + 1), project: target.slice(0, colon) }
             : { name: target }
+        /* 2026-11-12「人」补项目上下文：界面上点「认领」送来的就是**岗位短名**，而有会话的老路径
+           靠 `who.cwd` 把项目补出来 —— 人没有 cwd。所以这里唯一的项目来源是账本自己，
+           且**不猜**：裸名跨项目命中时 `bookPostByKey` 直接回"写全「项目:岗位」"。
+           人还是不带 target ⇒ 认领必然被原语拒（边界②），这里不用重复判。 */
+        if (humanOp && colon <= 0) {
+          const looked = bookPostByKey(deps, target)
+          if (!looked.ok) {
+            return reply(false, [
+              `❌ 认不了 \`${target}\`：${looked.error}`,
+              '· 「人」没有会话目录（cwd），推不出项目 ⇒ 请写全「项目:岗位」，例如 `/register domain tixiweihu:asr target=<会话id>`。',
+            ])
+          }
+          baseArgs = { name: looked.post.name, project: looked.post.project }
+        }
         const claimArgs = claimedFor ? { ...baseArgs, targetSessionId: claimedFor } : baseArgs
         const result = await prims.claim.execute(claimArgs, { agent })
         // 2026-11-03：回执的 ok **必须跟着原语走**。以前这里写死 `reply(true, …)`，
@@ -1592,13 +1714,29 @@ function postCommand(ctx, deps) {
     description: '开一个**空岗**（只建岗位、不指定负责人）；之后由会话认领（/register）或新建会话认领（/newpost）',
     input: { hint: '<项目:岗位> | <岗位>' },
     async handler(invocation) {
-      const agent = invocation && invocation.agent
+      /* 2026-11-12「人」分支：人不经 `mainOnlyDenial`（那条问的是"你是不是某个主会话"，
+         而人的权限来自 `authorityOf()` 的唯一豁免，不来自在任表）；人也没有 cwd，
+         所以要求写全「项目:岗位」——**不替人猜项目名**。 */
+      const humanOp = humanOpOf(invocation)
+      const agent = humanOp ? humanAgent() : invocation && invocation.agent
       const sessionId = callerId(agent)
       if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法开岗。'])
-      const { denial } = mainOnlyDenial(agent, deps.config, '开岗')
-      if (denial) return denial
-      const r = resolvePostKey(invocation && invocation.rawInput, callerCwd(ctx, agent))
-      if (r.error) return reply(false, ['用法：`/post <项目:岗位>`（或纯岗位名，项目取你 cwd 目录名）。', `· ${r.error}`])
+      if (!humanOp) {
+        const { denial } = mainOnlyDenial(agent, deps.config, '开岗')
+        if (denial) return denial
+      }
+      const cwd = humanOp ? humanCwdOf(invocation, deps, null) : callerCwd(ctx, agent)
+      const r = resolvePostKey(invocation && invocation.rawInput, cwd)
+      if (r.error) {
+        if (humanOp) {
+          return reply(false, [
+            '用法（人操作）：`/post <项目:岗位>`　—— **必须写全项目名**。',
+            '· 人没有"当前会话"，推不出项目；拿不到 cwd 也不会替你猜项目名。',
+            `· ${r.error}`,
+          ])
+        }
+        return reply(false, ['用法：`/post <项目:岗位>`（或纯岗位名，项目取你 cwd 目录名）。', `· ${r.error}`])
+      }
       if (!deps.defs || !deps.prims.post) return reply(false, ['post_domain 工具不可用（插件未完整加载）。'])
       warn(`[${TRACE_ID_POSTCMD}] 入口：/post 开空岗 key=${r.key} 操作人=${sessionId}`)
       let res
@@ -1622,13 +1760,22 @@ function postCommand(ctx, deps) {
       // 1.0：v2 openPost 只回 {ok, code, message, postId, revision, detail}——没有 outcome、没有 annotated-*。
       const outcome = res && res.ok === true ? 'posted' : null
       if (outcome === 'posted') {
-        warn(`[${TRACE_ID_POSTCMD}] 结果：已开空岗 ${r.key}`)
+        warn(`[${TRACE_ID_POSTCMD}] 结果：已开空岗 ${r.key}${humanOp ? '（人操作）' : ''}`)
         return reply(true, [
           `✅ 已开空岗：**${r.key}**（还没有负责人）`,
           '· 在空槽上点「找会话认领」挑一个已有会话，或点「新建会话认领」开一个新会话担任它。',
         ])
       }
-      return reply(false, [`❌ 开岗没成功（outcome=${outcome || '?'}）${res && res.hint ? '：' + res.hint : ''}`])
+      /* 2026-11-12：拒绝时**把原语的话原样带出来**。旧回执只说「开岗没成功（outcome=?）」——
+         原语明明给了 code / message（例如人开体系主岗是 `human-cannot-post-system`），
+         却被这一层吞掉，用户看到的是"没有原因"。回执必须能解释自己。 */
+      const failCode = (res && res.code) || null
+      const failReason = (res && res.detail && res.detail.reason) || null
+      const failText = (res && res.message) || (res && res.hint) || '原语没有给出原因'
+      return reply(false, [
+        `❌ 开岗没成功：${failText}`,
+        `· code=${failCode || 'unknown'}${failReason ? ` / reason=${failReason}` : ''}`,
+      ])
     },
   }
 }
@@ -1665,15 +1812,30 @@ function spawnCommand(ctx, deps) {
     description: '为一个空岗**新建会话并代它认领**（建完立刻 claim；失败分三步如实报）',
     input: { hint: '<项目:岗位> | <岗位> [model=provider/id] [preset=<id>] [perm=<档>] [title=文字] [task=文字]' },
     async handler(invocation) {
-      const agent = invocation && invocation.agent
+      /* 2026-11-12「人」分支：这条是四个动作里**唯一真的需要文件系统 cwd** 的（建会话必须有
+         绝对工作目录）。人的 cwd 只有两个来源（`/run` 透传 / 账本里这个项目的根），
+         两处都拿不到就**如实拒**——绝不用插件自己的目录兜底，那会把会话建进错的项目。 */
+      const humanOp = humanOpOf(invocation)
+      const agent = humanOp ? humanAgent() : invocation && invocation.agent
       const sessionId = callerId(agent)
       if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法新建会话。'])
-      const { denial } = mainOnlyDenial(agent, deps.config, '建会话认领')
-      if (denial) return denial
+      if (!humanOp) {
+        const { denial } = mainOnlyDenial(agent, deps.config, '建会话认领')
+        if (denial) return denial
+      }
 
       // 岗位名只从**位置参数**出；具名开关（model/preset/perm/title/task）走白名单。
       const parsed = parsePostArgs(words(invocation && invocation.rawInput), ['model', 'preset', 'perm', 'title', 'task'])
-      const r = resolvePostKeyFromTokens(parsed.positional, callerCwd(ctx, agent))
+      /* 人的 cwd 先按「位置参数里写全的项目名」去账本找根（`humanCwdOf` 的 ②）；
+         裸名时只能靠 `/run` 透传的 cwd（①）。两步都不成 ⇒ 下面的 spawnCwd 为 null。 */
+      const spawnCwd = humanOp
+        ? humanCwdOf(invocation, deps, (() => {
+            const raw = String(parsed.positional[0] || '')
+            const colon = raw.indexOf(':')
+            return colon > 0 ? raw.slice(0, colon) : ''
+          })())
+        : null
+      const r = resolvePostKeyFromTokens(parsed.positional, humanOp ? spawnCwd : callerCwd(ctx, agent))
       if (r.error) {
         return reply(false, [
           '用法：`/spawn <项目:岗位> [model=provider/id] [preset=<id>] [perm=<档>] [title=文字] [task=文字]`。',
@@ -1684,6 +1846,14 @@ function spawnCommand(ctx, deps) {
         return reply(false, [
           `❌ 不认识的参数：${parsed.unknown.join('、')}`,
           '可用：`model=provider/id` `preset=<id>` `perm=<档>` `title=文字` `task=文字`',
+        ])
+      }
+      if (humanOp && !spawnCwd) {
+        return reply(false, [
+          `❌ 「人」建会话需要项目 \`${r.project}\` 的**绝对路径**（建会话必须有工作目录），现在拿不到。`,
+          '· 两个来源都空着：`/run` 没带 cwd，账本里也没记这个项目的根。',
+          '· **不会**用插件自己的目录兜底（那会把新会话建进错的项目，它的第一条任务也会指错地方）。',
+          `· 让项目主会话来做这条，或先把这个项目的根记进账本。`,
         ])
       }
       if (!deps.defs || !deps.defs.create) return reply(false, ['create_domain_session 不可用（插件未完整加载）。'])
@@ -1721,6 +1891,8 @@ function spawnCommand(ctx, deps) {
         created = await deps.defs.create.execute({
           layer: 'domain',
           domain: r.key,
+          // 「人」必须**显式**给 cwd：`create` 那边是 `args.cwd ?? self.cwd`，而人没有 self.cwd。
+          ...(humanOp ? { cwd: spawnCwd } : {}),
           // 不传 `claim`/`allowExistingOwner` 之类 schema 里没有的键：认领是第 ③ 步的事，
           // 一个不存在的开关只会让人以为"这里还有一条认领路径"（1.0 断账口径）。
           title,
@@ -1856,13 +2028,29 @@ function unpostCommand(ctx, deps) {
     description: '终结一个**空岗**（永久移除并写墓碑）；有负责人的岗位请先让负责人退役，本命令不动有主岗位',
     input: { hint: '<项目:岗位> | <岗位>' },
     async handler(invocation) {
-      const agent = invocation && invocation.agent
+      /* 2026-11-12「人」分支：同 `/post` —— 不经 `mainOnlyDenial`（人不靠在任表拿权限），
+         但要求写全「项目:岗位」（人没有 cwd，推不出项目；**不猜**）。
+         原语侧的保护**全部照旧对人生效**：体系主岗不可终结、有主岗位不可终结、跨项目拒绝。 */
+      const humanOp = humanOpOf(invocation)
+      const agent = humanOp ? humanAgent() : invocation && invocation.agent
       const sessionId = callerId(agent)
       if (!sessionId) return reply(false, ['拿不到调用者会话 id，无法终结岗位。'])
-      const { denial } = mainOnlyDenial(agent, deps.config, '终结空岗')
-      if (denial) return denial
-      const r = resolvePostKey(invocation && invocation.rawInput, callerCwd(ctx, agent))
-      if (r.error) return reply(false, ['用法：`/unpost <项目:岗位>`。', `· ${r.error}`])
+      if (!humanOp) {
+        const { denial } = mainOnlyDenial(agent, deps.config, '终结空岗')
+        if (denial) return denial
+      }
+      const cwd = humanOp ? humanCwdOf(invocation, deps, null) : callerCwd(ctx, agent)
+      const r = resolvePostKey(invocation && invocation.rawInput, cwd)
+      if (r.error) {
+        if (humanOp) {
+          return reply(false, [
+            '用法（人操作）：`/unpost <项目:岗位>`　—— **必须写全项目名**。',
+            '· 人没有"当前会话"，推不出项目；拿不到 cwd 也不会替你猜项目名。',
+            `· ${r.error}`,
+          ])
+        }
+        return reply(false, ['用法：`/unpost <项目:岗位>`。', `· ${r.error}`])
+      }
 
       // ── 1.0（体系主 2026-11-02）：/unpost 改走 `terminate` 原语，**旧账三件全部删除**。
       // 删除的是：loadDeclarations / updateDeclarations / writeDomainStateAtomic。
