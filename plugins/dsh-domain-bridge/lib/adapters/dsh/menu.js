@@ -156,9 +156,11 @@ function dutyIndex(config, sessionId) {
   }
 }
 
-/** One menu: {ok, options:[{id,label,detail,badge,active,group,confirmation}]} */
-/* 2026-11-11：`path` ＝ 二级内部的"我在第几屏"标记（客户端回传的字符串数组）。
-   缺省第一屏。只有 `/handoff` 用到它（预设 → 是否顺手退役；逐项设置 → 身份/模式/权限）。 */
+/** One menu: {ok, options:[{id,label,detail,badge,active,group,confirmation,openPanel?}]} */
+/* 2026-11-11：`path` ＝ 二级内部的"我在第几屏"标记（客户端回传的字符串数组），缺省第一屏。
+   2026-11-12（用户）：交接改成直接呼出换届面板后，**已经没有任何分支用它**（交接的那几屏
+   整段删了）。协议字段保留：客户端仍会回传它、路由仍会把它规整成字符串数组，
+   以后真要再加分屏时不用重开协议。 */
 export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = [] }) {
   const config = deps.config
   // 阶段 2：项目名走「绑定优先、cwd 兜底」；isSystemRoot 仍然只看 cwd 里有没有口径源文件
@@ -301,236 +303,6 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
             acknowledgeLabel: '我知道缺什么建什么',
           },
         }),
-      ],
-    }
-  }
-
-  if (command === 'handoff') {
-    const layer = identity.roles.length ? identity.roles[0].layer : 'project'
-    const layerWord = layer === 'system' ? '体系主' : layer === 'project' ? '项目主' : '岗位'
-    /* ── 2026-11-11（用户）：交接改成分屏，并且「逐项设置」真的能逐项选 ─────────
-       用户两条原话：
-         · 「交接成功后便退役应该在选定交接后出现，而不是在选定交接之前」
-         · 「逐项设置内没有选项」
-       以前 `retire=now` 和两个预设并列在同一屏；而 "wizard" 只是执行 `/handoff wizard`、
-       回一个网页地址，所以面板里只剩一行"已执行"。
-       现在用 `path`（客户端回传的下一屏标记）分屏：每一屏只问一件事，最后一屏才给动作。
-       不在协议外硬造状态——`path` 就是个字符串数组，后端按它渲染当前这一屏。 */
-    const p = Array.isArray(path) ? path.filter((s) => typeof s === 'string') : []
-    const step = String(p[0] || '')
-
-    if (!step) {
-      return {
-        ok: true,
-        options: [
-          // 2026-11-11 用户拍板：「直接建」收敛成两个预设，差别只有 agent 预设与沙箱权限。
-          option('preset:wizard', '逐项设置参数', '一层层选：身份 → 模式 → 沙箱权限，最后一屏确认才建', {
-            group: group('wizard', '推荐 · 亲手改参数'),
-            enter: true,
-            path: ['wizard'],
-          }),
-          option('preset:standard', '标准预设 · 建接任会话', 'agent 预设 standard；模型跟随当前会话；沙箱＝工作区内（不能写工作区外）', {
-            group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
-            enter: true,
-            path: ['preset:standard'],
-          }),
-          option('preset:cordis', '创造预设 · 建接任会话', 'agent 预设 cordis；模型跟随当前会话；沙箱＝完全权限（可写本机任意路径）', {
-            group: group('who', `交给谁 · 按你现在的身份（${layerWord}）`),
-            enter: true,
-            path: ['preset:cordis'],
-          }),
-        ],
-      }
-    }
-
-    /* 逐项设置：身份 → 模式 → 沙箱权限 → 确认。每屏只问一件事。 */
-    if (step === 'wizard') {
-      const rest = p.slice(1)
-      const seg = (prefix) => {
-        const hit = rest.find((s) => s.startsWith(prefix))
-        return hit ? hit.slice(prefix.length) : ''
-      }
-      const layerKey = seg('layer:')
-      const mode = seg('mode:')
-      const perm = seg('perm:')
-      const model = seg('model:')
-      const push = (pathSeg, label, detail, groupName, groupLabel) =>
-        option(pathSeg, label, detail, { group: group(groupName, groupLabel), enter: true, path: ['wizard', ...rest, pathSeg] })
-
-      if (!layerKey) {
-        const roles = identity.roles || []
-        if (!roles.length) {
-          return {
-            ok: true,
-            options: [
-              option('', '你现在没有在任身份', '先去「认领岗位」认领一个空岗，或让上级用「交接」把它交给你', {
-                action: false,
-                group: group('w1', '逐项设置 · ① 用哪个身份'),
-              }),
-            ],
-          }
-        }
-        return {
-          ok: true,
-          options: roles.map((role) => {
-            const word = role.layer === 'system' ? '体系主' : role.layer === 'project' ? '项目主' : '岗位负责人'
-            return push(`layer:${role.key}`, `${word} · ${role.key}`, '用这个身份交接出去', 'w1', '逐项设置 · ① 用哪个身份')
-          }),
-        }
-      }
-      if (!mode) {
-        /* ② 屏改成**动态列出宿主预设**（用户：应该还能选 PTC 等）。
-           以前写死 standard / cordis 两个 —— 宿主加了预设菜单也不知道，那是"两个真值"的另一种形态。 */
-        const presets = listAgentPresets()
-        const rows = presets.items.length
-          ? presets.items
-          : [{ id: 'standard', name: '标准', description: '', source: 'fallback' }]
-        const tail = presets.scanned ? '' : '（宿主预设目录没扫到，这里给的是已知内置名单）'
-        return {
-          ok: true,
-          options: rows.map((row) =>
-            push(
-              `mode:${row.id}`,
-              `② ${row.name || row.id}`,
-              `${row.description || `agent 预设 ${row.id}`}${tail}`,
-              'w2',
-              '逐项设置 · ② 用哪个 agent 预设',
-            ),
-          ),
-        }
-      }
-      if (!perm) {
-        /* 2026-11-11（用户）：「沙箱权限应该还能选择只读」——补第三档。
-           三档都是宿主的真实 vocabulary，不新造档位名。`danger-full-access` 仍是最危险的一档，
-           选中它时确认区会再问一次（G-07：永不作缺省）。 */
-        return {
-          ok: true,
-          options: [
-            push('perm:read-only', '③ 只读', '接任者只能看不能写（连自己的工作区也改不了）', 'w3', '逐项设置 · ③ 沙箱权限'),
-            push('perm:workspace-write', '③ 工作区内可写', '接任者只能在自己的工作区里改文件（默认、较稳）', 'w3', '逐项设置 · ③ 沙箱权限'),
-            push('perm:danger-full-access', '③ 完全权限（危险）', '接任者可写本机任意路径，也能免审批执行 —— 只有确实需要时才选它', 'w3', '逐项设置 · ③ 沙箱权限'),
-          ],
-        }
-      }
-      /* ④ 模型：跟随当前会话 / 从宿主模型目录里挑一个。
-         目录由 `/menu` 路由预先取好塞进 `deps.modelCatalog`（本函数是同步的，这里不能 await）。
-         拿不到目录就只留「跟随」这一项，并**如实说明**拿不到，而不是假装有列表。 */
-      if (!model) {
-        const rows = modelRowsOf(deps && deps.modelCatalog)
-        const inherit = push(
-          'model:inherit',
-          '④ 跟随当前会话（默认）',
-          '不指定模型：接任者沿用组织默认，最省事也最不容易配错',
-          'w4',
-          '逐项设置 · ④ 用哪个模型',
-        )
-        if (!rows.length) {
-          return {
-            ok: true,
-            options: [
-              inherit,
-              option('', '拿不到宿主的模型目录', '这一屏只能选「跟随当前会话」；要指定模型请直接 `/handoff model=provider/model`', {
-                action: false,
-                group: group('w4x', '逐项设置 · ④ 用哪个模型'),
-              }),
-            ],
-          }
-        }
-        return {
-          ok: true,
-          options: [
-            inherit,
-            ...rows.map((row) =>
-              push(`model:${row.provider}/${row.model}`, `④ ${row.name}`, `${row.provider}/${row.model}`, 'w4', '逐项设置 · ④ 用哪个模型'),
-            ),
-          ],
-        }
-      }
-
-      /* ⑤ 标题（2026-11-11 用户：模型 / 标题都要能在这里填）。
-         标题是**自由文本**，选择列表装不下 ⇒ 这屏给两行：
-           · 「不设标题」＝普通 enter 行（path 里放一个空的 `title:` 段）
-           · 「自定义标题」＝带 `input` 声明的行，客户端把它渲染成输入框；
-             提交时把 `input.pathPrefix + 值` 拼进 path 的下一段。
-         值原样透传（不清洁、不替换空格）；最终执行时走 `params` 而不是拼进命令行，
-         原因见 `runCommandLine` 上方那段注释（宿主执行器只吃命令行文本，会被空白切碎）。 */
-      const hasTitle = rest.some((s) => s.startsWith('title:'))
-      if (!hasTitle) {
-        return {
-          ok: true,
-          options: [
-            option('title:', '⑤ 不设标题（默认）', '接任者的标题由宿主自动生成，通常是「[岗位] 时间 · 任务首句」', {
-              group: group('w5', '逐项设置 · ⑤ 标题'),
-              enter: true,
-              path: ['wizard', ...rest, 'title:'],
-            }),
-            option('', '⑤ 自定义标题', '在下面的输入框里写，回车确认；留空等于不设', {
-              group: group('w5', '逐项设置 · ⑤ 标题'),
-              /* 这一行不是动作：它带的是输入控件，客户端见到 `input` 就渲染成输入框 */
-              action: false,
-              input: {
-                placeholder: '比如：ASR 岗位接任',
-                submitLabel: '用这个标题',
-                pathPrefix: 'title:',
-              },
-            }),
-          ],
-        }
-      }
-      const titleValue = seg('title:')
-
-      const presetName = (listAgentPresets().items.find((row) => row.id === mode) || {}).name || mode
-      const modelPart = model && model !== 'inherit' ? ` model=${model}` : ''
-      const modelWord = modelPart ? `模型 ${model}` : '模型跟随当前会话'
-      const titleWord = titleValue ? `标题「${titleValue}」` : '标题自动生成'
-      const base = `key=${layerKey} preset=${mode} perm=${perm}${modelPart}`
-      return {
-        ok: true,
-        options: [
-          option(base, '⑥ 就这么建', `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord} ｜ ${titleWord}`, {
-            group: group('w6', '逐项设置 · ⑥ 建它'),
-            action: true,
-            /* 标题走结构化 params：命令行那条路会被空白切碎（见 runCommandLine 上方注释）。 */
-            ...(titleValue ? { params: { title: titleValue } } : {}),
-            confirmation: {
-              title: '确认按这组参数新建接班会话？',
-              description:
-                `${layerKey} ｜ ${presetName} ｜ 沙箱 ${perm} ｜ ${modelWord} ｜ ${titleWord}。` +
-                '会新建一条会话、把交接任务排进去、并把在任身份转给它。**建成功后你会自动退役**（交出岗位 + 写退役记录，不降沙箱）。',
-              confirmLabel: '确认新建',
-              cancelLabel: '取消',
-              acknowledgeLabel: '我知道建成功后我会自动退役',
-            },
-          }),
-          /* 2026-11-11（用户）：交接成功即自动退役，「顺手退役我」这个选项**整条删除**。
-             理由：release 与 retire 收敛之后，"交接完还要不要退"不是用户要回答的问题——
-             建成功就退，建失败什么都不动。少一次选择，少一次误解。 */
-        ],
-      }
-    }
-
-    /* 预设的第二屏：**选定方式之后**才问要不要顺手退役（用户指出它不该和方式并列）。 */
-    const isStd = step !== 'preset:cordis'
-    const baseArgs = isStd ? '' : 'preset=cordis perm=danger-full-access'
-    const presetWord = isStd ? '标准预设' : '创造预设'
-    return {
-      ok: true,
-      options: [
-        option(baseArgs, `② 就用${presetWord}交接`, isStd ? 'agent 预设 standard；沙箱＝工作区内' : 'agent 预设 cordis；沙箱＝完全权限', {
-          group: group('go', '② 建它'),
-          action: true,
-          confirmation: {
-            title: `确认用「${presetWord}」新建接班会话？`,
-            description: isStd
-              ? '会新建一条会话、把交接任务排进去、并把在任身份转给它。**建成功后你会自动退役**（交出岗位 + 写退役记录，不降沙箱）。'
-              : 'agent 预设 cordis ＋ danger-full-access ＝ 该会话可写本机任意路径。**建成功后你会自动退役**。',
-            confirmLabel: isStd ? '确认新建' : '确认创建',
-            cancelLabel: '取消',
-            acknowledgeLabel: isStd ? '我知道前任仍在任' : '我知道这是最高权限',
-          },
-        }),
-        /* 2026-11-11（用户）：预设路径同样**不再提供**「建完就退役我」——
-           交接成功即自动退役，见 commands.js 的 handoff 成功分支。 */
       ],
     }
   }
@@ -822,7 +594,12 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
       // ── 对会话 ────────────────────────────────────────────────────
       { cmd: 'register', label: '查看身份与所在岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
       { cmd: 'claim', label: '认领岗位', detail: '把一个空岗认领到自己名下', group: group('session', '对会话') },
-      { cmd: 'handoff', label: '交接', detail: '把在任身份交给一条新会话；建成功你就自动退役', group: group('session', '对会话') },
+      /* ★ 2026-11-12（用户）：交接**不在这里造第二套多级菜单**。
+         这一项声明 `openPanel:'handoff'`，客户端见到字段就直接呼出与 `/handoff` 裸命令、
+         hub「交接」按钮**同一个**换届面板实例（overlay.host，@handoff-panel 那段手风琴）。
+         为什么用字段而不是按命令名判断：命令名是"要执行什么"，"用哪种 UI 呈现"是另一件事，
+         混在名字里就又变成两处口径。 */
+      { cmd: 'handoff', label: '交接', detail: '打开换届面板：身份 / 模式 / 模型 / 权限 / 标题逐项选，最后一屏确认才建', group: group('session', '对会话'), openPanel: 'handoff' },
       { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 写退役记录；不降沙箱，再认领一个岗位就回来', group: group('session', '对会话') },
       // ── 对体系 ────────────────────────────────────────────────────
       { cmd: 'post', label: '开新岗位', detail: '建空岗，或在二级里选"建会话并认领接岗"', group: group('system', '对体系') },
@@ -840,11 +617,31 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
     // 这样以后补了新分支，目录自动出现，不需要改这里。
     const options = []
     for (const item of catalog) {
-      const probe = buildMenuOptions(ctx, deps, { command: item.cmd, sessionId, cwd })
-      if (!probe || probe.ok !== true) continue
-      // 同一命令可能在一级里出现两次（如 handoff 既是"交接"又是"让岗位换人"）——
+      // 同一命令可能在一级里出现两次（如 transfer 的两个视角）——
       // id 仍用命令名，靠 `alias` 区分；客户端拿 alias 做去重键，别名与裸名一样能展开。
       const optId = item.alias ? `${item.cmd}:${item.alias}` : item.cmd
+      /* ★ 2026-11-12（用户）：声明了 `openPanel` 的入口**没有二级菜单**，所以不跑 probe。
+         交接的多级分支（①身份 → ②模式 → ③权限 → ④模型 → ⑤标题 → ⑥确认）已整段删除；
+         再 probe 只会拿到 unknown-command，然后被下面那行"没有分支就剔掉"悄悄丢掉。
+         声明字段本身就是"点它会打开什么"的事实，客户端按字段派发（不靠命令名硬编码）。 */
+      if (item.openPanel) {
+        options.push(
+          option(optId, item.label, item.detail, {
+            group: item.group,
+            /* 可点，但**不是**"进下一级"：enter:false ＋ openPanel 声明。
+               客户端见 openPanel 就调面板入口，不再拉 /menu 的第二级。 */
+            action: true,
+            enter: false,
+            openPanel: item.openPanel,
+            /* 0 项＝没有可展开的二级；客户端只拿它当徽标位，不会显示"0 项"。 */
+            count: 0,
+            badge: '呼出面板',
+          }),
+        )
+        continue
+      }
+      const probe = buildMenuOptions(ctx, deps, { command: item.cmd, sessionId, cwd })
+      if (!probe || probe.ok !== true) continue
       options.push(
         option(optId, item.label, item.detail, {
           group: item.group,

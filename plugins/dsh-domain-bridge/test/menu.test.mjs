@@ -101,7 +101,9 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   // 新补的三条（newpost / unpost / deretire）形状都是"拿一个已存在的岗位键当唯一参数"，
   // 所以菜单能完整覆盖：每行 id 就是岗位键，/run 原样拼成 `/<命令> <岗位键>`。
   // **/post 仍然不在这一列**：它要一个"还不存在的岗位名"，菜单无从选择（见 menu.js 的同名注释）。
-  for (const command of ['register', 'initialize', 'handoff', 'retire', 'release', 'newpost', 'unpost', 'deretire']) {
+  // 2026-11-12：**/handoff 也移出这一列**——交接不再有 /menu 多级分支，它在一级目录里
+  //   声明 `openPanel:'handoff'`，由客户端直接呼出换届面板（同一实例），所以这里没有"菜单面"。
+  for (const command of ['register', 'initialize', 'retire', 'release', 'newpost', 'unpost', 'deretire']) {
     const out = buildMenuOptions(ctx, deps, { command, sessionId, cwd })
     ok(out.ok === true, `${command} 菜单应成功`)
     ok(out.options.length > 0, `${command} 菜单不能为空`)
@@ -218,7 +220,10 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
 {
   ok(buildMenuOptions(ctx, deps, { command: 'retire', sessionId, cwd }).options[0].confirmation, '退役必须带确认')
   ok(buildMenuOptions(ctx, deps, { command: 'initialize', sessionId, cwd }).options.some((o) => o.id === 'check'), 'initialize 应有 check')
-  ok(buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd }).options.length >= 2, 'handoff 应给出两档以上')
+  /* 2026-11-12（用户）：交接不再走 /menu 多级菜单 —— 它由一级目录的 `openPanel` 声明
+     直接呼出换届面板（与 /handoff、hub「交接」同一个实例）。所以这里改成钉"它确实不再是
+     一条菜单分支"，而不是原来那句"应给出两档以上"。 */
+  ok(buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd }).ok === false, 'handoff 不再是 /menu 的多级分支（交接走面板）')
 }
 
 // 5. identity-aware details come from the duty table（本夹具还没有账本 ⇒ 由 dutiesOf 的旧册兜底读出）
@@ -283,27 +288,48 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
   )
 }
 
-// 9. 2026-11-11（用户）：交接分两屏 —— 第一屏只问"用哪种方式"，选定之后才问要不要顺手退役。
+// 9. 2026-11-12（用户）：交接**不再自己造一套多级 UI** —— 快捷菜单、`/handoff` 裸命令、
+//    hub「交接」按钮三个入口共用同一个换届面板实例（`@handoff-panel` 那段手风琴）。
+//    实现机制：一级目录里那一行声明 `openPanel:'handoff'`，客户端见字段就调面板入口，
+//    不拉 `/menu` 的二级。所以原来断言"①预设 → ②退役屏 / 逐项设置逐屏"的那几条必须改：
+//    多级分支已经整段删掉，`/menu?command=handoff` 回 unknown-command。
 {
-  const first = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd })
-  ok(!first.options.some((o) => String(o.id).includes('retire=now')), '第一屏不许出现「建完就退役」（要先选定方式）')
-  ok(first.options.every((o) => o.enter === true && Array.isArray(o.path)), '第一屏每一行都是"进下一屏"，必须带 path')
-  for (const preset of ['preset:standard', 'preset:cordis']) {
-    const second = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd, path: [preset] })
-    /* 2026-11-11（用户）：交接**成功即自动退役**，「顺手退役我」这个选项整条删掉了。
-       所以这里从"必须出现"改成"必须不出现"，并钉住那一屏仍有真动作。 */
-    ok(
-      !second.options.some((o) => String(o.id).includes('retire=now')),
-      `选定 ${preset} 之后也不该再有「建完之后顺手退役我」——现在交接成功会自动退役`,
-    )
-    ok(
-      second.options.some((o) => o.action === true),
-      `选定 ${preset} 之后必须有"就用它交接"这个真动作（不能整屏都是只读行）`,
-    )
-  }
-  // 逐项设置：以前点进去只回一个「已执行 + 网址」，现在第一屏必须是真选项。
-  const w1 = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd, path: ['wizard'] })
-  ok(w1.ok === true && w1.options.length > 0, '逐项设置第一屏必须有选项（不许只剩一句"已执行"）')
+  const root9 = buildMenuOptions(ctx, deps, { command: '', sessionId, cwd })
+  const entry = root9.options.find((o) => o && o.openPanel === 'handoff')
+  ok(!!entry, '9-1 一级目录里必须有声明 openPanel:handoff 的「交接」项')
+  ok(entry.id === 'handoff' && entry.action === true, '9-2 该项仍可点、id 仍是命令名（客户端拿它记日志）')
+  ok(
+    entry.enter !== true,
+    '9-3 openPanel 项**不是**"进下一级"（进了就会去拉已删除的二级分支）',
+  )
+  ok(
+    root9.options.every((o) => !(o && o.openPanel && o.enter === true)),
+    '9-4 任何 openPanel 行都不许同时带 enter:true（两种入口互斥）',
+  )
+
+  const built = buildMenuOptions(ctx, deps, { command: 'handoff', sessionId, cwd })
+  ok(built.ok === false, '9-5 /menu?command=handoff 不再返回多级菜单（分支已删）')
+  ok(String(built.error || '').startsWith('unknown-command'), `9-6 应如实回 unknown-command（实际 ${built.error}）`)
+  ok(
+    Array.isArray(built.options) && built.options.every((o) => !Array.isArray(o.path)),
+    '9-7 响应里不许再残留多级 path（旧面板的①→⑥ 屏必须真的没了）',
+  )
+  ok(
+    !/command\s*===\s*'handoff'/.test(fs.readFileSync(new URL('../lib/adapters/dsh/menu.js', import.meta.url), 'utf8')),
+    '9-8 menu.js 里 handoff 多级分支必须整段删除（不是停用、不是绕开）',
+  )
+
+  /* 客户端那一半：声明字段得有消费者，否则"带字段"只是装饰。 */
+  const client = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  ok(
+    client.includes('function openDeclaredPanel(option)') &&
+      (client.match(/openDeclaredPanel\(option\)/g) || []).length >= 3,
+    '9-9 客户端必须有 openDeclaredPanel，并且在"点击"和"Enter/Tab"两条入口都拦住它',
+  )
+  ok(
+    /openPanel:\s*\(panel, sessionId\)/.test(client),
+    '9-10 菜单宿必须把面板入口接上（openPanel:(panel, sessionId)=>…），否则字段没人消费',
+  )
 }
 // 10. v1.2（2026-10-29 奥卡姆）：别人在任时不再提供「接手」，只显示谁在任、换人走 /handoff
 {
@@ -544,8 +570,12 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
     ok(rootMenu.level === 'root', '14-2 一级目录要带 level:root（客户端靠它区分目录与参数菜单）')
     ok(rootMenu.options.length >= 5, `14-3 一级目录至少列出 5 条有菜单分支的命令（实际 ${rootMenu.options.length}）`)
     ok(
-      rootMenu.options.every((o) => o.enter === true && o.action === true && o.id),
-      '14-4 一级目录每行都要 enter:true + action:true + 非空 id（id 是命令名，点它＝进下一级）',
+      rootMenu.options.every((o) =>
+        o.openPanel
+          ? o.action === true && Boolean(o.id)
+          : o.enter === true && o.action === true && Boolean(o.id),
+      ),
+      '14-4 一级目录每行要么是「进下一级」(enter:true + 非空 id)，要么是「直接呼出面板」(openPanel + 非空 id)',
     )
     ok(
       rootMenu.options.every((o) => o.group && typeof o.group.label === 'string'),
@@ -566,11 +596,24 @@ const ok = (cond, message) => { assert.ok(cond, message); passed++ }
       `14-7 一级目录必须包含关键入口 post / deretire（实际 ${rootIds.join('/')}）`,
     )
     // 目录**不许**藏 unterminated 的幽灵项：每条 id 必须真能进下一级（不是拍脑袋写死的清单）
-    const notActuallyBuilt = rootIds.filter((id) => {
-      const probe = buildMenuOptions(ctx, quickDeps, { command: id, sessionId, cwd })
-      return !probe || probe.ok !== true
-    })
+    // 2026-11-12：声明 `openPanel` 的行没有二级菜单可探（它直接呼出面板），
+    //   所以从"必须有菜单分支"这条判据里排除，改由下面 14-8b 单独钉它的形状。
+    const notActuallyBuilt = rootMenu.options
+      .filter((o) => !o.openPanel)
+      .map((o) => o.id)
+      .filter((id) => {
+        const probe = buildMenuOptions(ctx, quickDeps, { command: id, sessionId, cwd })
+        return !probe || probe.ok !== true
+      })
     ok(notActuallyBuilt.length === 0, `14-8 目录里的每条命令都必须真有菜单分支（这些没有：${notActuallyBuilt.join('/') || '无'}）`)
+    /* openPanel 行不是幽灵项，但也不能是"挂个空字段糊弄前端"：
+       面板名必须非空、带徽标（客户端靠徽标告诉人"点它开面板，不是进二级"）。 */
+    const panelRows = rootMenu.options.filter((o) => o.openPanel)
+    ok(
+      panelRows.length > 0 &&
+        panelRows.every((o) => typeof o.openPanel === 'string' && o.openPanel.length > 0 && Boolean(o.badge)),
+      `14-8b openPanel 行必须声明非空面板名并带徽标（实际 ${JSON.stringify(panelRows.map((o) => o.openPanel))}）`,
+    )
 
     // ② action 字段：只读行必须 action:false（不能被当成可点）
     const releaseNone = buildMenuOptions(ctx, quickDeps, { command: 'release', sessionId: 'session-nobody0002', cwd })
