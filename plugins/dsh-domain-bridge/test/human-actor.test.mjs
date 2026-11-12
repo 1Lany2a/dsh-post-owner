@@ -330,6 +330,35 @@ await kase('H12', '/spawn 用 /run 透传的 cwd 优先于账本 ⇒ create 收�
   assert.equal(path.resolve(String(fake.calls[0].cwd || '')), path.resolve(passDir), '① 优先于 ②')
 })
 
+/* ------------------------------------------------------------------ ⑥ 既有保护照旧对人生效 */
+
+await kase('H16', '既有保护：体系主岗**不可终结**——人对它点「终结空岗」也必须被拒', async () => {
+  const { stateDir, config } = caseDir()
+  const ctx = fakeCtx()
+  seed(stateDir, {
+    // 空的体系主岗（负责人已 release）：这是"能终结吗"最危险的一种形态。
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: null }) },
+  })
+  const before = postsBytes(stateDir)
+  const prims = primsFor(config)
+  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'unpost', input: 'p:system' }))
+  assert.equal(out.ok, false, '体系主岗不许被终结（人也不行）')
+  assert.equal(postById(stateDir, 'p:system').terminatedAt, null, '墓碑不许被写出来')
+  assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
+})
+
+await kase('H17', '既有保护：**有主岗位不可终结**——人对它点「终结空岗」必须被拒', async () => {
+  const { stateDir, config } = caseDir()
+  const ctx = fakeCtx()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder' }) } })
+  const before = postsBytes(stateDir)
+  const prims = primsFor(config)
+  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'unpost', input: 'p:asr' }))
+  assert.equal(out.ok, false, '有负责人的岗位必须先让负责人交出，不许终结')
+  assert.equal(postById(stateDir, 'p:asr').terminatedAt, null, '墓碑不许被写出来')
+  assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
+})
+
 /* ------------------------------------------------------------------ ⑦ 留痕 */
 
 await kase('H13', '留痕：命令事件写 sessionId=human:gui + kind=gui + actorKind=human；原语事件写 actorSessionId=human:gui', async () => {
