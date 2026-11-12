@@ -450,6 +450,25 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
       const systemKey = `${row.name}:system`
       const mainReg = dutyRows.find((item) => String(item.key).toLowerCase() === mainKey) || null
       const systemReg = dutyRows.find((item) => String(item.key).toLowerCase() === systemKey) || null
+      /* 2026-11-12（用户真机撞到，是真 bug）：**体系身份不能挂在"有人占着 system 岗"上**。
+         原来 `isSystem = Boolean(systemReg)`，而 `systemReg` 来自在任表（只有在任的行）——
+         于是把 system 岗的负责人清空、或那个人退役，这个项目立刻从"体系"掉成"未接入项目"，
+         岗位槽整块消失。体系是**结构**不是**某个人**：账本里只要还有未终结的 `system` 岗，
+         这个项目就是体系；有没有人在任是另一回事（那由岗位行的三态表达）。 */
+      const systemPostInLedger = (() => {
+        const postsObj = book && book.posts ? book.posts : {}
+        const name = row.name.toLowerCase()
+        return (
+          Object.values(postsObj).find(
+            (post) =>
+              post &&
+              String(post.project || '').toLowerCase() === name &&
+              String(post.name || '').toLowerCase() === 'system' &&
+              !String(post.terminatedAt || ''),
+          ) || null
+        )
+      })()
+      const isSystemProject = Boolean(systemReg) || Boolean(systemPostInLedger)
       const domains = dutyRows
         .filter((item) => item.layer === 'domain' && String(item.project || '').toLowerCase() === row.name)
         .map((item) => {
@@ -483,14 +502,14 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
       const root = row.root || null
       return {
         name: row.name,
-        isSystem: Boolean(systemReg),
+        isSystem: isSystemProject,
         system: systemReg
           ? { key: systemReg.key, sessionId: String(systemReg.sessionId || ''), short: shortId(systemReg.sessionId) }
           : null,
         main,
         domains,
         // 接入状态：这条判断和 /adopt 的 adoptStatus() 是同一个口径（有 <项目>:main 才算接入）
-        adoption: systemReg ? 'system' : main ? (main.online ? 'adopted' : 'adopted-offline') : 'unregistered',
+        adoption: isSystemProject ? 'system' : main ? (main.online ? 'adopted' : 'adopted-offline') : 'unregistered',
         group: groupOfRow(row, projectNames),
         root,
         hasProjectFile: root ? existsSyncSafe(path.join(root, 'PROJECT.md')) : null,
