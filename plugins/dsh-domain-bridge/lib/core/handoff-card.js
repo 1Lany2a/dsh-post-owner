@@ -453,37 +453,48 @@ function candidatesOfDir(dir, kind, limit) {
 /**
  * 扫 `<cwd>` 与 `<systemRoot>` 得到的**真实文件池**（A5）。
  *
+ * ⚠️ A+C（2026-11-12）：给了 `skeleton`（`project-facts.js` 的事实）就**按它指的位置**取
+ * （`PROJECT.md` / `KNOWLEDGE.md` 在骨架根、`projectlog` / `提案` 也按骨架的目录名），
+ * 不再假设它们都在 `<cwd>` 根。没给 `skeleton` ⇒ 下表是逐字不变的旧行为。
+ *
  * | 位置 | 取什么 | 条件 |
  * |---|---|---|
- * | `<cwd>/PROJECT.md` | 整份 | 存在才列 |
- * | `<cwd>/KNOWLEDGE.md` | 整份 | 存在才列 |
- * | `<cwd>/CHANGELOG.md` | 整份 | 存在才列 |
+ * | `<骨架根>/PROJECT.md`（无骨架时 `<cwd>`） | 整份 | 存在才列 |
+ * | `<骨架根>/KNOWLEDGE.md`（无骨架时 `<cwd>`） | 整份 | 存在才列 |
+ * | `<cwd>/CHANGELOG.md` | 整份 | 存在才列（CHANGELOG 不在骨架契约内，跟着仓库走） |
  * | `<cwd>/docs/*.md` | 每个文件 | 最多 20 个 |
- * | `<cwd>/projectlog/*.md` | 最近 5 个（按 mtime） | 存在才列 |
- * | `<cwd>/提案/*.md` | 每个文件 | 最多 20 个 |
+ * | `<骨架根>/projectlog/*.md`（无骨架时 `<cwd>`） | 最近 5 个（按 mtime） | 存在才列 |
+ * | `<骨架根>/提案/*.md`（无骨架时 `<cwd>`） | 每个文件 | 最多 20 个 |
  * | `<systemRoot>/SYSTEM-OVERVIEW.md` | 整份 | `systemRoot` 配了才列 |
  * | `<systemRoot>/templates/dispatch-template.md` | 整份 | 同上 |
  *
  * `kind` ∈ `project-md` / `knowledge` / `changelog` / `doc` / `log` / `proposal` / `system` / `template`。
  * **永不抛**：拿不到 cwd 就返回 `[]`。
  */
-export function collectCandidates({ cwd, systemRoot } = {}) {
+export function collectCandidates({ cwd, systemRoot, skeleton } = {}) {
   const workdir = textOf(cwd)
   const root = textOf(systemRoot)
+  // A+C（2026-11-12）：候选池的位置**听骨架的**（`project-facts.js` 给的 `skeleton`），不再假设
+  // "PROJECT.md / projectlog / 提案 都在 cwd 根"。没给骨架 ⇒ 用标准名 + cwd 根，**旧行为逐字不变**。
+  const sk = skeleton && typeof skeleton === 'object' ? skeleton : null
+  const skeletonRoot = sk && textOf(sk.absRoot) ? textOf(sk.absRoot) : workdir
+  const dirs = sk && sk.dirs && typeof sk.dirs === 'object' ? sk.dirs : {}
   const out = []
   if (workdir) {
     const direct = [
-      { name: 'PROJECT.md', kind: 'project-md' },
-      { name: 'KNOWLEDGE.md', kind: 'knowledge' },
+      { name: (sk && textOf(sk.projectFile)) || 'PROJECT.md', kind: 'project-md' },
+      { name: (sk && textOf(sk.knowledgeFile)) || 'KNOWLEDGE.md', kind: 'knowledge' },
       { name: 'CHANGELOG.md', kind: 'changelog' },
     ]
+    // 项目文件 / 知识总纲在**骨架根**下；CHANGELOG 不在骨架契约里，仍然跟着仓库走（cwd 根）。
     for (const item of direct) {
-      const entry = candidateOf(path.join(workdir, item.name), item.kind)
+      const base = item.kind === 'changelog' ? workdir : skeletonRoot
+      const entry = candidateOf(path.join(base, item.name), item.kind)
       if (entry) out.push(entry)
     }
     out.push(...candidatesOfDir(path.join(workdir, 'docs'), 'doc', CANDIDATE_DIR_LIMIT))
-    out.push(...candidatesOfDir(path.join(workdir, 'projectlog'), 'log', CANDIDATE_LOG_LIMIT))
-    out.push(...candidatesOfDir(path.join(workdir, '提案'), 'proposal', CANDIDATE_DIR_LIMIT))
+    out.push(...candidatesOfDir(path.join(skeletonRoot, textOf(dirs.projectlog) || 'projectlog'), 'log', CANDIDATE_LOG_LIMIT))
+    out.push(...candidatesOfDir(path.join(skeletonRoot, textOf(dirs.proposals) || '提案'), 'proposal', CANDIDATE_DIR_LIMIT))
   }
   if (root) {
     const systemFile = candidateOf(path.join(root, 'SYSTEM-OVERVIEW.md'), 'system')
@@ -671,6 +682,7 @@ function donePendingOf(projectFile) {
 export function buildHandoffCard({
   cwd,
   projectFile,
+  skeleton,
   key,
   layer,
   previousSessionId,
@@ -683,12 +695,12 @@ export function buildHandoffCard({
   write,
 } = {}) {
   const workdir = String(cwd ?? '').trim()
-  const file =
-    projectFile && String(projectFile).trim()
-      ? String(projectFile).trim()
-      : workdir
-        ? path.join(workdir, 'PROJECT.md')
-        : ''
+  // A+C（2026-11-12）：`skeleton` 是 `project-facts.js` 算出的事实（PROJECT.md 可能在子目录里）。
+  // 优先用它给的绝对路径；显式 `projectFile` 仍然最优先（脚本 / 测试照旧能指任意文件）。
+  const skeletonFile = skeleton && skeleton.paths && typeof skeleton.paths === 'object' ? String(skeleton.paths.projectFile ?? '').trim() : ''
+  const file = projectFile && String(projectFile).trim()
+    ? String(projectFile).trim()
+    : skeletonFile || (workdir ? path.join(workdir, 'PROJECT.md') : '')
   if (!file) {
     return { ok: false, reason: 'cwd-unknown', projectFile: null, markdown: '', bytes: 0, path: null, jsonPath: null }
   }
@@ -714,7 +726,7 @@ export function buildHandoffCard({
   const generatedAt = new Date(now === undefined ? Date.now() : now).toISOString()
   const resolvedKey = String(key ?? '').trim() || 'unknown'
   const scope = layerScopeOf(layer)
-  const candidates = collectCandidates({ cwd: workdir, systemRoot })
+  const candidates = collectCandidates({ cwd: workdir, systemRoot, skeleton })
   const rendered = renderWithinBudget({
     key: resolvedKey,
     layer,
@@ -780,6 +792,7 @@ export function cardFromBrief({
   brief,
   cwd,
   projectFile,
+  skeleton,
   key,
   layer,
   previousSessionId,
@@ -804,12 +817,12 @@ export function cardFromBrief({
   const generatedAt = new Date(now === undefined ? Date.now() : now).toISOString()
   const resolvedKey = String(key ?? '').trim() || 'unknown'
   const workdir = String(cwd ?? '').trim()
-  const file =
-    projectFile && String(projectFile).trim()
-      ? String(projectFile).trim()
-      : workdir
-        ? path.join(workdir, 'PROJECT.md')
-        : ''
+  // A+C（2026-11-12）：骨架位置由 `project-facts.js` 给（PROJECT.md 可能在子目录），
+  // 显式 `projectFile` 仍然最优先。没有骨架时退回 `<cwd>/PROJECT.md`（旧行为逐字不变）。
+  const skeletonFile = skeleton && skeleton.paths && typeof skeleton.paths === 'object' ? String(skeleton.paths.projectFile ?? '').trim() : ''
+  const file = projectFile && String(projectFile).trim()
+    ? String(projectFile).trim()
+    : skeletonFile || (workdir ? path.join(workdir, 'PROJECT.md') : '')
   const full = String(raw)
   const truncated = byteLengthOf(full) > HANDOFF_CARD_MAX_BYTES
   const markdown = truncated ? truncateToBytes(full, HANDOFF_CARD_MAX_BYTES) : full
@@ -827,7 +840,7 @@ export function cardFromBrief({
     pointers: Array.isArray(pointers) ? pointers : [],
     boundary: boundary && typeof boundary === 'object' ? boundary : null,
     openQuestions: Array.isArray(openQuestions) ? openQuestions.map((row) => String(row)) : [],
-    candidates: collectCandidates({ cwd: workdir, systemRoot }),
+    candidates: collectCandidates({ cwd: workdir, systemRoot, skeleton }),
     donePending: donePendingOf(file),
     sectionFound: null,
     rules: HANDOFF_CARD_RULES,

@@ -30,6 +30,8 @@ import { domainEnvelope, domainMessage } from './messaging.js'
 import { splitDomainTarget, projectFromCwd, dutiesOf, resolvePostByLedger } from '../../core/identity.js'
 import { readBook, postInfo } from '../../core/posts.js'
 import { buildHandoffCard, cardFromBrief, handoffTaskText } from '../../core/handoff-card.js'
+// A+C（2026-11-12）：骨架位置（PROJECT.md 到底在哪）的唯一解析入口 —— 不再拼 `cwd/PROJECT.md`。
+import { resolveProjectFacts } from '../../core/project-facts.js'
 import { successorBrief } from '../../core/successor-text.js'
 
 export function getSessionController(ctx) {
@@ -1850,7 +1852,11 @@ export function buildCreateSessionTool(ctx, config) {
         // `missing-task`（老行为逐字不变，回执 reason 也没换名字）。
         const briefText = briefTextOf(args.brief)
         const earlyCwd = String(args.cwd ?? self.cwd ?? '').trim()
-        const earlyProjectFile = earlyCwd ? path.join(earlyCwd, 'PROJECT.md') : ''
+        // A+C（2026-11-12）：能不能自动出卡，判据从"cwd 里有 PROJECT.md"改成"**骨架里有没有**"
+        // —— `qidongchengxu` 的 PROJECT.md 在 `model-manager-package/` 子目录里，旧判据直接判成
+        // "没有骨架 ⇒ missing-task"，它的交接卡永远生成不出来。骨架位置走唯一解析入口。
+        const earlyFacts = resolveProjectFacts({ cwd: earlyCwd, stateDir: config.stateDir })
+        const earlyProjectFile = earlyFacts.skeleton && earlyFacts.skeleton.paths.projectFile ? earlyFacts.skeleton.paths.projectFile : ''
         const canAutoCard = Boolean(earlyProjectFile) && fs.existsSync(earlyProjectFile)
         if (!task.trim() && briefText === null && !canAutoCard) {
           return {
@@ -2023,11 +2029,17 @@ export function buildCreateSessionTool(ctx, config) {
         // ③ 显式 `task` ⇒ **不生成、不覆盖**（调用方自己控制文案，例如 /handoff 已经生成过卡）。
         // dryRun 只算不写（演练承诺"不产生副作用"），但任务文本是真实的——路径就是真落盘的那个。
         const cardWrite = args.dryRun !== true
+        // A+C（2026-11-12）：卡里的 `projectFile` / 候选池都按**骨架位置**取（早前那条 facts 已经算过，
+        // 这里复用同一份，不再读盘第二次）。骨架没找到 ⇒ 各项退回旧口径（cwd 根）。
+        const cardSkeleton = earlyFacts.skeleton || null
+        const cardProjectFile = earlyProjectFile || undefined
         let handoffCard = null
         if (briefText !== null) {
           handoffCard = cardFromBrief({
             brief: briefText,
             cwd,
+            projectFile: cardProjectFile,
+            skeleton: cardSkeleton,
             key,
             layer,
             previousSessionId: replyKey,
@@ -2037,6 +2049,8 @@ export function buildCreateSessionTool(ctx, config) {
         } else if (!task.trim()) {
           handoffCard = buildHandoffCard({
             cwd,
+            projectFile: cardProjectFile,
+            skeleton: cardSkeleton,
             key,
             layer,
             previousSessionId: replyKey,

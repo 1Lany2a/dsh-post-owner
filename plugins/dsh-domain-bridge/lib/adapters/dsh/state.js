@@ -57,6 +57,8 @@ import { resolveSystemRoot } from './bootstrap.js'
 import { loadDomainStates } from '../../core/session-records.js'
 import { readBook, terminatedPosts, postState } from '../../core/posts.js'
 import { resolveProject } from '../../core/project-resolver.js'
+// A+C（2026-11-12）：骨架位置（项目根 + PROJECT.md 在哪、怎么来的）的唯一解析入口。
+import { resolveProjectFacts } from '../../core/project-facts.js'
 import { readIdentity } from '../../core/ledger-identity.js'
 import { loadInboxes } from './messaging.js'
 import { readUiOpen } from '../../core/ui-open.js'
@@ -393,6 +395,9 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
   // —— GUI 要能看出"这个项目名是绑定给的还是目录名猜的"。
   const callerResolution = callerCwd ? resolveProject(book, callerCwd) : null
   const callerProject = callerResolution && callerResolution.ok ? callerResolution.project : null
+  // A+C（2026-11-12）：调用方那个项目的「事实」（项目根 + 骨架位置）只算一次；
+  // 项目行里同名的直接复用 —— 发现要读盘，别在同一个快照里算两遍。
+  const callerFacts = callerCwd ? resolveProjectFacts({ book, cwd: callerCwd }) : null
 
   // ── 会话行：**只有一张表**（在任表）。同一个 sessionId 持有多个岗位时合并成一条、多项目并进 `projects`。
   const bySession = new Map()
@@ -500,6 +505,16 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
           }
         : null
       const root = row.root || null
+      /* ── 骨架位置（A+C，2026-11-12，只读）─────────────────────────────────────────
+         以前这里只有 `hasProjectFile = existsSync(root/PROJECT.md)`，于是"根目录没有 PROJECT.md"
+         就等于"未接入"——真实事故里 `qidongchengxu` 的 PROJECT.md 在 `model-manager-package/`
+         子目录，岗位槽整块消失。现在：
+           · **接入与否**只看在任表（`adoption`，system 岗 / `<项目>:main`），与骨架无关；
+           · **骨架齐不齐**由 `skeleton` 这一段如实说：在哪、怎么来的（账本 / 发现 / 标准位置 / 没找到）、
+             有没有歧义。`/initialize` 会把这次用的位置记进账本，GUI 下次看到的就是 `ledger`。
+         `facts` 是**只读**的（不写账本、不建目录）—— `/state` 每秒被轮询，绝不能在这里落盘。 */
+      // `rootHint`（不是 `root`）：索引里的项目根只是宿主运行态的投影——账本里记的那条才说了算。
+      const facts = callerFacts && callerProject && callerProject === row.name ? callerFacts : resolveProjectFacts({ book, project: row.name, rootHint: root, rootHintSource: 'index', cwd: callerCwd })
       return {
         name: row.name,
         isSystem: isSystemProject,
@@ -508,11 +523,34 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
           : null,
         main,
         domains,
-        // 接入状态：这条判断和 /adopt 的 adoptStatus() 是同一个口径（有 <项目>:main 才算接入）
+        // 接入状态：**纯结构判据**——有人在账本里占着 <项目>:main 才算接入（体系项目另有 system 岗）。
+        // ⚠️ 它**不看** PROJECT.md 在不在：骨架文件能被搬走，岗位结构不会。这两件事以前被混成一件，
+        // 就是"资格整块消失"那类事故的根。
         adoption: isSystemProject ? 'system' : main ? (main.online ? 'adopted' : 'adopted-offline') : 'unregistered',
         group: groupOfRow(row, projectNames),
         root,
-        hasProjectFile: root ? existsSyncSafe(path.join(root, 'PROJECT.md')) : null,
+        // 项目根是靠哪一档拿到的：explicit / ledger / binding / cwd / none / ambiguous（说不清就不给路径）。
+        rootSource: facts.rootSource,
+        // 骨架位置（GUI 直接显示这一段，别再自己拼路径）：
+        //   source='ledger'     账本记的（最可信）
+        //   source='root'       标准位置（项目根）就有，没记账
+        //   source='discovered' 折叠深度发现所得，**还没记账、要人确认一次**
+        //   source='ambiguous'  多个候选 ⇒ 不猜（candidates 列全）
+        //   source='absent'     没找到
+        skeleton: {
+          root: facts.skeleton ? facts.skeleton.root : null,
+          projectFile: facts.skeleton ? facts.skeleton.projectFile : null,
+          projectFilePath: facts.skeleton ? facts.skeleton.paths.projectFile : null,
+          knowledgeFile: facts.skeleton ? facts.skeleton.knowledgeFile : null,
+          dirs: facts.skeleton ? facts.skeleton.dirs : null,
+          source: facts.skeletonSource,
+          ambiguous: facts.ambiguous === true,
+          needsConfirm: Boolean(facts.skeleton && facts.skeleton.needsConfirm),
+          candidates: facts.candidates,
+          note: facts.note,
+        },
+        // 只表达「**骨架文件**找没找到」（null＝项目根都没拿到，判不出来）。**不参与 adoption**。
+        hasProjectFile: facts.projectFileExists,
         sources: row.sources,
         nested: row.nested,
         current: callerProject ? callerProject === row.name : false,
@@ -650,8 +688,15 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
   const systemRoot = resolveSystemRoot(config) || null
   // 项目名**不许写死**（旧代码写死 `tixiweihu`）：只从调用方 cwd 所属项目推，推不出就 null。
   const projectlogProject = callerProject || null
-  const projectlogDir =
-    systemRoot && projectlogProject ? path.join(systemRoot, projectlogProject, 'projectlog') : null
+  // A+C（2026-11-12）：projectlog 的位置**优先听骨架**（它可能被锁在子目录里，例如骨架在
+  // `model-manager-package/`），拿不到才退回旧口径 `<体系根>/<项目名>/projectlog`。
+  // 旧口径留着是因为它覆盖"骨架还没记、项目根本来就在体系根下"这个常态，删掉等于制造死链。
+  const skeletonProjectlog = callerFacts && callerFacts.skeleton ? callerFacts.skeleton.paths.projectlogDir : null
+  const projectlogDir = skeletonProjectlog
+    ? skeletonProjectlog
+    : systemRoot && projectlogProject
+      ? path.join(systemRoot, projectlogProject, 'projectlog')
+      : null
   const records = {
     handoff: registryDir && existsSyncSafe(path.join(registryDir, 'handoff.json')) ? path.join(registryDir, 'handoff.json') : null,
     changelog:

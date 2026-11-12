@@ -26,18 +26,23 @@ import path from 'node:path'
 import { configuredSystemRoot, stateRoot } from '../../core/shared.js'
 import { readBook } from '../../core/posts.js'
 import { CWD_FALLBACK_REASONS, resolveProject } from '../../core/project-resolver.js'
+import {
+  rememberProjectFacts,
+  resolveProjectFacts,
+  systemSkeletonEntries,
+} from '../../core/project-facts.js'
 
 /** .gitignore 的标准条目（逐字照抄 init-project.ps1 的 $StandardEntries，不改一字）。 */
 export const STANDARD_GITIGNORE_ENTRIES = ['logs/', 'projectlog/', '.main-writer-flag', '*.tmp', '*.bak*']
 
-/** 体系层清单：**只检查**（spec §4），缺什么报什么，一个都不创建。 */
-export const SYSTEM_INVENTORY = [
-  { path: 'SYSTEM-OVERVIEW.md', kind: 'file', note: '三级会话协作 / 并发协议 / 防熵守则的口径唯一源' },
-  { path: 'PROJECT.md', kind: 'file', note: '体系总纲' },
-  { path: 'templates', kind: 'dir', note: '模板目录（PROJECT / KNOWLEDGE / 提案 等）' },
-  { path: '_registry', kind: 'dir', note: '体系索引 / 在任声明册落点' },
-  { path: 'tools', kind: 'dir', note: '体系工具脚本' },
-]
+/**
+ * 体系层清单：**只检查**（spec §4），缺什么报什么，一个都不创建。
+ *
+ * A+C（2026-11-12）：这张表原来硬编码在这里，与项目层清单是**两份**骨架知识。现在骨架知识的唯一住处
+ * 是 `core/project-facts.js`（`systemSkeletonEntries()`），本模块只负责把它变成回执。
+ * 导出名与条目形状不变（`{path, kind, note}`），老调用方与既有用例一个字段都不受影响。
+ */
+export const SYSTEM_INVENTORY = systemSkeletonEntries()
 
 /** 薄包装：本模块不 import shared.js 的 messageOf（避免多带一个导出），语义逐字一致。 */
 function messageOf(error) {
@@ -399,24 +404,34 @@ function templateFirstBuild(templatesDir, candidates, skeleton) {
  * 项目层清单（相对项目根；顺序＝回执三栏的排布顺序）。
  * 只复用 init-project.ps1 的清单：每个条目一份「检查＋补全」，.gitignore 因为多一步「追加缺失条目」
  * 单独走 ensureGitignore()，所以不放进这张表。
+ *
+ * A+C（2026-11-12）：**路径不再硬编码**。给了 `facts` 就按它的骨架位置算（骨架根 + 文件名/目录名），
+ * 于是"`PROJECT.md` 在 `model-manager-package/` 下"这种项目会去**那里**检查/补全，而不是在项目根
+ * 再造一份空骨架（事故正是这么来的）。不给 `facts` ⇒ 用标准位置，**与旧行为逐字一致**（老调用方不受影响）。
+ *
+ * `.gitignore` 永远在**项目根**：它是版本控制的东西，跟着仓库走，不跟着骨架走。
  */
-export function buildProjectInventory(templatesDir) {
+export function buildProjectInventory(templatesDir, facts) {
+  const skeleton = facts && facts.skeleton ? facts.skeleton : null
+  const prefix = skeleton && skeleton.root && skeleton.root !== '.' ? `${skeleton.root}/` : ''
+  const rel = (name) => `${prefix}${name}`
+  const dirs = skeleton && skeleton.dirs ? skeleton.dirs : { knowledge: 'KNOWLEDGE', proposals: '提案', projectlog: 'projectlog' }
   return [
     {
-      path: 'PROJECT.md',
+      path: rel((skeleton && skeleton.projectFile) || 'PROJECT.md'),
       kind: 'file',
       note: '主会话唯一写者的项目状态文档',
       build: templateFirstBuild(templatesDir, ['PROJECT-模板.md', 'PROJECT.md', 'PROJECT.template.md'], projectSkeleton),
     },
     {
-      path: 'KNOWLEDGE.md',
+      path: rel((skeleton && skeleton.knowledgeFile) || 'KNOWLEDGE.md'),
       kind: 'file',
       note: '项目知识总纲 / 索引',
       build: templateFirstBuild(templatesDir, ['KNOWLEDGE-模板.md', 'KNOWLEDGE.md'], knowledgeSkeleton),
     },
-    { path: 'KNOWLEDGE', kind: 'dir', note: '岗位文档目录（KNOWLEDGE-岗位文档.template.md 的落地处）' },
-    { path: '提案', kind: 'dir', note: '提案机制目录' },
-    { path: 'projectlog', kind: 'dir', note: 'AI 开发审计日志（三段式日志 + TraceID）落盘处' },
+    { path: rel(dirs.knowledge), kind: 'dir', note: '岗位文档目录（KNOWLEDGE-岗位文档.template.md 的落地处）' },
+    { path: rel(dirs.proposals), kind: 'dir', note: '提案机制目录' },
+    { path: rel(dirs.projectlog), kind: 'dir', note: 'AI 开发审计日志（三段式日志 + TraceID）落盘处' },
   ]
 }
 
@@ -577,7 +592,21 @@ function inspectSystem(systemRoot) {
 }
 
 /** 三栏回执的单一构造点：保证「已存在 / 已创建 / 需人工」与 hint 同步，格式永远一致。 */
-function receipt({ check, projectRoot, project, systemRoot, templatesDir, projectEntries, system, source, error, resolution }) {
+function receipt({
+  check,
+  projectRoot,
+  project,
+  systemRoot,
+  templatesDir,
+  projectEntries,
+  system,
+  source,
+  error,
+  resolution,
+  skeleton,
+  skeletonCandidates,
+  factsRecorded,
+}) {
   const existed = summarize(projectEntries.filter((entry) => entry.status === 'exists'))
   const created = summarize(projectEntries.filter((entry) => entry.status === 'created' || entry.status === 'appended'))
   const manual = summarize(projectEntries.filter((entry) => entry.status === 'manual' || entry.status === 'would-append'))
@@ -657,6 +686,12 @@ function receipt({ check, projectRoot, project, systemRoot, templatesDir, projec
     hint,
     // 正文段落（结构化回执之外的人话摘要）；命令层按需引用，不再往 hint 里拼。
     notes: lines,
+    // A+C（2026-11-12，只增字段）：这一轮**按哪个骨架位置**检查/补全的，以及有没有记进账本。
+    // `skeleton.source` ∈ ledger / root / discovered / ambiguous / absent —— 人一眼能看出"这是账本记的，
+    // 还是发现出来的（待确认），还是标准位置"。`factsRecorded.wrote` 说明这次有没有真的写账本。
+    skeleton: skeleton ?? null,
+    skeletonCandidates: Array.isArray(skeletonCandidates) ? skeletonCandidates : [],
+    factsRecorded: factsRecorded ?? null,
   }
 }
 
@@ -741,7 +776,43 @@ export async function runInitialize(args, exec, config = {}) {
     }
 
     const name = projectNameOf(projectRoot, config?.project)
-    const inventory = buildProjectInventory(templatesDir)
+    // A+C（2026-11-12）：骨架位置走**同一个**解析入口（`core/project-facts.js`），不再在这里硬编码。
+    // 项目根已经由上面的四档解析好了，所以作为 `root` 显式传进去（不要让它再猜一遍根）；
+    // 骨架本身仍然是"账本记的 > 受限深度发现 > 没找到"。
+    const facts = resolveProjectFacts({
+      project: config?.project,
+      root: projectRoot,
+      systemRoot,
+      stateDir: config?.stateDir,
+      discover: true,
+    })
+    // ≥2 个候选 ⇒ **绝不猜**：一个骨架文件都不写（在别人的骨架旁边再造一份，正是事故形态）。
+    if (facts.skeletonSource === 'ambiguous') {
+      const entries = buildProjectInventory(templatesDir, facts)
+        .concat([{ path: '.gitignore', kind: 'file', note: 'git 忽略清单' }])
+        .map((entry) => ({
+          ...entry,
+          status: 'manual',
+          statusNote:
+            `骨架位置有歧义（${facts.candidates.join('、')}）⇒ 不猜，一个字节都不写。` +
+            '请确认骨架在哪一处在账本里记账（rememberProjectFacts），或在标准位置建骨架。',
+        }))
+      return receipt({
+        check,
+        projectRoot,
+        project: name,
+        systemRoot,
+        templatesDir,
+        projectEntries: entries,
+        system,
+        source: 'skeleton-ambiguous',
+        error: `skeleton-ambiguous: ${facts.candidates.join('、')}`,
+        resolution: resolved,
+        skeleton: facts.skeleton ? { ...facts.skeleton, source: facts.skeletonSource } : null,
+        skeletonCandidates: facts.candidates,
+      })
+    }
+    const inventory = buildProjectInventory(templatesDir, facts)
 
     // 同名路径存在但不是目录（是个普通文件）：绝不能当「项目根已在」，更不能往里写。
     if (exists(projectRoot) && !isDirectory(projectRoot)) {
@@ -792,6 +863,33 @@ export async function runInitialize(args, exec, config = {}) {
     const plans = inventory.map((entry) => inspectEntry(projectRoot, entry, { check, at, name }))
     plans.push(ensureGitignore(projectRoot, { check, at }))
 
+    // ── A+C（2026-11-12）：「人确认一次才写账本」的那一次确认就在这里。
+    // 为什么是 `/initialize` 补全档：这是**人主动跑**、而且刚刚真的按这个位置写了骨架的动作。
+    // 反过来（只读的 `/state` 或"发现到一个候选"）**绝不**自动记账 —— 那是 C 方案的原话。
+    // 记账失败不影响本次补全结果（回执里如实带 `factsRecorded`），因为骨架已经写好了。
+    let factsRecorded = null
+    if (!check && facts.root) {
+      try {
+        factsRecorded = rememberProjectFacts(config?.stateDir, {
+          project: name,
+          root: facts.root,
+          skeleton: facts.skeleton
+            ? {
+                root: facts.skeleton.root,
+                projectFile: facts.skeleton.projectFile,
+                knowledgeFile: facts.skeleton.knowledgeFile,
+                dirs: facts.skeleton.dirs,
+              }
+            : null,
+          source: 'initialize',
+          actorSessionId: String(exec?.agent?.id ?? '').trim() || null,
+          confirmedAt: at,
+        })
+      } catch (error) {
+        factsRecorded = { ok: false, reason: 'write-failed', message: messageOf(error), wrote: false }
+      }
+    }
+
     return receipt({
       check,
       projectRoot,
@@ -802,6 +900,9 @@ export async function runInitialize(args, exec, config = {}) {
       system,
       source: 'ready',
       resolution: resolved,
+      skeleton: facts.skeleton ? { ...facts.skeleton, source: facts.skeletonSource } : null,
+      skeletonCandidates: facts.candidates,
+      factsRecorded,
     })
   } catch (error) {
     // 永不抛：任何意外都折成一条 ok:false 的三栏回执。

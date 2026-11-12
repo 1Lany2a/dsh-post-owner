@@ -35,6 +35,8 @@ import { stateRoot, isFullSessionId, isSessionIdLike, messageOf, emptyIndex, sho
 import { webOrigin } from './host-glue.js'
 import { warn } from './tools.js'
 import { buildHandoffCard, handoffTaskText } from '../../core/handoff-card.js'
+// A+C（2026-11-12）：骨架位置的唯一解析入口（交接卡 / projectlog 都按它取）。
+import { resolveProjectFacts } from '../../core/project-facts.js'
 import { broadcastLeadChange, summarizeBroadcast } from './handoff-notice.js'
 // 1.0（T16a-1 ②）：岗位交接走六步编排（prepare → card → ack → confirm → swap → broadcast）。
 import { runDomainPostHandoff } from './handoff-wiring.js'
@@ -770,9 +772,14 @@ function handoffCommand(ctx, deps) {
       const previousSessionId = sessionId
       let handoffCard
       try {
+        // A+C（2026-11-12）：卡按**骨架位置**读 PROJECT.md（它可能被锁在子目录里，例如
+        // `model-manager-package/`）；骨架没找到才退回 `<cwd>/PROJECT.md`（旧行为）。
+        const cardFacts = resolveProjectFacts({ cwd, stateDir: deps.config ? deps.config.stateDir : undefined })
         handoffCard = buildHandoffCard({
           stateDir: deps.config ? deps.config.stateDir : undefined,
           cwd,
+          projectFile: cardFacts.skeleton && cardFacts.skeleton.paths.projectFile ? cardFacts.skeleton.paths.projectFile : undefined,
+          skeleton: cardFacts.skeleton || null,
           key,
           layer,
           previousSessionId,
