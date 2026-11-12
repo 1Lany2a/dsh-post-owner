@@ -155,6 +155,28 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完�
 | `/retire` | 结束本会话任职：交出它那个岗位 + 写退役判据 |
 | `/deretire` | 主会话专用：代指定会话退役 |
 
+### 「对体系」的动作 = 人直接操作（2026-11-12）
+
+界面上开岗 / 终结空岗 / 建会话并认领 / 认领这四件事，**是用户本人在操作**，不借任何会话的身份。
+实现上用了一个保留的操作者 id `human:gui`（`lib/core/posts.js` 的 `HUMAN_ACTOR_ID`），
+`/run` 用 `actorKind:'human'` 声明"这一次是人在点"，人的权限来自 `authorityOf()` 里**唯一一条**
+不从账本推导出来的豁免（按 `system` 全通，另带 `human:true` 供收紧）。
+
+为什么必须这么改：以前这四件事拿卡片的 `callerSid` 当代操作人 ⇒ **空体系（一条在岗会话都没有）
+在界面上完全点不动**。
+
+三条边界（都做在原语层，人不是"有特权的会话"）：
+
+| 边界 | 在哪 | 为什么 |
+| --- | --- | --- |
+| 人**不能**开 `layer:'system'` 的岗 | `primitives.js` 的 `openPost` | 体系主岗是建制（顶层治理的唯一来源），不是点按钮建出来的；自举只此一次、不可撤销 |
+| 人**不能**当认领目标 | `primitives.js` 的 `claimPost` | 否则账本写下 `ownerSessionId='human:gui'` 的**僵尸岗**：没有会话能 `release` 它，也没有会话能被 `handoff` 接进 |
+| 人**不能** `/register system` / `project` | `commands.js` 的 `registerCommand` | 那两条的语义是「把岗认给自己」，而人没有"自己"这个身份 |
+
+其余保护**照旧对人生效，没有为"人"放宽任何一条**：体系主岗不可终结、有主岗位不可终结、跨项目拒绝。
+`human:gui` 只从命令层注入（工具面永远产生不了它，工具身份只认宿主注入的 `exec.agent.id`），
+**永远不会**出现在任何岗位的 `ownerSessionId` / `by` / `history[].sessionId` 里。
+
 ### 历史对照（旧笔记 / 老文档里的写法）
 
 这张表**只给翻旧账用**：看到老笔记里写着某个熟悉的说法、想知道它现在对应哪条命令时查一眼。
@@ -258,6 +280,10 @@ node bin/post-owner.mjs <status|post|claim|handoff|release|terminate|doctor|back
 - **拒绝路径零业务写盘**：确定性拒绝在 `transact()` 拿到锁**之前**返回——不写账本、不写事件流，连状态目录都不会被创建。
 - **安全日志是证据，不是主流程**：只在 `state/security.jsonl` 记三类事件（`deny` 拒绝 / `privilege` 特权动作 / `integrity` 完整性告警），且只在 state 目录**已存在**时写；`securityLog:false` 可整族关掉。写安全日志失败**不会**把一次成功的原语变成失败，也不会把一次拒绝变成异常。
 - **不硬编码凭据**：插件不读、不写、不打印任何凭据或密钥；所有路径运行期解析，包里没有本机绝对路径。
+- **本机之间没有鉴权（如实说）**：`/api/dsh-domain-bridge/*` 的写端点只做「Host 回环 + Origin/Referer 回环 + 只收 `application/json`」，缺 Origin/Referer 时放行（见 `menu.js` 的 `writeSourceOk`）。
+  这套东西挡的是**浏览器跨站**（CSRF），**不是**身份校验：同机进程能伪造任何 HTTP 头，会话 id 从 `/state`（本机就放行）就能拿到。
+  所以「对体系」动作的边界是**「本机」**这两个字——**不是"验证过的人"**。别给这些端点加一次性 token 了事：那挡不住 `curl`，只会增加复杂度。
+
 
 ## 目录结构
 
