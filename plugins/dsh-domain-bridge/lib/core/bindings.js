@@ -28,7 +28,14 @@
  *
  * 数据形状（照死，不许改字段名）：
  *   projects: {
- *     "prj-<uuid>": { projectId, name, createdAt, createdBy, aliases: [] }
+ *     "prj-<uuid>": {
+ *       projectId, name, createdAt, createdBy, aliases: [],
+ *       root?,                        // 项目根（绝对路径，规范化后小写）；没有就不写这个键
+ *       skeleton? {                   // 骨架位置（A+C 方案，2026-11-12）：不写＝"还没记 / 用标准位置"
+ *         root, projectFile, knowledgeFile, dirs: {knowledge, proposals, projectlog},
+ *         source, confirmedAt, confirmedBy
+ *       }
+ *     }
  *   },
  *   bindings: {
  *     "bnd-<uuid>": {
@@ -63,6 +70,71 @@ export const PATH_KINDS = Object.freeze(['posix', 'win32', 'unc'])
 
 export const PROJECT_ID_PREFIX = 'prj-'
 export const BINDING_ID_PREFIX = 'bnd-'
+
+/* ------------------------------------------------------- 骨架位置（A+C 方案，2026-11-12） */
+
+/**
+ * 骨架的**标准形状**（唯一一份默认值；`project-facts.js` 的发现/解析直接引用它，不另抄）。
+ *
+ * 为什么要有它：项目 `qidongchengxu` 的 `PROJECT.md` 在 `model-manager-package/` 子目录里，
+ * 根目录没有 ⇒ 旧判据（"根目录有 PROJECT.md 才算接入"）把它判成未接入，岗位槽整块消失。
+ * 骨架位置从此是**记下来的事实**，不是"按标准名在项目根拼一次"。
+ *
+ * - `root`：骨架根**相对项目根**（`'.'`＝就在项目根）。事故里那台机子记的就是 `'model-manager-package'`。
+ * - `dirs` 三项是目录型骨架的相对路径；`projectFile` / `knowledgeFile` 是文件名（相对骨架根）。
+ */
+export const SKELETON_DEFAULTS = Object.freeze({
+  root: '.',
+  projectFile: 'PROJECT.md',
+  knowledgeFile: 'KNOWLEDGE.md',
+  dirs: Object.freeze({ knowledge: 'KNOWLEDGE', proposals: '提案', projectlog: 'projectlog' }),
+})
+
+/** 归一一个**相对路径段**（骨架根 / 骨架子目录）。绝对路径与 `..` 一律拒绝（返回 ''＝用默认）。 */
+function relPathOf(value) {
+  const text = textOf(value).replace(/\\/g, '/')
+  if (!text) return ''
+  if (text.startsWith('/') || /^[a-zA-Z]:/.test(text)) return '' // 绝对路径不是"相对骨架根"
+  const segs = []
+  for (const seg of text.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') return '' // 出根了 ⇒ 别记，别让账本表达"骨架在项目根之外"
+    segs.push(seg)
+  }
+  return segs.length ? segs.join('/') : '.'
+}
+
+/** 归一文件名：只许单段（`PROJECT.md`），带分隔符的一律忽略（返回 ''）。 */
+function fileNameOf(value) {
+  const text = textOf(value).replace(/\\/g, '/')
+  if (!text || text.includes('/')) return ''
+  return text
+}
+
+/**
+ * 归一一条 `skeleton`。**永不抛**；不是对象 ⇒ `null`（＝"这条记录没有骨架信息"）。
+ *
+ * 只认的键是上面 `SKELETON_DEFAULTS` 那五个；缺的用默认值补齐，所以"只记与标准不同的部分"
+ * 也是合法写法（事故机子那种只需写 `{ root: 'model-manager-package' }`）。
+ */
+export function normalizeSkeleton(raw) {
+  if (!isPlainObject(raw)) return null
+  const dirsRaw = isPlainObject(raw.dirs) ? raw.dirs : {}
+  return {
+    root: relPathOf(raw.root) || SKELETON_DEFAULTS.root,
+    projectFile: fileNameOf(raw.projectFile) || SKELETON_DEFAULTS.projectFile,
+    knowledgeFile: fileNameOf(raw.knowledgeFile) || SKELETON_DEFAULTS.knowledgeFile,
+    dirs: {
+      knowledge: relPathOf(dirsRaw.knowledge) || SKELETON_DEFAULTS.dirs.knowledge,
+      proposals: relPathOf(dirsRaw.proposals) || SKELETON_DEFAULTS.dirs.proposals,
+      projectlog: relPathOf(dirsRaw.projectlog) || SKELETON_DEFAULTS.dirs.projectlog,
+    },
+    // 这条骨架是**怎么来的**（账本确认时的来路；发现/initialize 各一个值）。
+    source: textOf(raw.source) || 'ledger',
+    confirmedAt: textOf(raw.confirmedAt) || null,
+    confirmedBy: textOf(raw.confirmedBy) || null,
+  }
+}
 
 /* ------------------------------------------------------------------ 小工具 */
 
@@ -282,13 +354,22 @@ function normalizeProject(raw, fallbackId) {
   const projectId = idOf(raw.projectId) || idOf(fallbackId)
   const name = typeof raw.name === 'string' ? raw.name.trim() : ''
   if (!projectId || !name) return null
-  return {
+  const project = {
     projectId,
     name,
     createdAt: textOf(raw.createdAt) || null,
     createdBy: textOf(raw.createdBy) || null,
     aliases: normalizeAliases(raw.aliases),
   }
+  // ⚠️ `root` / `skeleton` 必须在这里显式搬运，否则会被**静默抹掉**：
+  // `posts.js:normalizeBook` 每次读账本、`ledger-identity.js:ensureIdentity` 每次成功写盘都会跑一遍
+  // `normalizeProjects()`，白名单外的键全部消失。两个键都是**有才写**（不写 null 默认值），
+  // 所以老账本归一后的形状逐字不变。
+  const root = normalizePath(raw.root)
+  if (root.ok) project.root = root.path
+  const skeleton = normalizeSkeleton(raw.skeleton)
+  if (skeleton) project.skeleton = skeleton
+  return project
 }
 
 /**
@@ -634,6 +715,11 @@ export function createProject(book, options) {
     createdBy: textOf(opts.createdBy) || null,
     aliases: normalizeAliases(opts.aliases),
   }
+  // 建项目时就能带上项目根 / 骨架（"记住一条事实"那一路要一次写完，别建完再补一次写盘）。
+  const root = normalizePath(opts.root)
+  if (root.ok) project.root = root.path
+  const skeleton = normalizeSkeleton(opts.skeleton)
+  if (skeleton) project.skeleton = skeleton
   const next = {
     ...src,
     projects: { ...projects, [project.projectId]: project },

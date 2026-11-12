@@ -185,7 +185,6 @@ try {
       'adapter-contract.js': 'L4 适配器契约：定义"什么算合格适配器"，为**所有**适配器服务，不是为 harness-b 开的后门',
       'events.js': 'F1 事件信封（wave1 已入 core，基线里还没有）',
       'recovery.js': 'F8 受控恢复（wave1 已入 core，基线里还没有）',
-      'bindings.js': '身份解耦（wave2 已入 core，基线里还没有）',
       'actor.js': 'ActorContext（wave2 已入 core，基线里还没有）',
       'ledger-identity.js': '账本身份段（wave6 已入 core，基线里还没有）',
       // wave9（迁移阶梯阶段 2，2026-11-07）：cwd ⇒ 项目的唯一解析入口。
@@ -193,6 +192,14 @@ try {
       // CLI 用同一套规则，harness-b 用它证明契约一致）。写在 adapters 里会导致
       // "CLI 与 harness-b 各自再实现一遍"，而那正是这次解耦要消灭的东西。
       'project-resolver.js': '阶段 2 项目解析（绑定优先/cwd 兜底/有歧义不许换尺子）：为**所有**适配器服务',
+      // A+C（2026-11-12，用户拍板）：项目根 + **骨架位置**（PROJECT.md / KNOWLEDGE.md / projectlog 在哪）
+      // 的唯一解析与记账入口。为什么它必须是内核而不是适配层：
+      //   ① 它不是 dsh 的事——CLI / harness-b 读交接卡、写骨架时问的是同一个问题"这个项目的骨架在哪"；
+      //   ② 五个调用点（/initialize 两张清单、/state、交接卡、session-factory 的早读）原来各猜一套，
+      //      猜法的分歧就是 `qidongchengxu` 被判成"未接入"、岗位槽整块消失的根因；
+      //   ③ 它只依赖 `node:fs` / `node:path` / `node:crypto` + `bindings.js` / `posts.js` / `shared.js` /
+      //      `project-resolver.js`，零宿主调用（C6 的 ctx=0 仍然逐行验）。
+      'project-facts.js': 'A+C 骨架位置记账与受限发现：为**所有**适配器服务，不是为某个宿主开的后门',
     }
     // 收口波（wave8）**应当**从 core 删掉的转发层。它们不是"丢了"，
     // 是"使命完成"——外部 import 已全部改指 adapters/dsh。
@@ -224,7 +231,12 @@ try {
     //   ① 回归通道 `REENTRY_TOOL_NAMES` / `REENTRY_COMMAND_NAMES` 放行 `claim`——退役者能自己回来；
     //   ② 删掉 `retired-self-clear` 那条**死分支**（`/resume` 在 1.0 根本不存在，留着只会误导）；
     //   ③ 三处文案改口径（旧文案让人去找已下线的 `set_domain_state`，等于指向不存在的出口）。
-    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js'])
+    // `bindings.js`（2026-11-12，A+C 骨架位置记账）：`projects` 条目多了两个**可选**键
+    // `root`（项目根）与 `skeleton`（骨架根 + 各骨架文件名/目录名），外加 `normalizeSkeleton()`。
+    // 为什么这是内核语义、不是宿主口子：项目身份与骨架位置的形状定义必须只有一份，
+    // 三个适配器读写的是同一本账（`posts.json`），形状漂了就谁也读不懂谁的账。
+    // 兼容性：两个键**有才写**，老账本归一后的键集合逐字不变；`normalizeProject` 仍然永不抛。
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true
