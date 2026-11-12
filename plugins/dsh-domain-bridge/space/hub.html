@@ -1186,20 +1186,22 @@ function vacantSlotHtml(c, s){
   const note = '岗位空着 · 还没有在任会话';
   const callerSid = c.callerSid || '';
   const key = s.domain || '';
-  const hasCaller = Boolean(callerSid);
+  /* 2026-11-12（用户口径）：这两个动作是**人对体系的操作**，不借会话身份 ⇒
+     不再因为"这张卡没有主会话"就 disabled。空体系正是它们要用起来的地方。
+     `data-sid` 保留（老属性、别的分支还在读），但已经不参与这两个动作的判定。 */
   return `<div class="slot is-vacant" data-domain="${esc(key)}" data-state="vacant">
       <div class="slot-top">
         <i class="dot" style="background:transparent;border:1px dashed var(--dash)" aria-hidden="true"></i>
         ${labHtml('岗位', s.name)}
         <span class="vacant-acts">
           <!-- 认领 / 终结改成图标按钮（2026-11-04 用户定）：照抄 .act 范式，悬浮用 data-tip 出中文功能名。
-               data-act / data-domain / data-sid / disabled 全部保留 —— 点击分发与登录条件都靠它们。 -->
+               data-act / data-domain / data-sid 全部保留 —— 点击分发靠它们。 -->
           <button type="button" class="act" data-act="claim-open" data-domain="${esc(key)}" data-sid="${esc(callerSid)}"
                   data-tip="认领岗位：选一个现有会话，或新建会话，来担任这个空岗" aria-label="认领岗位">
             <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.claim}</svg>
           </button>
           <button type="button" class="act act-danger" data-act="unpost" data-domain="${esc(key)}" data-sid="${esc(callerSid)}"
-                  data-tip="${hasCaller ? '终结岗位：永久移除这个空岗（写墓碑，移到「已终结」）' : '终结岗位：需要一个窗口已开的主会话才能终结这个空岗'}" aria-label="终结岗位"${hasCaller ? '' : ' disabled'}>
+                  data-tip="终结岗位：永久移除这个空岗（写墓碑，移到「已终结」）；由你（人）直接执行" aria-label="终结岗位">
             <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.x}</svg>
           </button>
         </span>
@@ -1271,17 +1273,17 @@ function claimPanelHtml(c, s){
         ${head}
         <div class="claim-choices">
           <button type="button" class="ff-ok" data-act="claim-mode" data-mode="existing">现有会话认领</button>
-          <button type="button" class="ff-ok" data-act="claim-mode" data-mode="new"${callerSid ? '' : ' disabled'}>新建会话认领</button>
+          <button type="button" class="ff-ok" data-act="claim-mode" data-mode="new">新建会话认领</button>
         </div>
         <div class="ff-actions">${cancel}</div>
-        <p class="ff-note">现有会话认领：挑一个**尚未担任岗位**的会话来担任这个空岗；新建会话认领：开一个新会话担任它。</p>
+        <p class="ff-note">现有会话认领：挑一个**尚未担任岗位**的会话来担任这个空岗；新建会话认领：开一个新会话担任它。两个动作都由你（人）直接执行，不借别的会话的身份。</p>
       </div>`;
   }
   if (cl.mode === 'new') {
     return `<div class="fillform claimform">
         ${head}
-        <p class="ff-note">将新建一个会话，并让它担任 <b>${esc(key)}</b>。${callerSid ? '' : '（需要该卡有主会话且窗口已开才能代建）'}</p>
-        <div class="ff-actions">${cancel}<button type="button" class="ff-ok" data-act="claim-do-new" data-domain="${esc(key)}" data-sid="${esc(callerSid)}"${callerSid ? '' : ' disabled'}>新建并认领</button></div>
+        <p class="ff-note">将新建一个会话，并让它担任 <b>${esc(key)}</b>。由你（人）直接执行。</p>
+        <div class="ff-actions">${cancel}<button type="button" class="ff-ok" data-act="claim-do-new" data-domain="${esc(key)}" data-sid="${esc(callerSid)}">新建并认领</button></div>
       </div>`;
   }
   const held = heldSessionIds();
@@ -2395,7 +2397,10 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         isSystem: Boolean(p.isSystem),
         /* 卡头槽（**唯一**）。null ⇒ 卡头退回纯标题行（见 cardHtml）；不存在 projMain。 */
         main: mainSlot,
-        /* callerSid ＝ 代操作用哪个会话的身份（空岗认领、填表表单靠它）。 */
+        /* callerSid ＝ 这张卡的主会话 id。**2026-11-12 起它不再当操作人**：
+           开岗 / 终结空岗 / 建会话认领 / 认领四个动作已经改为「人」直接执行
+           （见 invokeCommand 的 actor:'human'），它只剩一个用途 —— 渲染 `data-sid`
+           这个历史属性（老客户端 / 别的分支可能还在读）。别再拿它当"谁在操作"。 */
         callerSid: caller ? caller.sessionId : '',
         domains, tombs: tomb, unmoored,
         /* 未接入项目：连 PROJECT.md 都还没登记，给它"建岗位"没有意义 —— 卡里不画岗位槽区（见 cardHtml） */
@@ -2587,14 +2592,24 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
   /**
    * 发一条呼出请求。返回 {ok:true, reqId, name} 或 {ok:false, reason}。
    * `opts.input` 非空 ⇒ 客户端**直接执行** `/cmd <input>`（用于「直接认领」岗位名），不弹菜单。
+   *
+   * `opts.actor === 'human'`（2026-11-12 用户口径）⇒ 这条动作是**用户本人在操作**，
+   * 不借任何会话的身份：允许 sessionId 为空，并把 `actor:'human'` 一起发给客户端。
+   * 为什么必须这么改：以前四个「对体系」的动作拿卡片的 `callerSid` 当代操作人，
+   * 于是**空体系（一条在岗会话都没有）界面上四个按钮全部点不动**。
+   *
+   * ⚠️ 本文件有**四份副本**（仓库 `plugins/dsh-domain-bridge/space/`、`D:\xiangmu\space\`、
+   * `%USERPROFILE%\.dsh\dsh-domain-bridge\space\`、隔离实例 `bridge-home\space\`），
+   * `dsh-lab sync` **不镜像** `space/`。改了这一段，四份都要同步，否则界面上会出现两套行为。
    */
   function invokeCommand(cmd, key, sessionId, opts) {
     const o = opts || {};
+    const human = o.actor === 'human';
     const name = String(cmd || '').split(/\s+/)[0];
     if (!name || name.charAt(0) !== '/') return { ok: false, reason: '这不是一条斜杠命令' };
     if (!HUB_UI.has(name)) return { ok: false, reason: '「' + name + '」没有可呼出的面板' };
     if (!window.parent || window.parent === window) return { ok: false, reason: '单独打开 hub 时没有宿主窗口可以呼出面板' };
-    if (!sessionId) return { ok: false, reason: '缺少目标会话（这条动作必须指定一个会话）' };
+    if (!sessionId && !human) return { ok: false, reason: '缺少目标会话（这条动作必须指定一个会话）' };
     const reqId = newReqId();
     try {
       window.parent.postMessage({
@@ -2602,9 +2617,11 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         type: 'invoke-command',
         cmd: name,
         key: String(key || ''),
-        sessionId: String(sessionId),
+        sessionId: String(sessionId || ''),
         reqId,
         input: o.input ? String(o.input) : '',
+        /* 只在确实是「人」时才带这个字段：非人路径的消息形状**逐字不变**（老客户端不用改）。 */
+        ...(human ? { actor: 'human' } : {}),
       }, '*');
     } catch (e) {
       return { ok: false, reason: '发不出去：' + ((e && e.message) || String(e)) };
@@ -2643,6 +2660,20 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       ok ? (text || ('已呼出 ' + pend.cmd + ' 面板')) : ('没成功：' + (text || '客户端没有给出原因')));
     refreshCard(c.id);
   });
+
+  /**
+   * 岗位键：**卡片所属项目 + 岗位短名**，总是写全「项目:岗位」。
+   *
+   * 为什么必须写全（2026-11-12）：这四个动作现在以「人」的身份执行，而人**没有会话**，
+   * 命令层推不出项目（它也不许替人猜）。带会话的老路径本来就认完整写法 ⇒ 两边都通。
+   */
+  function fullPostKey(c, domain) {
+    const d = String(domain || '').trim();
+    if (!d) return '';
+    if (d.indexOf(':') > 0) return d;
+    const p = String((c && c.name) || '').trim();
+    return p ? (p + ':' + d) : d;
+  }
 
   /* 呼出 + 挂回执：成功等 ack 定稿，呼不出就如实失败（+ 复制命令方便手打） */
   function dispatch(c, cmd, key, sessionId, opts) {
@@ -2697,23 +2728,20 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     const domain = rawDomain.replace(/^.*:/, '').trim();
     if (!domain) { toastMsg('先填一个岗位名'); if (domEl) domEl.focus(); return; }
     if (!/^[^\s:/\\.]+$/.test(domain)) { toastMsg('岗位名不能带空格或 : / \\'); if (domEl) domEl.focus(); return; }
-    const fullKey = c.name + ':' + domain;
-    const callerSid = c.callerSid || '';
+    const fullKey = fullPostKey(c, domain);
     const isNew = Boolean(c.fill.isNew);
     c.fill = null;
     if (isNew) {
-      /* ＋新岗位：开空岗（/post），不指定会话；由主会话代开 */
-      if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你开岗'); return; }
-      dispatch(c, '/post', fullKey, callerSid, { input: fullKey });
+      /* ＋新岗位：开空岗（/post）。**由人直接执行**（2026-11-12 用户口径）：
+         不再要求这张卡有一个窗口已开的主会话 —— 空体系正是它要用起来的地方。 */
+      dispatch(c, '/post', fullKey, '', { input: fullKey, actor: 'human' });
       return;
     }
     const bearer = String((sidEl && sidEl.value) || '').trim();
     if (!bearer) { toastMsg('没有可承载的会话：该能力尚未就绪'); return; }
-    /* D1（2026-11-09）：找会话认领也是**代认领**——caller 必须是卡片的主会话，目标会话只当 `target=`。
-       旧写法把 bearer 当 caller 派发 `/register domain <岗位名>`，目标窗口没开时必然被
-       menu.js 的「这条会话现在没有活 Agent」拒掉。 */
-    if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你认领'); return; }
-    dispatch(c, '/register', fullKey, callerSid, { input: 'domain ' + domain + ' target=' + bearer });
+    /* D1（2026-11-09）：找会话认领是**代认领** —— 目标会话只当 `target=`。
+       2026-11-12：操作人改成「人」（不再借卡片主会话的身份）；目标会话仍是那个会话。 */
+    dispatch(c, '/register', fullKey, '', { input: 'domain ' + fullKey + ' target=' + bearer, actor: 'human' });
   }
 
   window.doAction = function (el) {
@@ -2745,35 +2773,30 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     if (act === 'claim-toggle-all') { if (c.claim) c.claim.showAll = !c.claim.showAll; refreshCard(c.id); return; }
     if (act === 'claim-cancel') { c.claim = null; refreshCard(c.id); return; }
     if (act === 'claim-do-existing') {
-      const fullKey = String(d.domain || '');
-      /* D1（2026-11-09）：认领**必须以卡片的主会话（callerSid）为 caller**，目标会话只当 `target=`。
-         旧写法把目标会话（bearer）当 caller 派发 `/register domain <岗位名>`——目标窗口没开时，
-         menu.js 的「这条会话现在没有活 Agent」直接把它拒掉（离线必失败）。现在：
-         /register domain <岗位名> target=<bearer> ⇒ 走 claim 原语的代认领，离线会话照样能接身份。 */
-      const callerSid = c.callerSid || '';
-      if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你认领'); return; }
+      const fullKey = fullPostKey(c, d.domain || '');
+      /* D1（2026-11-09）：认领是**代认领**，目标会话只当 `target=`（离线会话也能接身份）。
+         2026-11-12（用户口径）：操作人换成「人」—— 不借卡片主会话，空体系也能点。 */
       const form = el && el.closest ? el.closest('.claimform') : null;
       const sel = form ? form.querySelector('[data-claim-sid]') : null;
       const bearer = sel ? String(sel.value || '') : '';
       if (!bearer) { toastMsg('先选一个会话'); return; }
       if (heldSessionIds().has(bearer)) { toastMsg('这个会话已经认领了岗位，不能再认领'); return; }
       c.claim = null;
-      dispatch(c, '/register', fullKey, callerSid, { input: 'domain ' + String(fullKey).replace(/^.*:/, '') + ' target=' + bearer });
+      dispatch(c, '/register', fullKey, '', { input: 'domain ' + fullKey + ' target=' + bearer, actor: 'human' });
       return;
     }
     if (act === 'claim-do-new') {
-      const fullKey = String(d.domain || '');
-      const callerSid = c.callerSid || '';
-      if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能代你建会话'); return; }
+      const fullKey = fullPostKey(c, d.domain || '');
+      /* 2026-11-12：与 /post 同理 —— 由人直接执行，不再要求卡片上有主会话。 */
       c.claim = null;
-      dispatch(c, '/newpost', fullKey, callerSid, { input: fullKey });
+      dispatch(c, '/newpost', fullKey, '', { input: fullKey, actor: 'human' });
       return;
     }
     if (act === 'unpost') {
-      const callerSid = c.callerSid || '';
-      const fullKey = String(d.domain || '');
-      if (!callerSid) { toastMsg('需要一个主会话且窗口已开，才能终结这个空岗'); return; }
-      dispatch(c, '/unpost', fullKey, callerSid, { input: fullKey });
+      const fullKey = fullPostKey(c, d.domain || '');
+      /* 2026-11-12：终结空岗也是人的操作（写全「项目:岗位」——人没有 cwd，推不出项目）。
+         原语侧的保护照旧：体系主岗不可终结、有主岗位不可终结、跨项目拒绝。 */
+      dispatch(c, '/unpost', fullKey, '', { input: fullKey, actor: 'human' });
       return;
     }
 
