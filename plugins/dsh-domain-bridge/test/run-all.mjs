@@ -187,6 +187,10 @@ const ALL_SUITES = [
   'spawn.test.mjs',
   // D2：代退役后对被释放会话发一条 inject（离线如实报"没送到"、账本照常已改、拒绝路径零写盘）。
   'proxy-ops.test.mjs',
+  // ── 2026-11-12（「对体系」＝人直接操作）新增 ──
+  // 保留操作者 id `human:gui`：空体系也点得动 / 三条边界（不开 system 岗、不当认领目标、
+  // 不 register system|project）/ 白名单 / 留痕 / 老路径逐字不变。
+  'human-actor.test.mjs',
 ]
 const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
 

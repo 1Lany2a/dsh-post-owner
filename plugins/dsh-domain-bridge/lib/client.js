@@ -2920,14 +2920,23 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           const sessionId = String(data.sessionId || '')
           const key = String(data.key || '')
           const input = String(data.input || '')
+          /* 2026-11-12「对体系」＝人直接操作（用户口径）：
+             hub 显式传 actor:'human'（或这句命令本来就没有会话）⇒ 以**人**的身份执行，
+             不借任何会话。为什么"没有 sessionId 也算人"：空体系里一张卡的主会话可能根本不存在，
+             而"缺会话"正是这条能力要解决的场景；命令层只放白名单四条，非白名单会被明确拒
+             （"这条命令代表某个会话自己，人不能代它"），所以放宽这里不会让别的命令跟着松。 */
+          const actor = data.actor === 'human' || !sessionId ? 'human' : ''
 
           /* ── 直接执行：不弹菜单，跑完把真实结果回给 hub ── */
           if (input) {
-            if (!sessionId) {
+            if (!sessionId && actor !== 'human') {
               ackHub(event.source, reqId, false, '缺少目标会话')
               return
             }
-            post('run', { command: name, sessionId, key, input })
+            /* cwd **不由客户端猜**：/spawn 要的那份"项目绝对路径"由服务端按账本记的项目根解析
+               （客户端手上只有会话的 cwd，不是项目根，给了反而会把会话建到错的项目）。
+               所以这里只声明"这是人"，不附带任何"我是谁 / 我在哪"。 */
+            post('run', { command: name, sessionId, key, input, ...(actor ? { actorKind: actor } : {}) })
               .then((outcome) => {
                 const ok = !(outcome && outcome.ok === false)
                 const text = String((outcome && outcome.text) || (ok ? '已执行' : '后端没有给出原因'))

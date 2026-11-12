@@ -29,7 +29,8 @@ import { buildStateSnapshot } from './state.js'
 import { buildUiOpenPayload } from '../../core/ui-open.js'
 import { warn } from './tools.js'
 import { commandRetireGate } from '../../core/retire.js'
-import { activePosts, readBook } from '../../core/posts.js'
+import { activePosts, readBook, HUMAN_ACTOR_ID } from '../../core/posts.js'
+import { eventFromCommandCall, noteEvent } from '../../core/ledger.js'
 import { stateRoot } from '../../core/shared.js'
 
 const ROUTE_PREFIX = '/api/dsh-domain-bridge'
@@ -697,8 +698,16 @@ export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = []
 /**
  * Run ONE slash-command tail through the host executor (preferred: it logs command/run + command/done,
  * so the receipt renders as a persistent flow node) with the in-process fallback.
+ *
+ * `opts`（2026-11-12「人」操作专用，老调用点不传 ⇒ 行为逐字不变）：
+ *   · `human:true` —— **强制** in-process。理由：宿主的 `commands.execute(agent, line)` 需要
+ *     一个真 Agent，而人的 agent 只是常量壳 `{id:'human:gui'}`；把人塞给宿主执行器要么报错、
+ *     要么在宿主那边造出一个不存在的会话。
+ *   · `cwd` —— 原样放进 `invocation.cwd`。只有 `/spawn` 用得上（建会话必须有绝对工作目录），
+ *     而人没有会话 ⇒ cwd 只能由 `/run` 透传。
  */
-async function runCommandLine(ctx, definition, agent, line, rawInput, params) {
+async function runCommandLine(ctx, definition, agent, line, rawInput, params, opts) {
+  const o = opts || {}
   const commands = serviceOf(ctx, 'commands')
   /* 2026-11-11（用户要「标题也能在逐项设置里填」）：
      带结构化 `params` 时**必须**走 in-process，不能用宿主执行器。
@@ -707,7 +716,7 @@ async function runCommandLine(ctx, definition, agent, line, rawInput, params) {
      标题这种自由文本一旦进那行字符串，`title=我的 标题` 会被切成两段。
      代价：这条命令在宿主看来不是一个 flow 节点（少了 command/run 日志），
      但它照样执行、回执一样返回；比"把用户输入的标题悄悄改写掉"更能接受。 */
-  if (!params && commands && typeof commands.execute === 'function') {
+  if (!o.human && !params && commands && typeof commands.execute === 'function') {
     try {
       const execution = await commands.execute(agent, line, [], new AbortController().signal)
       if (execution && execution.result) {
@@ -729,6 +738,8 @@ async function runCommandLine(ctx, definition, agent, line, rawInput, params) {
       rawInput: String(rawInput ?? ''),
       commandId: 'menu',
       ...(params ? { params } : {}),
+      ...(o.cwd ? { cwd: String(o.cwd) } : {}),
+      ...(o.human ? { actorKind: 'human' } : {}),
     })
     return { ok: result.kind === 'success', kind: result.kind, text: result.text }
   } catch (error) {
@@ -736,10 +747,83 @@ async function runCommandLine(ctx, definition, agent, line, rawInput, params) {
   }
 }
 
+/**
+ * 人能直接执行的命令白名单（2026-11-12 用户口径）。
+ *
+ * 只列**「对体系」的四个动作**：开岗 / 终结空岗 / 建会话并认领（`spawn`，`newpost` 是它的别名）/ 认领。
+ * 其余命令（`handoff` `retire` `release` `claim` `transfer` `deretire` `initialize`）**代表某个会话自己**，
+ * 人不能代它执行 —— 那句话得由那个会话自己说，否则账本里会出现"一个不存在的会话干了这件事"。
+ */
+const HUMAN_COMMANDS = new Set(['post', 'spawn', 'newpost', 'unpost', 'register'])
+
+/**
+ * 「人」操作的一条留痕。**必须自己记**，原因是结构性的：
+ * `runCommandLine` 的 in-process 兜底是**直调 `definition.handler`**，绕过
+ * `registerCommandDefinitions` 的包装（退役闸与 `noteLedgerCommand` 都在那个包装里）——
+ * 人操作永远走 in-process ⇒ 不补这一条，界面上点出来的每一次开岗/终结/认领在事件流里都是空白。
+ *
+ * 事件形状与命令收口**同一份**（`eventFromCommandCall`），只加两个字段把"这是人点的"写死：
+ * `kind:'gui'`（界面写）与 `detail.actorKind:'human'` / `detail.actorSessionId:'human:gui'`。
+ * 记账失败只 warn，绝不改回执（与 68 的纪律一致）。
+ */
+function noteHumanCommand(stateDir, { command, input, result }) {
+  try {
+    const base = eventFromCommandCall({
+      name: command,
+      invocation: { agent: { id: HUMAN_ACTOR_ID }, rawInput: String(input || '') },
+      result,
+    })
+    noteEvent(stateDir, {
+      ...base,
+      kind: 'gui',
+      // 成功＝那次动作确实写了账本；失败一律 null（"不确定写没写"，别替它下结论）。
+      wrote: result && result.kind === 'success' ? true : null,
+      detail: {
+        ...(base && base.detail ? base.detail : {}),
+        actorKind: 'human',
+        actorSessionId: HUMAN_ACTOR_ID,
+        command: `/${command}`,
+      },
+    })
+  } catch (error) {
+    warn(`menu: 人操作留痕失败（不影响回执）：${error?.message || String(error)}`)
+  }
+}
+
 /** Execute one menu choice through the very same command definition the typed line uses. */
-export async function runMenuChoice(ctx, deps, { command, sessionId, input, params }) {
+export async function runMenuChoice(ctx, deps, { command, sessionId, input, params, actorKind, cwd }) {
   const definition = (deps.commandDefs || []).find((item) => item.name === command)
   if (!definition) return { ok: false, kind: 'error', text: `未知命令：${command}` }
+
+  /* ── 2026-11-12「人」分支：界面上点的按钮＝用户本人在操作，**不借任何会话**。
+     这里跳过三样东西，每一样都只在**白名单命令**上跳，且都有理由：
+       ① 「这条会话现在没有活 Agent」—— 人没有会话；而空体系（一条在岗会话都没有）
+          正是这条能力要服务的主场景，旧逻辑在这里把整个界面钉死；
+       ② 退役闸 —— 它问的是"这个会话退役了吗"，人没有退役状态；
+       ③ 宿主的 `commands.execute(agent, …)` —— 它要一个真 Agent（见 runCommandLine）。
+     **不跳**的是：命令层的参数解析、原语的权限判定（`authorityOf` 的唯一豁免 + 两条收紧），
+     以及留痕（下面的 noteHumanCommand，因为 in-process 绕过了命令收口）。
+     ⚠️ 这不是鉴权：边界是"本机"，不是"验证过的人"。 */
+  if (actorKind === 'human') {
+    if (!HUMAN_COMMANDS.has(command)) {
+      warn(`[human-op] 拒绝：/${command} 不在人能直接执行的名单里`)
+      return {
+        ok: false,
+        kind: 'error',
+        text:
+          `「/${command}」代表**某个会话自己**在做事（交接 / 退役 / 让岗位换人 / 初始化这类），人不能代它执行。` +
+          '人在界面上能直接做的是：开岗、终结空岗、建会话并认领、认领。',
+      }
+    }
+    const line = `/${command}${input ? ` ${input}` : ''}`
+    warn(
+      `[human-op] 入口：${line}（操作人=${HUMAN_ACTOR_ID}，sessionId=${sessionId || '(空)'}，cwd=${cwd || '(未给)'}）`,
+    )
+    const out = await runCommandLine(ctx, definition, { id: HUMAN_ACTOR_ID }, line, input, params, { human: true, cwd })
+    noteHumanCommand(deps && deps.config ? deps.config.stateDir : null, { command, input, result: out })
+    return out
+  }
+
   let agent = null
   const agentsService = serviceOf(ctx, 'agents')
   try {
@@ -1155,11 +1239,25 @@ export function registerMenuRoutes(ctx, deps) {
           const title = typeof rawParams.title === 'string' ? rawParams.title.trim() : ''
           if (title) params.title = title
         }
+        /* ── 2026-11-12「对体系」＝人直接操作（用户口径）。
+           `actorKind` **只认字面量 `'human'`**：请求体只能声明"这一次是人在点"，
+           **不能**声明"我是谁" —— 人的身份是常量 `HUMAN_ACTOR_ID`，不是任何会话 id。
+           传别的值（含任意会话 id）一律当没传，走老的"按会话执行"路径。
+
+           `cwd` 只给「人」用且只在 human 分支里透传（建会话必须有绝对工作目录，
+           而人没有会话）。不传 human 的请求带 cwd 也不生效 ⇒ 老路径行为逐字不变。
+
+           ⚠️ 本端点**仍然没有鉴权**（也不打算假装有）：Host 回环 + Origin 回环 + JSON 才收，
+           缺 Origin/Referer 时放行（writeSourceOk 的既有口径）。边界是「本机」。 */
+        const actorKind = body.actorKind === 'human' ? 'human' : ''
+        const cwd = typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd.trim() : ''
         const out = await runMenuChoice(ctx, deps, {
           command: String(body.command || ''),
           sessionId: String(body.sessionId || ''),
           input: body.input ?? '',
           ...(Object.keys(params).length ? { params } : {}),
+          ...(actorKind ? { actorKind } : {}),
+          ...(actorKind && cwd ? { cwd } : {}),
         })
         writeJson(res, 200, out)
       } catch (error) {
