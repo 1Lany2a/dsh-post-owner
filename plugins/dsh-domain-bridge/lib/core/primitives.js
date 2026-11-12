@@ -15,6 +15,13 @@
  * 纪律：
  *   · 身份只认调用方传进来的 `actorSessionId`（宿主的 `exec.agent.id`，T4 负责接线）；
  *     参数里的 `targetSessionId` / `toSessionId` 永远是**目标**，不是身份。
+ *   · 2026-11-12 起多了一个保留的操作者 id `human:gui`（＝用户在 GUI 里直接点按钮）。
+ *     它走同一条身份通道（命令层把它当 `agent.id` 注入），权限由 `posts.js` 的 `authorityOf()`
+ *     唯一那条豁免给出，**并且在这里被两条边界收紧**：
+ *       ① `openPost`：人不能开 layer:'system' 的岗（体系主岗是建制，不是按钮建的）；
+ *       ② `claimPost`：人不能当认领目标（否则写出 ownerSessionId=human:gui 的僵尸岗）。
+ *     其余既有保护（terminate 的"体系主岗不可终结"、跨项目拒绝、有主不能终结）**自动对人生效**，
+ *     没有为"人"放宽任何一条。
  *   · 拒绝路径**不写盘**：确定性拒绝在 `transact()` 拿到锁之前就返回；错误码只用 SPEC §3.4 那 11 个。
  *   · 幂等：同一个 `operationId` 再提交 ⇒ 回放上次回执（`transact()` 负责），不是重新执行。
  *   · 一条原语 = 一个事务；通知 / 建会话 / 广播等副作用一律在提交**之后**由上层做（T7）。
@@ -32,6 +39,7 @@ import {
   coversProject,
   findPostsByName,
   heldPostOf,
+  isHumanActor,
   layerOfName,
   postState,
   resolvePost,
@@ -114,6 +122,23 @@ export function openPost(stateDir, args = {}) {
       }
       const authority = authorityOf(book, actor)
       const layer = layerOfName(name)
+      // ── 边界①（2026-11-12）：**「人」不能开 layer:'system' 的岗**。
+      //
+      // 体系主岗是**建制**——它一存在就意味着"这个项目是体系"，是顶层治理的唯一来源。
+      // 那是"在体系里任职的人"该做的决定，不该由"这台机器上谁点了一下按钮"决定。
+      // 所以界面上能开的是普通空岗（domain 层）；体系/项目主岗要在持有相应权限的会话里开。
+      //
+      // 位置很关键：放在下面 bootstrap 判定**之前**。空账本自举也照样拒——自举是终端/主会话的活，
+      // 不是界面按钮的活（否则"点一下就自封体系主"，而自举只此一次、不可撤销）。
+      // 人不需要这条：真实体系里 system 岗早已存在。
+      if (isHumanActor(actor) && layer === 'system') {
+        return reject(
+          CODES.AUTHORITY_DENIED,
+          '「人」不能开**体系主岗**（layer:system）：它是顶层治理的建制，必须由已持体系主权限的会话来开。' +
+            '界面上能开的是普通空岗（写全「项目:岗位」即可）。',
+          { detail: { reason: 'human-cannot-post-system', layer, name } },
+        )
+      }
       // ── 裁决 J-bootstrap（2026-11-02 用户拍板 A 案）：**空账本允许开第一个 system 岗**。
       // 为什么需要：常规规则要求"开 system 岗必须先持有 system 岗"，而全新体系里**一个岗都没有**
       // ⇒ 谁都不能开第一个，1.0 全新安装直接死在这里（我们是从旧账迁移出来的，所以一直没暴露）。
@@ -261,6 +286,25 @@ export function claimPost(stateDir, args = {}) {
   }
   if (!target) {
     return { ...reject(CODES.AUTHORITY_DENIED, '目标会话为空，拒绝认领', { detail: { reason: 'invalid-args' } }), operationId, wrote: false, zeroWrite: true }
+  }
+  // ── 边界②（2026-11-12）：**「人」不能当认领目标**。
+  //
+  // `target` 缺省等于 `actor`，而「人」不是账本里的会话。放过去就会写出
+  // `ownerSessionId='human:gui'` 的**僵尸岗**：没有任何会话能 `release` 它（release 只认"自己持有"），
+  // 也没有会话能被 `handoff` 接进（目标无岗那条判据永远为假）⇒ 岗位永久卡在"有主"，
+  // 而账本里那个负责人在现实里根本不存在。所以人代认领必须**显式**给 target（认给哪个会话）。
+  if (isHumanActor(actor) && !textOf(args.targetSessionId)) {
+    return {
+      ...reject(
+        CODES.AUTHORITY_DENIED,
+        '「人」不能把岗位认领到自己名下（人不是账本里的会话）：请指定 `targetSessionId`，说明要认给哪个会话。' +
+          '（不指定就会写出 ownerSessionId=human:gui 的僵尸岗——没有会话能退役它，也没有会话能接手。）',
+        { detail: { reason: 'human-needs-target', postId: textOf(args.postId) || null } },
+      ),
+      operationId,
+      wrote: false,
+      zeroWrite: true,
+    }
   }
 
   return transact(stateDir, {

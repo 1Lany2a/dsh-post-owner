@@ -98,6 +98,33 @@ const RENAME_WAIT_MS = 10
 /** 保留名 → 层。名字即层（`<项目>:system` / `<项目>:main` 是历史口径，1.0 沿用）。 */
 export const RESERVED_NAMES = Object.freeze({ system: 'system', main: 'project' })
 
+// ---------------------------------------------------------------- 保留操作者：「人」/ GUI 前端
+
+/**
+ * 保留的操作者 id：**「人」＝GUI 前端本身，不是账本里的任何会话**（2026-11-12 用户口径）。
+ *
+ * 为什么需要一个保留 id：「对体系」的动作（开岗 / 终结空岗 / 建会话并认领 / 认领）本来是
+ * **用户在界面上点按钮**做的，但改之前这些动作借用「卡片所属会话的 id」当操作人
+ * —— 于是体系里一条活会话都没有时，界面上那四个按钮全部点不动（拿不到会话 id 就早退）。
+ * 人不是会话，这件事该在数据里说出来，而不是继续找一条会话代为署名。
+ *
+ * 三条纪律（改动它需要单独评审）：
+ *   1. 它**永远不会**出现在任何岗位的 `ownerSessionId` / `history[].sessionId` 里 ——
+ *      人没有"自己"，不能拥有岗位（见 `primitives.js` 的 `claimPost`：人当代认领目标就拒）；
+ *   2. 它只从**命令层**注入（`commands.js` 的 human 分支），工具面永远不会产生它：
+ *      工具身份只认宿主注入的 `exec.agent.id`（`identity.js` 的 `hostIdentity`）；
+ *   3. 它能做什么由 `authorityOf()` 里那**一条**豁免决定，别在别处再给它加权限。
+ *
+ * ⚠️ 这不是鉴权：本机进程之间没有身份校验，这些端点的边界是「本机」，不是"验证过的人"。
+ * 写在这里是因为下一个人一定会问"凭什么是人"——答案是"因为这台机器上的人点了按钮"。
+ */
+export const HUMAN_ACTOR_ID = 'human:gui'
+
+/** 是不是那个保留的「人」id（大小写不敏感；空值一律 false）。 */
+export function isHumanActor(id) {
+  return textOf(id).toLowerCase() === HUMAN_ACTOR_ID
+}
+
 // ---------------------------------------------------------------- 小工具
 
 function textOf(value) {
@@ -498,9 +525,27 @@ export function heldPostOf(book, sessionId) {
 
 /**
  * 权限推导（SPEC §2.5）：**由持有的岗位推导，不存独立字段**。
- * 返回 `null`（无岗＝无权限）或 `{layer, project, postId, name}`。
+ * 返回 `null`（无岗＝无权限）或 `{layer, project, postId, name, human?}`。
  */
 export function authorityOf(book, sessionId) {
+  // ── 「人」的权限：**全仓唯一一条不从账本推导出来的权限**（2026-11-12）。
+  //
+  // 为什么需要这条豁免：本模块的权限一律「由持有的岗位推导」，而「人」不持有任何岗位
+  // （它永远不可能是 `ownerSessionId`，见 `HUMAN_ACTOR_ID` 的三条纪律）。用户要的是
+  // 「对体系的操作＝用户本人直接操作，不借某个会话的身份」，所以必须有一条出口。
+  //
+  // 为什么写成 `if` 而不是查表、也不新造 `layer:'human'`：
+  //   · 写成 if —— 让人一眼看见"这里是边界"，而不是在某个表里隐形；
+  //   · 不新造 layer —— 全仓有大量 `authority.layer === 'system'` 的分支
+  //     （`coversProject` / `coversPost` / 原语里的各处 gate），加第四个枚举值会**静默**破坏它们。
+  // 语义：按 system 全通（能管任何项目、任何岗位），额外带 `human:true` 供调用方**收紧**——
+  // 收紧必须做在原语里（`openPost` 不许人开体系主岗、`claimPost` 不许人当认领目标），
+  // 因为本条豁免**不区分动作**。
+  //
+  // ⚠️ 改动这一段需要单独评审：它是这套账本里唯一一处「不是从账本推出来的权限」。
+  if (isHumanActor(sessionId)) {
+    return { layer: 'system', project: '*', postId: null, name: '__human__', human: true }
+  }
   const { post } = heldPostOf(book, sessionId)
   if (!post) return null
   return { layer: post.layer, project: post.project, postId: post.postId, name: post.name }

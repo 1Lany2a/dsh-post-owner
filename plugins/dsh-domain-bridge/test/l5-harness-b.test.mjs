@@ -236,7 +236,16 @@ try {
     // 为什么这是内核语义、不是宿主口子：项目身份与骨架位置的形状定义必须只有一份，
     // 三个适配器读写的是同一本账（`posts.json`），形状漂了就谁也读不懂谁的账。
     // 兼容性：两个键**有才写**，老账本归一后的键集合逐字不变；`normalizeProject` 仍然永不抛。
-    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js'])
+    // `posts.js`（2026-11-12，「对体系」＝人直接操作）：`authorityOf()` 多了一条**唯一**的豁免
+    // —— 保留操作者 `human:gui`（GUI 前端，不是任何会话）按 system 全通，并带 `human:true` 供收紧。
+    // 为什么这是内核语义、不是宿主口子：
+    //   ① 权限推导规则本身（"由持有的岗位推导"）是三个适配器共用的那一份，唯一的例外必须写在
+    //      它旁边才看得见；写在 adapters 里等于给 dsh 单独开一个权限后门；
+    //   ② `HUMAN_ACTOR_ID` / `isHumanActor()` 只能有**一份**定义，而原语层（core）与命令层
+    //      （adapters）都要用；放 core 是二者唯一都能 import 的位置；
+    //   ③ 它零宿主调用（C6 的 ctx=0 仍逐行验），也不放宽任何既有判据：人能被收紧的只有
+    //      `openPost` 不许开体系主岗、`claimPost` 不许当认领目标这两条（都在 `primitives.js`）。
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js', 'posts.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true
