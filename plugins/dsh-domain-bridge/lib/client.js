@@ -1880,7 +1880,6 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
       const opts = options || {}
       const post = opts.post
       const log = typeof opts.log === 'function' ? opts.log : () => {}
-
       const state = {
         open: false,
         command: '',
@@ -1892,8 +1891,9 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         /* 岗位通道：hub 按钮带过来的岗位键（`项目:岗位`）。以前只打日志、从不参与动作，
            于是所有动作都退化成会话级；现在它跟着 menu / run 一起发给后端。 */
         key: '',
-        /* 2026-11-11：二级内部的"再进一层"路径（如 /handoff 先选预设、再问要不要顺手退役）。
-           后端 `buildMenuOptions` 按它决定这一屏给什么；空数组＝第一屏。 */
+        /* 2026-11-11：二级内部的"再进一层"路径（客户端回传的字符串数组）。
+           后端 `buildMenuOptions` 按它决定这一屏给什么；空数组＝第一屏。
+           2026-11-12：交接改走面板后已**没有命令**用它；协议留着，免得以后加分屏又要重开。 */
         path: [],
         options: [],
         filter: '',
@@ -2388,6 +2388,50 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         statusEl.textContent = text
       }
 
+      /* 2026-11-12（用户）：一级目录里**声明了 `openPanel` 的行**不是一个二级菜单，而是
+         直接呼出与 `/handoff` 裸命令、hub「交接」按钮**同一个**换届面板实例（overlay.host）。
+         字段由后端 `/menu` 给（menu.js 的一级目录声明），客户端**不按命令名判断** ——
+         命令名说的是"执行什么"，"用哪种 UI 呈现"是另一件事。
+         返回 true ＝ 这一行已经被面板接管，调用方不能再把它当成 /run 的 rawInput。 */
+      function openDeclaredPanel(option) {
+        const panel = option && typeof option.openPanel === 'string' ? option.openPanel : ''
+        if (!panel) return false
+        const trace = card.dataset.trace || '-'
+        if (typeof opts.openPanel !== 'function') {
+          /* 真话：面板入口没接上（菜单宿主先于 apply 装好之类）⇒ 写原因，不装作成功。 */
+          setStatus('没呼出换届面板：这个客户端没有接上面板入口', 'err')
+          log(`[异常] trace=${trace} 呼出面板失败 panel=${panel}：客户端没有接上 openPanel 入口`)
+          return true
+        }
+        log(`[入口] trace=${trace} 呼出面板 panel=${panel} session=${state.sessionId}`)
+        let result = null
+        try {
+          result = opts.openPanel(panel, state.sessionId)
+        } catch (error) {
+          result = { ok: false, reason: error && error.message ? error.message : String(error) }
+        }
+        if (result && result.ok) {
+          /* 回执文案与 hub 那条并列（已呼出 / 覆盖层在挂 / 退回旧版网页），只是主语换成人话。 */
+          const text = result.queued
+            ? '已呼出换届面板（覆盖层正在挂载）'
+            : result.legacy
+              ? '已用旧版网页打开换届设置'
+              : '已呼出换届面板'
+          setStatus(text, 'ok')
+          state.receipt = text
+          log(`[结果] trace=${trace} ${text}`)
+          /* 面板和菜单都挂 `shell.overlay`，菜单的 backdrop 压在上面 ⇒ 让回执露一眼再收起菜单。 */
+          setTimeout(() => {
+            if (state.open) close()
+          }, 260)
+          return true
+        }
+        const why = (result && result.reason) || '面板没有给出原因'
+        setStatus(`没呼出换届面板：${why}`, 'err')
+        log(`[异常] trace=${trace} 呼出面板失败 panel=${panel}：${why}`)
+        return true
+      }
+
       async function runOption(option) {
         const id = option && option.id != null ? String(option.id) : ''
         const trace = card.dataset.trace || '-'
@@ -2513,11 +2557,15 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           const rows = filtered()
           const option = rows[Number.isFinite(index) ? index : state.active]
           if (!option || state.submitting) return
+          /* 2026-11-12：声明 openPanel 的行（一级目录的「交接」）不执行 /run，
+             直接呼出换届面板；拦在 enter 判定之前，免得被当成"进下一级"。 */
+          if (openDeclaredPanel(option)) return
           /* v1.1：一级目录里的行是**"进下一级"**，不是执行。
              `enter:true` 由后端给（它知道这行是命令入口还是真动作），前端不猜。 */
           if (option.enter === true && option.id) {
-            /* 2026-11-11：二级里也能有「进下一层」（如 /handoff 先选预设、再问要不要顺手退役）。
-               这时 `id` 不是命令名，而是**同一命令的下一屏标记**——后端会带 `path` 字段过来。 */
+            /* 2026-11-11：二级里也能有「进下一层」，这时 `id` 不是命令名，而是**同一命令的
+               下一屏标记**——后端会带 `path` 字段过来。
+               2026-11-12：交接改走面板后已没有命令用它；这段是协议的前端一半，保留。 */
             if (Array.isArray(option.path)) {
               log(`[分支] trace=${card.dataset.trace || '-'} /${state.command} 进入下一层 path=${option.path.join(',')}`)
               open(state.command, state.sessionId, state.key, { fromRoot: state.fromRoot, path: option.path })
@@ -2612,6 +2660,9 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           const option = activeOption()
           if (!option || state.submitting) return
           event.preventDefault()
+          /* 键盘这条路以前直接 runOption（＝POST /run）。openPanel 行没有命令可跑，
+             必须先在这里拦掉，否则 Enter 会把 `input=handoff` 发给 /run。 */
+          if (openDeclaredPanel(option)) return
           if (option.confirmation) renderConfirm(option)
           else void runOption(option)
         }
@@ -2717,6 +2768,11 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
               const host = createCommandMenu({
                 post,
                 log: (...args) => console.log('[domain-bridge][command-menu]', ...args),
+                /* 2026-11-12（用户）：一级目录「交接」那一行声明了 openPanel ⇒ 由菜单转呼
+                   **同一个**换届面板实例（就是 /handoff 与 hub「交接」用的 overlay.host），
+                   不再在菜单里另造一套多级 UI。未知面板名如实拒绝，不张冠李戴。 */
+                openPanel: (panel, sessionId) =>
+                  panel === 'handoff' ? openPanelOrFallback(sessionId) : { ok: false, reason: `未知面板：${panel}` },
               })
               host.mount(node)
               overlay.menu = host
