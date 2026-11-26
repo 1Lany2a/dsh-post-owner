@@ -147,6 +147,89 @@ const ok = (condition, message) => { assert.ok(condition, message); passed++ }
     fs.existsSync(path.join(repaired.body.root, 'PROJECT.md')), '同一请求补齐文件并沿用原主岗')
 }
 
+// DEF-4 契约（2026-11-26）：/hub/manage 的 handoff 接受客户端的 targetSessionId，也兼容原语名 toSessionId；
+// 两个都不给 ⇒ 在解析前回 400 INVALID_BODY（不许落到"目标会话已归档"那句误导文案），且零写盘。
+{
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-menu-handoff-contract-'))
+  const contractConfig = { stateDir, securityLog: false }
+  const first = 'session-contract0001-aaaa'
+  const second = 'session-contract0002-bbbb'
+  const admission = { peer: { principal: { kind: 'owner' } } }
+  const routes = new Map()
+  const contractCtx = {
+    get(name) {
+      if (name === 'webServer') return { register(route) { routes.set(route.path, route.handler) } }
+      if (name === 'connection') return { admit: () => admission }
+      if (name === 'agents') return { get: (id) => [first, second].includes(id) ? { id } : null }
+      return null
+    },
+  }
+  const contractPrimitives = buildPostOwnerTools(contractCtx, contractConfig)
+  registerMenuRoutes(contractCtx, { config: contractConfig, primitives: contractPrimitives })
+  const contractRoute = routes.get('/api/dsh-domain-bridge/hub/manage')
+  const book = () => readBook(stateDir).book
+
+  async function contractManage(body) {
+    const req = Object.assign(Readable.from([JSON.stringify(body)]), {
+      method: 'POST',
+      url: '/api/dsh-domain-bridge/hub/manage',
+      headers: { host: '127.0.0.1:8652', origin: 'http://127.0.0.1:8652', 'content-type': 'application/json' },
+    })
+    const res = {
+      writeHead(status) { this.status = status },
+      end(data) { this.body = JSON.parse(data) },
+    }
+    await contractRoute(req, res)
+    return res
+  }
+
+  const system = openPost(stateDir, { project: 'demo', name: 'system', note: '契约测试。', actorSessionId: 'session-system' })
+  assert.equal(system.ok, true)
+  assert.equal(claimPost(stateDir, { postId: system.postId, actorSessionId: 'session-system', expectedRevision: system.revision }).ok, true)
+  const opened = openPost(stateDir, { project: 'demo', name: 'contract', actorSessionId: 'session-system', operationId: 'seed-contract' })
+  assert.equal(opened.ok, true)
+  assert.equal(claimPost(stateDir, { postId: opened.postId, actorSessionId: first, expectedRevision: opened.revision, operationId: 'seed-contract-claim' }).ok, true)
+  const postId = opened.postId
+  const revision = () => book().posts[postId].revision
+
+  // ① 客户端真实形状：targetSessionId（client.js 发的就是它）
+  const byTarget = await contractManage({
+    action: 'handoff', postId, revision: revision(), targetSessionId: second, operationId: 'ui-owner-contract-target',
+  })
+  ok(byTarget.status === 200 && byTarget.body.ok === true && book().posts[postId].ownerSessionId === second,
+    'handoff 的客户端形状 targetSessionId 必须成功换人')
+
+  // ② 兼容原语名：toSessionId
+  const byTo = await contractManage({
+    action: 'handoff', postId, revision: revision(), toSessionId: first, operationId: 'ui-owner-contract-to',
+  })
+  ok(byTo.status === 200 && byTo.body.ok === true && book().posts[postId].ownerSessionId === first,
+    'handoff 也接受兼容字段 toSessionId')
+
+  // ③ 两个都不给：解析前就拒绝，文案不许指向"会话已归档"，账本零写
+  const beforeBytes = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const missing = await contractManage({
+    action: 'handoff', postId, revision: revision(), operationId: 'ui-owner-contract-missing',
+  })
+  ok(missing.status === 400 && missing.body.ok === false && missing.body.code === 'INVALID_BODY',
+    '缺目标会话时必须是 400 / INVALID_BODY')
+  ok(typeof missing.body.error === 'string' && missing.body.error.includes('targetSessionId') && !missing.body.error.includes('已归档'),
+    '缺字段的文案要指向 targetSessionId，不许甩给"已归档"')
+  ok(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8') === beforeBytes && book().posts[postId].ownerSessionId === first,
+    '缺字段拒绝必须零写盘、零换人')
+
+  // ④ claim 缺 targetSessionId 也必须在解析前挡住（不许再落到“目标会话已归档”那句）
+  const beforeClaimBytes = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const claimMissing = await contractManage({
+    action: 'claim', postId, revision: revision(), operationId: 'ui-owner-contract-claim-missing',
+  })
+  ok(claimMissing.status === 400 && claimMissing.body.ok === false && claimMissing.body.code === 'INVALID_BODY' &&
+    typeof claimMissing.body.error === 'string' && claimMissing.body.error.includes('targetSessionId') &&
+    claimMissing.body.error.includes('claim') && !claimMissing.body.error.includes('已归档') &&
+    fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8') === beforeClaimBytes && book().posts[postId].ownerSessionId === first,
+    'claim 缺目标会话：400/INVALID_BODY、文案指向 targetSessionId、零写盘')
+}
+
 // The health route uses the live command definitions.
 {
   const { buildCommandDefs, COMMAND_NAMES } = await import('../lib/adapters/dsh/commands.js')

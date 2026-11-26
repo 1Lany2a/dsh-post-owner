@@ -425,7 +425,7 @@ async function managePostAsOwner(ctx, deps, req, res) {
   })
   const parsed = await readBody(req)
   if (!parsed.ok) return rejectBody(res, parsed)
-  const { action, postKey, postId, revision, targetSessionId, operationId } = parsed.body || {}
+  const { action, postKey, postId, revision, targetSessionId, toSessionId, operationId } = parsed.body || {}
   const primitiveName = OWNER_POST_ACTIONS.get(action)
   const newProject = action === 'create-project'
   const systemClaim = action === 'claim-system'
@@ -505,8 +505,24 @@ async function managePostAsOwner(ctx, deps, req, res) {
       return writeJson(res, 403, { ok: false, error: '体系主岗的任职管理请使用既有的专用入口。' })
     }
     args = { postId, expectedRevision: revision, operationId }
+    /* DEF-4 契约（2026-11-26）：界面 `client.js` 发的是 `targetSessionId`；`toSessionId` 只属原语层，
+       这里是两者的唯一转换点。claim / handoff **共用**同一道判空，且都在解析**之前**挡住——
+       以前缺字段会一路走到 `resolveOwnerSessionTarget(undefined)`，回“目标会话已归档、删除或不可办理任职”，
+       把“没给字段”误导成“会话坏了”（p3 就是这样误判 DEF-4 的）。
+       claim-system / claim-new / handoff-new 在更早的分支各自返回，不经过这里。 */
+    const wantedTarget = action === 'handoff' ? (toSessionId ?? targetSessionId) : targetSessionId
+    if ((action === 'claim' || action === 'handoff') &&
+      (wantedTarget === undefined || wantedTarget === null || String(wantedTarget).trim() === '')) {
+      return writeJson(res, 400, {
+        ok: false,
+        code: 'INVALID_BODY',
+        error: action === 'handoff'
+          ? '缺少目标会话：handoff 需要 targetSessionId（接任会话 id）。'
+          : '缺少目标会话：claim 需要 targetSessionId（认领会话 id）。',
+      })
+    }
     if (action === 'claim' || action === 'handoff') {
-      const target = await resolveOwnerSessionTarget(ctx, deps, targetSessionId)
+      const target = await resolveOwnerSessionTarget(ctx, deps, wantedTarget)
       if (!target.ok) return writeJson(res, 400, { ok: false, error: target.text })
       args[action === 'claim' ? 'targetSessionId' : 'toSessionId'] = target.id
     }
