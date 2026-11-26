@@ -123,7 +123,7 @@ stateDiagram-v2
 
 在隔离候选中，宿主核验浏览器连接，授权在真实会话上下文中签发并绑定该会话。详情读取和保存先走这层校验，再按实时账本判断目标权限。页面保存携带目标段、读取时的文件与章节版本和操作标识。有权请求对目标文件串行检查版本，只更新指定段。过期则返回冲突，同号成功请求回放结果。 [桌面授权](../../plugins/dsh-domain-bridge/lib/adapters/dsh/desk-auth.js) · [分段保存](../../plugins/dsh-domain-bridge/lib/adapters/dsh/desk-save.js)
 
-隔离桌面已验证保存、冲突草稿、同号重试、换任操作号，以及会话票自然到期与重新取票。保存超时时结果待核对，可先刷新，再沿用同一操作号重试。 [岗位台实现图](../architecture-review/implementation-architecture.html#desk) · [岗位台候选验收](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)
+隔离桌面已验证保存、冲突草稿、同号重试、换任操作号，以及会话票自然到期与重新取票。保存超时时结果待核对，可先刷新，再沿用同一操作号重试。 [岗位台实现图](../architecture-review/implementation-architecture.html#desk) · [岗位台验收（V34/V35 旧基线记录，非当前验收）](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)
 
 ## 从哪里开始
 

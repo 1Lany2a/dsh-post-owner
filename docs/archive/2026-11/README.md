@@ -10,7 +10,7 @@
 ## 读之前必须知道三条
 
 1. **命令名一律过时**：`/register` `/release` `/retire` `/deretire` `/transfer` `/unpost` `/spawn` `/newpost` `/initialize` `/menu` 在 1.0 都不再注册，照做会拿到 404。现在只有 10 条命令：`/desk` `/status` `/context` `/project` `/post` `/claim` `/duty` `/handoff` `/exit` `/terminate`。
-2. **`/hub/manage` 的目标会话字段是 `targetSessionId`**，`toSessionId` 只属原语层。2026-11-26 有一轮误判（DEF-4）就是把这个字段名搞混造成的，见 `../../CodexData/.../qa-def4.md`（本机路径）。
+2. **`/hub/manage` 的目标会话字段是 `targetSessionId`**，`toSessionId` 只属原语层。2026-11-26 有一轮误判（DEF-4）就是把这个字段名搞混造成的；定论写在同批候选目录的 `qa-def4.md` 里（本机路径，仓库内不可达）。
 3. **权限口径以 `lib/core/authority.js` 为准**：按动作判定，不看调用方自称。
 
 ## 当前应该在读什么
