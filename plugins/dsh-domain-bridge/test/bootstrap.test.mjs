@@ -73,7 +73,10 @@ function assertLossless(value, label) {
   eq(fs.readdirSync(projectRoot), before, 'check 档绝不能在项目根建任何东西')
   eq(readdirRecursive(projectRoot), [], 'check 档后项目根必须还是空的（连子目录都不许有）')
   eq(out.created.length, 0, 'check 档的 created 栏必须为空')
-  eq(out.wouldCreate.map((entry) => entry.path).sort(), ['.gitignore', 'KNOWLEDGE', 'KNOWLEDGE.md', 'PROJECT.md', 'projectlog', '提案'].sort(), 'check 档应报告全部缺失项')
+  // B6（2026-11-16）：默认清单只剩 PROJECT.md / 提案 / .gitignore。
+  // KNOWLEDGE.md / KNOWLEDGE / projectlog 已退出默认初始化与检查（旧文件保留、可按材料权限读取），
+  // 所以这里**必须**不再出现——它们再回来就意味着"新项目又被要求先建知识库和审计目录"。
+  eq(out.wouldCreate.map((entry) => entry.path).sort(), ['.gitignore', 'PROJECT.md', '提案'].sort(), 'check 档应报告默认清单的全部缺失项（知识库与 projectlog 不在此列）')
   eq(out.manual.length, 0, '缺失项不是「需人工」，只是「待创建」')
   ok(typeof out.hint === 'string' && out.hint.includes('只读'), 'check 档 hint 应说清本次只读')
   assertLossless(out, 'c1')
@@ -95,11 +98,14 @@ function assertLossless(value, label) {
   eq(out.changed, true, '补全档建了东西 ⇒ changed:true')
   eq(out.project, 'misas', '项目名 = 项目根目录名（小写）')
   eq(out.existed.length, 0, '全新项目里没有「已存在」项')
-  eq(out.created.length, 6, '应建 6 项（PROJECT.md / KNOWLEDGE.md / KNOWLEDGE / 提案 / projectlog / .gitignore）')
-  for (const dir of ['KNOWLEDGE', '提案', 'projectlog']) {
+  eq(out.created.length, 3, '应建 3 项（PROJECT.md / 提案 / .gitignore）——知识库与 projectlog 已退出默认清单')
+  for (const dir of ['提案']) {
     ok(fs.statSync(path.join(projectRoot, dir)).isDirectory(), `${dir}/ 应已建成目录`)
   }
-  for (const file of ['PROJECT.md', 'KNOWLEDGE.md', '.gitignore']) {
+  for (const gone of ['KNOWLEDGE', 'KNOWLEDGE.md', 'projectlog']) {
+    eq(existsOf(path.join(projectRoot, gone)), false, `${gone} 不在默认清单里 ⇒ 补全不该创建它`)
+  }
+  for (const file of ['PROJECT.md', '.gitignore']) {
     ok(readBytes(path.join(projectRoot, file))[0] !== 0xef, `${file} 必须无 BOM`)
   }
   ok(readText(path.join(projectRoot, '.gitignore')).includes('.main-writer-flag'), '.gitignore 应含标准条目')
@@ -128,8 +134,9 @@ function assertLossless(value, label) {
 
   const out = await run({ config: { systemRoot }, args: {}, cwd: projectRoot })
 
-  eq(out.existed.map((entry) => entry.path).sort(), ['KNOWLEDGE.md', 'PROJECT.md', '.gitignore'].sort(), '已有项应进「已存在」栏')
-  eq(out.created.map((entry) => entry.path).sort(), ['KNOWLEDGE', '提案', 'projectlog'].sort(), '只建缺失的目录')
+  eq(out.existed.map((entry) => entry.path).sort(), ['PROJECT.md', '.gitignore'].sort(), '已有项应进「已存在」栏')
+  // 旧知识库文件还在项目里，但它已不是默认清单的一员 ⇒ 回执既不报「已存在」也不动它。
+  eq(out.created.map((entry) => entry.path).sort(), ['提案'].sort(), '只建默认清单里缺失的目录')
   eq(out.manual.length, 0, '无失败项')
   for (const rel of Object.keys(existing)) {
     eq(readBytes(path.join(projectRoot, rel)), before.get(rel), `${rel} 内容必须一字不改（字节级）`)
@@ -241,7 +248,7 @@ function assertLossless(value, label) {
   fs.mkdirSync(systemRoot, { recursive: true })
 
   const first = await run({ config: { systemRoot }, args: {}, cwd: projectRoot })
-  eq(first.created.length, 6, '第一次应建 6 项')
+  eq(first.created.length, 3, '第一次应建 3 项（默认清单）')
 
   const snapshot = readdirRecursive(projectRoot)
   const bytes = new Map(snapshot.map((rel) => [rel, readBytes(path.join(projectRoot, rel))]))
@@ -250,7 +257,7 @@ function assertLossless(value, label) {
 
   eq(second.created.length, 0, '第二次不应再建任何东西（幂等）')
   eq(second.changed, false, '第二次 changed 应为 false')
-  eq(second.existed.length, 6, '第二次 6 项都应报「已存在」')
+  eq(second.existed.length, 3, '第二次 3 项都应报「已存在」')
   eq(readdirRecursive(projectRoot), snapshot, '第二次不得增删任何文件')
   for (const rel of snapshot) {
     eq(readBytes(path.join(projectRoot, rel)), bytes.get(rel), `${rel} 第二次跑必须一字不改`)
@@ -297,7 +304,7 @@ function assertLossless(value, label) {
   eq(out.ok, true, '体系根缺失不该让项目层补全失败')
   eq(out.system.exists, false, 'system.exists 应为 false')
   eq(out.system.reason, 'system-root-unavailable', 'system.reason 应说明体系根不可用')
-  eq(out.created.length, 6, '体系根缺失不影响项目层补全')
+  eq(out.created.length, 3, '体系根缺失不影响项目层补全（默认清单 3 项）')
   assertLossless(out, 'c10')
   stats.cases++
 }
@@ -329,7 +336,7 @@ function assertLossless(value, label) {
 
   eq(out.ok, false, '项目根是文件 ⇒ 该失败但仍活着回话')
   eq(out.error, 'project-root-not-a-directory', 'error 应说清是「同名路径是文件、不是目录」')
-  eq(out.manual.length, 6, '6 项都应落「需人工」')
+  eq(out.manual.length, 3, '默认清单 3 项都应落「需人工」')
   for (const entry of out.manual) {
     ok(entry.statusNote.includes('不是目录'), `${entry.path} 应带上具体原因`)
   }
@@ -408,8 +415,9 @@ function assertLossless(value, label) {
   eq(viaProjectRoot.projectRoot, projectRoot, 'projectRoot 应原样落到回执里')
   ok(viaProjectRoot.created.length > 0, '只给 projectRoot 时必须真的建出文件，而不是全报需人工')
   ok(existsOf(path.join(projectRoot, 'PROJECT.md')), 'PROJECT.md 应被自动生成')
-  ok(existsOf(path.join(projectRoot, 'KNOWLEDGE.md')), 'KNOWLEDGE.md 应被自动生成')
-  ok(existsOf(path.join(projectRoot, 'projectlog')), 'projectlog 目录应被自动创建')
+  ok(existsOf(path.join(projectRoot, '提案')), '提案/ 应被自动创建')
+  eq(existsOf(path.join(projectRoot, 'KNOWLEDGE.md')), false, 'KNOWLEDGE.md 已退出默认清单 ⇒ 不该再被自动生成')
+  eq(existsOf(path.join(projectRoot, 'projectlog')), false, 'projectlog/ 已退出默认清单 ⇒ 不该再被自动创建')
   eq(viaProjectRoot.manual.length, 0, '自动生成成功时不应再报需人工')
 
   const viaCwd = await definition.execute({ cwd: projectRoot }, { agent: { id: 'session-real-shape' } })

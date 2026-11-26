@@ -229,20 +229,25 @@ kase('T5', '「现在归谁」不许由 claim 段推断（断账后 outcome 恒�
   assert.ok(!src.includes("created.claim.outcome !== 'conflict'"), '不许再出现旧判据 outcome !== \'conflict\'')
 })
 
-kase('T6', '`/handoff target=new` 必须**明确拒绝**；自动退役只挂在"建会话成功"分支里', () => {
+kase('T6', '`/handoff --to new` 是**已实现**的一条路：先判权/判版本，再建会话，只提交一次归属', () => {
   const src = fs.readFileSync(path.join(LIB, 'adapters', 'dsh', 'commands.js'), 'utf8')
-  assert.ok(src.includes('换届接线未完成'), '回执必须明说"1.0 换届接线未完成"')
-  assert.ok(src.includes('不会改身份'), '回执必须明说"本命令不会改身份"')
-  /* 2026-11-11（用户）：交接**成功即自动退役**，所以 `await deps.retireSelf(` 现在合法地
-     出现在文件里了。但它的位置必须在「建会话成功」判定之后 —— 那才叫"真换了人才退役"。
-     这条断言从"文件里不许有"改成"必须挂在成功分支里"：
-     原判据用文件位置去猜执行路径，别处新增一次调用就误报，本来就脆。 */
-  const createdOkAt = src.indexOf('created.created === true')
-  const retireAt = src.indexOf('await deps.retireSelf(')
-  assert.ok(createdOkAt !== -1, '必须能找到"建会话成功"的判定（created.created === true）')
+  /* 2026-11-16（后端第二批补办）：首批把 `--to new` 挡在外面；本轮接通，但**顺序**变成了契约：
+       ① 前置检查（权限/空岗/窗口/过期版本）在**建会话之前** —— 否则一条注定被拒的请求也会建出会话；
+       ② 建会话只走共用工厂 `defs.create`，命令层不许自己造会话；
+       ③ 提交用**创建前**读到的那段任职（版本 + 现任）复校，而不是建完重读的版本。 */
+  assert.ok(src.includes("toRaw === 'new'"), '`--to new` 必须是一条显式分支（不许落到"找不到会话"的泛化错误里）')
+  assert.ok(!src.includes('首批只支持'), '旧文案"首批只支持已有会话接任"必须消失（现在它是一条真路径）')
+  assert.ok(!src.includes('retireSelf('), '命令层不许再有"换任后自动退役"的编排（同一次 handoff 已包含前任离岗）')
+  assert.ok(!src.includes('createSession'), '命令层不许自己造会话（只许调共用工厂 defs.create）')
+  const preflightAt = src.indexOf('handoffPreflight(read.book')
+  const createAt = src.indexOf('create.execute(')
+  assert.ok(preflightAt > 0, '命令层必须有换任前置检查（handoffPreflight）')
+  assert.ok(createAt > 0, '命令层必须真的调建会话工厂')
+  assert.ok(preflightAt < createAt, '前置检查必须在建会话**之前**（拒一个请求不该留下会话副作用）')
+  assert.ok(src.includes('readCreateMemo') && src.includes('writeCreateMemo'), '同一请求只许建一次会话（creates/ 备忘必须在链路上）')
   assert.ok(
-    retireAt > createdOkAt,
-    '自动退役必须挂在 created.created === true 分支内（没换人就退役会把岗位变空）',
+    /expectedRevision: post\.revision/.test(src),
+    '提交必须用**创建前**读到的那段任职的版本复校（不许拿建完重读的版本配旧钥匙）',
   )
 })
 
@@ -411,14 +416,18 @@ kase('T11', '九条命令都是**正常入口**：回执里不再有任何「已
     assert.ok(!names.includes(gone), `/${gone} 必须真的不存在（现在还在注册表里）`)
   }
 
-  // ② 九条命令都在（没有一条被"废弃"掉）
-  const nine = ['register', 'initialize', 'handoff', 'retire', 'release', 'post', 'newpost', 'unpost', 'deretire']
-  for (const name of nine) {
-    assert.ok(names.includes(name), `/${name} 必须还在注册表里（九条命令都是正常入口）`)
+  // ② 首批六条命令都在（没有一条被"废弃"掉，也没有任何"已废弃"横幅）
+  const six = ['status', 'post', 'claim', 'handoff', 'exit', 'terminate']
+  for (const name of six) {
+    assert.ok(names.includes(name), `/${name} 必须还在注册表里（首批六条都是正常入口）`)
+  }
+  // 反向钉子：移出公开版的旧入口**不许**还在注册表里（它们在切换那边，不随包发布）。
+  for (const gone of ['register', 'initialize', 'retire', 'release', 'transfer', 'unpost', 'spawn', 'newpost', 'deretire']) {
+    assert.ok(!names.includes(gone), `旧入口 /${gone} 必须真的不在公开命令表里`)
   }
 
   // ③ 每条 handler 真跑一遍：回执与描述都不许出现废弃字样
-  for (const name of nine) {
+  for (const name of six) {
     const def = defs.find((d) => d.name === name)
     assert.ok(!String(def.description || '').includes('已废弃'), `/${name} 的描述里不许有「已废弃」`)
     assert.ok(!String(def.description || '').includes('【已废弃'), `/${name} 的描述不许带废弃前缀`)

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Script, runInNewContext } from 'node:vm'
 import { hubFileDef, hubDirOf, hubRouteDefs, registerHubRoutes, packageSpaceDir } from '../lib/adapters/dsh/hub.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-'))
@@ -201,57 +202,56 @@ const routeOf = (name) => routes.find((route) => route.path.endsWith(name === 'h
   ok(true, 'disposer 可调用且不抛')
 }
 
-// 8. `hub.html` 的**跨 <script> 作用域**：`HUB_MSG_SOURCE` 必须在「用到它的那个块」的**顶层**声明
-//
-// 2026-11-09（隔离实例实测抓到的真缺陷）：这个常量原先只声明在**第三个** `<script>` 块 IIFE 内部，
-// 而「认领面板要会话列表」那段代码在**第二个**块顶层 ⇒ 引用它抛 `ReferenceError`，
-// 又被 `try {} catch {}` 吞掉 ⇒ **`list-sessions` 这条消息从来没发出去**，界面上永远显示
-// 「会话列表还没拿到」。这条断言就是钉这个坑：只看"字符串存在"是不够的（它存在，但在别人的作用域里）。
+// The overview delegates mutations to the same host dialog as the shortcut menu.
 {
   const page = fs.readFileSync(path.join(packageSpaceDir(), 'hub.html'), 'utf8')
-  // 按 `<script>` / `</script>` 切块（不数行号，避免 off-by-one）
-  const blocks = []
-  const lower = page.toLowerCase()
-  let at = 0
-  while (true) {
-    const open = lower.indexOf('<script', at)
-    if (open < 0) break
-    const gt = page.indexOf('>', open)
-    const close = lower.indexOf('</script>', gt + 1)
-    if (close < 0) break
-    blocks.push(page.slice(gt + 1, close))
-    at = close + 9
-  }
-  ok(blocks.length >= 3, `hub.html 应至少有 3 个 script 块（实际 ${blocks.length}）`)
-
-  // 找「发送 list-sessions」的那一行，并往回找到它所在的块
-  const sender = blocks.findIndex((b) => b.includes("type: 'list-sessions'"))
-  ok(sender >= 0, '必须有一个块负责发 list-sessions（否则「现有会话认领」永远列不出人）')
-  const senderBody = blocks[sender]
-
-  // 判据：该块**自己**必须有一份 `HUB_MSG_SOURCE` 的顶层声明。
-  // 「顶层」= 行首没有缩进（块内的函数/IIFE 里的 const 一定带缩进；这里用最朴素的机械判据，
-  //  因为它比"解析 AST 再判作用域链"更不容易假绿）。
-  const topLevelDecl = /^(?:const|let|var)\s+HUB_MSG_SOURCE\s*=\s*['"]([^'"]+)['"]/m.exec(
-    senderBody
-      .split('\n')
-      .filter((line) => !/^\s/.test(line)) // 只有顶格行参与
-      .join('\n'),
-  )
-  ok(!!topLevelDecl, `发送 list-sessions 的那个块（第 ${sender + 1} 个）必须在**顶层**声明 HUB_MSG_SOURCE`)
-
-  // 所有声明处的字面量必须一致（以前没人钉 ⇒ 挪动时只改一处就会静默失效）
-  const all = blocks
-    .map((b) => /const HUB_MSG_SOURCE\s*=\s*['"]([^'"]+)['"]/.exec(b))
-    .filter(Boolean)
-    .map((m) => m[1])
-  ok(all.length >= 1, '至少要有一处 HUB_MSG_SOURCE 声明')
-  ok(all.every((v) => v === all[0]), `各处 HUB_MSG_SOURCE 字面量必须一致（实际 ${JSON.stringify(all)}）`)
-  ok(all[0] === 'dsh-domain-bridge-hub', `HUB_MSG_SOURCE 的字面量必须与 client.js 认的那个一致（实际 ${all[0]}）`)
-
-  // 反向钉子：client.js 认的就是这个值（两边任意一边改了，这条会红）
-  const client = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  ok(client.includes("data.source !== 'dsh-domain-bridge-hub'"), 'client.js 必须以 dsh-domain-bridge-hub 认来源')
+  for (const [, body] of page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new Script(body)
+  const template = page.slice(page.indexOf('const ICON ='), page.indexOf('function terminatedSlotHtml('))
+  const post = { postId: 'demo:p2', revision: 7, domain: 'demo:worker', name: 'worker', kind: '岗位' }
+  const render = (slot) => runInNewContext(template + '\npostSlotHtml({}, slot)', { slot: { ...post, ...slot } })
+  const staffed = render({ sid: 'session-123', sessionId: 'session-123', state: 'off' })
+  const vacant = render({ vacant: true, layer: 'domain' })
+  const systemVacant = render({ vacant: true, layer: 'system', main: true })
+  const actions = (markup) => [...markup.matchAll(/data-hub-action="([^"]+)"([^>]*)>/g)]
+  ok(actions(staffed).map((button) => button[1]).join(',') === 'handoff,exit', '在任卡只提供换任与退出写操作')
+  ok(actions(vacant).map((button) => button[1]).join(',') === 'claim,terminate', '空岗才提供认领与终结')
+  ok(actions(systemVacant).map((button) => button[1]).join(',') === 'claim', '空缺体系主岗不提供终结')
+  ok([...actions(staffed), ...actions(vacant)].every((button) => button[2].includes('data-post="demo:p2"') && button[2].includes('data-revision="7"')),
+    '每个岗位写入口必须携带岗位 ID 和页面版本')
+  ok([staffed, vacant].every((markup) => markup.includes('data-post-slot="demo:p2"') && markup.includes('data-hub-detail="demo:p2"')),
+    '两种状态共用同一岗位槽并提供详情')
+  ok(staffed.includes('data-open-incumbent="session-123"') && !vacant.includes('data-open-incumbent'), '仅现任 DSH 会话可以直接打开')
+  ok(page.includes('openPostAction?.({'), '总览只能把操作目标交给宿主')
+  ok(!/list-sessions|planAction|hub-action-form/.test(page), '总览不应保留旧认领或提交路径')
+  ok(page.includes('/api/dsh-domain-bridge/state'), '总览应直连只读的 /state')
+  /* 2026-11-24：详情弹窗要能按段保存，所以页面第一次有了写请求。它只许打**这一个**
+     host-owner 端点（`POST /hub/post`，JSON），不直连岗位台的受控写入口、也不自己写账本。 */
+  ok((page.match(/method:\s*'POST'/g) || []).length === 1 && page.includes("headers: { 'content-type': 'application/json' }"),
+    '页面只有一处写请求，且走 JSON')
+  ok(page.includes('fetch(POST_DETAILS_URL, {') && !page.includes('/desk/segment') && !page.includes('/desk/post'),
+    '写请求只打总览自己的详情端点，不直连岗位台入口')
+  ok((page.match(/\$\{postDetailsButton\(s\)\}/g) || []).length === 2, '现任和空岗都提供直接打开详情的入口')
+  ok(page.includes('/api/dsh-domain-bridge/hub/post') && page.includes('new URLSearchParams({ postId, revision })') &&
+    page.includes("'未找到已填写的内容'"), '总览按岗位版本直接读取详情，正文以文本渲染')
+  /* 详情弹窗的按段编辑：四段都能开编辑器；保存带回读版本与同一个操作号；冲突不关框、保存后重读。 */
+  ok(page.includes('data-pd-edit') && page.includes('data-pd-save') && page.includes('data-pd-cancel'),
+    '详情弹窗提供按段编辑入口（编辑 / 保存 / 取消）')
+  ok(page.includes('id="post-details-info"') && page.includes('function renderDetailInfo'),
+    '详情里有「更多信息」（岗位台收敛进来的状态 / 材料 / 记录）')
+  /* 2026-11-24 布局验收（用户图1–13）：右侧标题不再和子页重名；在任卡盖住凹槽；
+     新建项目与项目卡同层；已终结区在「＋」之后。 */
+  ok(page.includes('<h2 class="pane-title">协作空间</h2>') && !page.includes('>会话协作空间<'),
+    '右侧面板标题叫「协作空间」，不再与子页的「会话协作空间」重名')
+  ok(page.includes('.post-slot > .slot{margin:-2px') && page.includes('data-tip="新建项目（与项目卡同层的一张空卡）"'),
+    '在任卡盖住凹槽；新建项目是一张同层的卡')
+  ok(page.indexOf('data-hub-action="post"') < page.indexOf('tombsHtml(c)') || page.includes('const tomb = tombsHtml(c);\n  if (tomb) kids.push(tomb);'),
+    '已终结区排在「＋」之后')
+  ok(page.includes('payload.expectedFileSha = (section.base && section.base.fileSha256)') &&
+    page.includes('payload.expectedSectionSha = (section.base && section.base.sectionSha256)') &&
+    page.includes('operationId: detailEditing.opId'), '保存时带回页面读到的文件/章节摘要与同一个操作号')
+  ok(page.includes("result.code === 'VERSION_CONFLICT' || result.code === 'SECTION_CONFLICT'") &&
+    page.includes('await reloadDetail(nextRevision, null)') && page.includes('await reloadDetail(nextRevision, key)'),
+    '冲突时保留草稿并换基线，保存成功后按新版本重读')
 }
 
 console.log(`[hub] 用例 ${passed} 条全部通过`)

@@ -360,8 +360,22 @@ await kase(16, '记账拒绝路径零写盘：没项目 / 什么都没给 / stat
   const nothing = rememberProjectFacts(stateDir, { project: 'p' })
   eq(nothing.ok, false, '既没 root 也没 skeleton ⇒ 拒绝（不写空账）')
   eq(nothing.reason, 'nothing-to-remember', '原因要说清')
-  const noState = rememberProjectFacts('', { project: 'p', root: 'd:/x' })
-  eq(noState.ok, false, 'stateDir 空 ⇒ 拒绝')
+  /* 2026-11-16（真机验收抓到的）：`stateDir` 为空**不再等于"拒绝"** —— 部署配置通常不写它，
+     默认值由 `stateRoot()` 解析成 `<bridge home>/state`。旧用例断言"空 ⇒ 拒绝"，等于要求调用方
+     自己解析（`/initialize` 就没解析，于是真机上"记账"永远失败）。
+     现在断言的是新契约：空 ⇒ 按 `stateRoot()` 落到 home 下。**测试必须把 home 指到临时目录**，
+     否则会写进真实用户的 `~/.dsh`（这一轮就是这么踩到的，已备份并清理）。 */
+  const home = tmp('facts-home')
+  const prevHome = process.env.DSH_DOMAIN_BRIDGE_HOME
+  process.env.DSH_DOMAIN_BRIDGE_HOME = home
+  try {
+    const viaHome = rememberProjectFacts('', { project: 'p', root: path.join(home, 'x') })
+    eq(viaHome.ok, true, 'stateDir 空 ⇒ 按 stateRoot() 落到 <home>/state')
+    eq(fs.existsSync(path.join(home, 'state', 'posts.json')), true, '账本确实写在临时 home 下')
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_DOMAIN_BRIDGE_HOME
+    else process.env.DSH_DOMAIN_BRIDGE_HOME = prevHome
+  }
   eq(fs.existsSync(stateDir), false, '拒绝路径连状态目录都不许建')
 })
 

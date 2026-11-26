@@ -200,6 +200,29 @@ try {
       //   ③ 它只依赖 `node:fs` / `node:path` / `node:crypto` + `bindings.js` / `posts.js` / `shared.js` /
       //      `project-resolver.js`，零宿主调用（C6 的 ctx=0 仍然逐行验）。
       'project-facts.js': 'A+C 骨架位置记账与受限发现：为**所有**适配器服务，不是为某个宿主开的后门',
+      // 2026-11-15（首批，用户裁定 B2「第一版权限表」）：**按动作**判授权的唯一落地处。
+      // 为什么它必须是内核文件、而不是塞进 adapters：
+      //   ① 它回答的是"同一个主体对同一个岗位，换任可以、终结不可以"这类**业务语义**，
+      //      与"哪个宿主在调用"无关——dsh 命令面、模型工具面、本机 CLI 走的是同一张表；
+      //   ② 三个消费方（`posts.js` 的 `authorityOf` 消费侧、`primitives.js`、`tools-v2.js`）
+      //      与 `posts.js` 互相引用，只有保持**零 import** 才不绕出循环；
+      //   ③ 它零宿主调用（文件里一行 `ctx` 都没有，C6 仍然逐行验），也不放宽任何既有判据：
+      //      它只说"能不能"，空岗/有主/revision/pendingHandoff 全部仍归原语判断。
+      'authority.js': 'B2 按动作授权表（canManage/authorityLabel）：为**所有**适配器服务、零 import、零宿主调用，不是为某个宿主开的后门',
+      // 2026-11-16（B1 后端批次）：岗位正文的唯一读取路径（职责 / 项目共同目标 / progress 文件）。
+      // 为什么它必须是内核文件：
+      //   ① 它回答的是"这个岗位的正文在哪、谁能读"，与"哪个宿主在调用"无关——
+      //      `board({postId})`、`/context`、任后交付摘要走的是同一条规则，抄到 adapters 就是第三份口径；
+      //   ② 它只依赖 `node:fs` / `node:path` + `authority.js` / `bindings.js` / `project-facts.js` /
+      //      `posts.js` / `shared.js`，**零宿主调用**（C6 的 ctx=0 逐行验）；
+      //   ③ 权限判定复用 `canManage` 的 `handoff` 一格，不新增第二张权限表。
+      'post-context.js': 'B1 岗位正文读取（progress/<hex>.md + 文件头校验 + 路径围栏）：为**所有**适配器服务，零宿主调用',
+      // 2026-11-16（后端第二批补办）：新建换任的"这条请求已经建过哪条会话"备忘。
+      // 为什么它在内核、且**不是**新的权威状态：
+      //   ① 它只回答"复用它还是重建"，一个字段都不参与权限/版本/归属判定——账本仍是唯一任职来源；
+      //   ② 建会话不在账本事务里，幂等键管不到它，备忘录是"同一请求只建一次"的唯一依据；
+      //   ③ 只依赖 `node:fs` / `node:path`，零宿主调用（C6 逐行验），坏了最坏只是多建一条会话。
+      'handoff-create-memo.js': 'B4/B5 新建换任的建会话备忘（防重复建会话；不参与任何授权与归属判定）',
     }
     // 收口波（wave8）**应当**从 core 删掉的转发层。它们不是"丢了"，
     // 是"使命完成"——外部 import 已全部改指 adapters/dsh。
@@ -236,16 +259,22 @@ try {
     // 为什么这是内核语义、不是宿主口子：项目身份与骨架位置的形状定义必须只有一份，
     // 三个适配器读写的是同一本账（`posts.json`），形状漂了就谁也读不懂谁的账。
     // 兼容性：两个键**有才写**，老账本归一后的键集合逐字不变；`normalizeProject` 仍然永不抛。
-    // `posts.js`（2026-11-12，「对体系」＝人直接操作）：`authorityOf()` 多了一条**唯一**的豁免
-    // —— 保留操作者 `human:gui`（GUI 前端，不是任何会话）按 system 全通，并带 `human:true` 供收紧。
-    // 为什么这是内核语义、不是宿主口子：
+    // `posts.js`（2026-11-12 引入、2026-11-15 收窄）：「对体系」＝用户直接操作，靠的是
+    // `authorityOf()` 里那一条**唯一**不来自账本的豁免。首批把它从 `human:gui`（GUI 前端通道，
+    // **已删**）收窄成 `human:local`（只由本机 CLI `bin/post-owner.mjs` 产生），并且把
+    // "谁能做什么"搬进 `authority.js` 的按动作权限表。
+    // 为什么这仍是内核语义、不是宿主口子：
     //   ① 权限推导规则本身（"由持有的岗位推导"）是三个适配器共用的那一份，唯一的例外必须写在
     //      它旁边才看得见；写在 adapters 里等于给 dsh 单独开一个权限后门；
-    //   ② `HUMAN_ACTOR_ID` / `isHumanActor()` 只能有**一份**定义，而原语层（core）与命令层
+    //   ② `LOCAL_ACTOR_ID` / `isLocalActor()` 只能有**一份**定义，而原语层（core）与命令层
     //      （adapters）都要用；放 core 是二者唯一都能 import 的位置；
     //   ③ 它零宿主调用（C6 的 ctx=0 仍逐行验），也不放宽任何既有判据：人能被收紧的只有
     //      `openPost` 不许开体系主岗、`claimPost` 不许当认领目标这两条（都在 `primitives.js`）。
-    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js', 'posts.js'])
+    // `recovery.js`（2026-11-15 首批补修）：只改了一句**指路文案**——旧文案让人跑
+    // `post-owner doctor --reset-bootstrap`，而 `doctor` 分支只跑自检、根本不重置；
+    // 真实入口是 `post-owner reset-bootstrap --session … --confirm RESET-BOOTSTRAP`。
+    // 判据没动、逻辑没动、零宿主调用（C6 仍逐行验）——改的只是"别把人指向不存在的出口"。
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js', 'posts.js', 'recovery.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true

@@ -1,16 +1,25 @@
 /**
- * 2026-11-12「对体系」＝人直接操作：**人不借任何会话的身份**执行开岗 / 终结空岗 / 建会话认领 / 认领。
+ * 「人」这条通道**已关闭**（2026-11-15，1.0 首批用户裁定）—— 本文件从"人点得动"翻成"通道已关闭"。
  *
- * 用户原话：「对体系」的操作不是由当前会话所调用命令并执行的，而是相当于用户直接操作，是体系的前端。
- * 改之前的真实症状：这四个动作拿卡片的 `callerSid` 当代操作人，
- * 于是**空体系（一条在岗会话都没有）界面上四个按钮全部点不动** —— 拿不到会话 id 就早退。
+ * 旧语义（2026-11-12）：界面用 `actorKind:'human'` + `sessionId:''` 自称"用户本人"，
+ * 插件把它映射成保留操作者 `human:gui`，按 system 全通，于是空体系里四个按钮点得动。
+ * 用户裁定后这条通道**整条删掉**：
+ *   · `/run` 不再接受 `actorKind:'human'`（请求体里的身份＝自报，不是身份）；
+ *   · 界面直办写入口一律关闭（`MENU_WRITE_COMMANDS`）——写只从会话命令、模型工具、本机 CLI 走；
+ *   · 保留操作者 id 从 `human:gui` 收窄为 `human:local`，**只有本机 CLI**（bin/post-owner.mjs）能产生；
+ *     `authorityOf()` 只对它一个人给豁免。
  *
- * 判据纪律（沿用 1.0 那套）：**只看账本与事件流，不看回执里的词**。
- *   · 成功 ⇒ `posts.json` 里真的多了/改了那一条（ownerSessionId / terminatedAt）；
- *   · 拒绝 ⇒ **账本一个字节都不变**（尤其：绝不许出现 ownerSessionId='human:gui' 的僵尸岗）；
- *   · 留痕 ⇒ 事件流里能看出这是人干的（`sessionId='human:gui'` + `detail.actorKind='human'`）。
+ * 判据纪律（沿用旧文件）：**只看账本与文件字节，不看回执里的词**。
+ *   成功 ⇒ posts.json 真的变了；拒绝 ⇒ **一个字节都不变**（尤其：绝不许出现 ownerSessionId=human:*）。
  *
- * 用假件：假 ctx（`agents.get` 恒 null，就是"空体系"）、临时 `DSH_DOMAIN_BRIDGE_HOME`。
+ * 五条钉子（与施工卡一一对应）：
+ *   ① `authorityOf(book,'human:gui')` 必须回 null（旧 id 不再特殊）；
+ *   ② `runMenuChoice` 对写命令一律 `ok:false` 且文案含「已关闭」，且 handler 一次都没跑；
+ *   ③ 裸 `register`（无参数）映射到只读 `/status`；
+ *   ④ 带参数的 `register` 仍拒绝（不能借"映射到 status"把写动作洗白）；
+ *   ⑤ `human:local` 只能通过原语 + `localMaintenance` 恢复体系主岗（可直接调 core 原语验证）。
+ *
+ * 用假件：假 ctx（`agents.get` 恒 null ＝ 空体系）、临时 `DSH_DOMAIN_BRIDGE_HOME`。
  * **绝不碰真实 `~/.dsh/dsh-domain-bridge`**（仓硬纪律）。
  */
 import assert from 'node:assert/strict'
@@ -20,7 +29,8 @@ import path from 'node:path'
 import { buildCommandDefs } from '../lib/adapters/dsh/commands.js'
 import { buildPostOwnerTools } from '../lib/adapters/dsh/tools-v2.js'
 import { runMenuChoice, registerMenuRoutes } from '../lib/adapters/dsh/menu.js'
-import { HUMAN_ACTOR_ID, readBook } from '../lib/core/posts.js'
+import { LOCAL_ACTOR_ID, authorityOf, isLocalActor, readBook } from '../lib/core/posts.js'
+import { claimPost } from '../lib/core/primitives.js'
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-human-actor-'))
 process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(ROOT, 'home')
@@ -85,27 +95,8 @@ const postsOf = (stateDir) => Object.values(bookOf(stateDir).posts || {})
 const postById = (stateDir, postId) => (bookOf(stateDir).posts || {})[postId] || null
 const postByName = (stateDir, name) => postsOf(stateDir).find((row) => row.name === name && !row.terminatedAt) || null
 const postsBytes = (stateDir) => fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+const ledgerExists = (stateDir) => fs.existsSync(path.join(stateDir, 'ledger'))
 const textOf = (out) => String((out && out.text) || '')
-
-/** 事件流：原语事务事件与命令留痕**落在同一批文件**（`<stateDir>/ledger/YYYY-MM-DD.jsonl`）。 */
-function ledgerEvents(stateDir) {
-  const dir = path.join(stateDir, 'ledger')
-  if (!fs.existsSync(dir)) return []
-  const out = []
-  for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith('.jsonl')) continue
-    for (const line of fs.readFileSync(path.join(dir, name), 'utf8').split('\n')) {
-      const clean = line.trim()
-      if (!clean) continue
-      try {
-        out.push(JSON.parse(clean))
-      } catch {
-        /* 坏行跳过（读侧口径：一行坏了不该整天为空） */
-      }
-    }
-  }
-  return out
-}
 
 /** 假 ctx：`agents.get` 恒 null ＝ **空体系**（一条活 Agent 都没有）。 */
 function fakeCtx() {
@@ -123,286 +114,164 @@ function depsFor({ ctx, config, prims, defs = {} }) {
   return { config, defs, prims, commandDefs }
 }
 
-/** 假的 `create_domain_session`：记下每次入参，回一个确定的新会话 id。 */
-function fakeCreate(options = {}) {
-  const calls = []
-  const id = options.sessionId || 'session-human-made'
-  return {
-    calls,
-    create: {
-      async execute(args) {
-        calls.push(args)
-        if (options.throws) throw new Error(options.throws)
-        return { created: true, session: { id } }
-      },
+/** 一条「测试替身」命令定义：用来证明"handler 一次都没跑"。 */
+function spyDefs(counter) {
+  return ['status', 'post', 'claim', 'handoff', 'exit', 'terminate', 'release', 'retire', 'spawn', 'newpost', 'unpost', 'register', 'deretire', 'initialize'].map((name) => ({
+    name,
+    async handler() {
+      counter.ran += 1
+      return { kind: 'success', text: 'should-not-run' }
     },
-  }
+  }))
 }
 
-/** 一条「人在界面上点了按钮」的调用（`/run` 传的就是这三个字段）。 */
-const humanCall = (over = {}) => ({ sessionId: '', actorKind: 'human', ...over })
+/* ------------------------------------------------------------------ ① 旧 id 不再特殊 */
 
-/* ------------------------------------------------------------------ ① 空体系也点得动 */
-
-await kase('H1', '空体系（零活会话）：人可以开空岗 ⇒ ok:true，账本多一条空岗', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'post', input: 'p:docs' }))
-  assert.equal(out.ok, true, `空体系必须点得动（回执：${textOf(out).slice(0, 240)}）`)
-  const row = postByName(stateDir, 'docs')
-  assert.ok(row, '账本里必须多一条叫 docs 的岗位')
-  assert.equal(row.ownerSessionId, null, '开的是**空岗**：没有负责人')
-  assert.equal(row.layer, 'domain', '人开的是普通岗位（domain 层）')
-  assert.equal(row.createdBy, HUMAN_ACTOR_ID, `createdBy 必须记下人（实际 ${row.createdBy}）`)
-})
-
-await kase('H2', '回归钉子：同一条命令**不带** actorKind ⇒ 仍旧「没有活 Agent」被拒（老路径逐字不变）', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), { command: 'post', sessionId: 'session-gone', input: 'p:docs' })
-  assert.equal(out.ok, false, '离线会话的老路径必须仍然拒')
-  assert.match(textOf(out), /没有活 Agent/, `老文案必须还在：${textOf(out).slice(0, 200)}`)
-  assert.ok(!fs.existsSync(path.join(stateDir, 'posts.json')), '被拒时不许写账本')
-})
-
-await kase('H3', '人可以终结空岗 ⇒ ok:true，账本写 terminatedAt 且 terminatedBy=human:gui', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'unpost', input: 'p:asr' }))
-  assert.equal(out.ok, true, `人应该能终结空岗（回执：${textOf(out).slice(0, 240)}）`)
-  const row = postById(stateDir, 'p:asr')
-  assert.ok(row && row.terminatedAt, '账本必须写上 terminatedAt')
-  assert.equal(row.terminatedBy, HUMAN_ACTOR_ID, `terminatedBy 必须是人（实际 ${row.terminatedBy}）`)
-})
-
-/* ------------------------------------------------------------------ ② 边界一：人不能开 system 岗 */
-
-await kase('H4', '人不能开 layer:system 的岗 ⇒ 拒绝，reason=human-cannot-post-system，账本零写入', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  const prims = primsFor(config)
-  // **空账本**也要拒：人不能靠点一下按钮完成自举（自举只此一次、不可撤销）。
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'post', input: 'p:system', input_note: '空账本' }))
-  assert.equal(out.ok, false, '人开体系主岗必须被拒')
-  assert.match(textOf(out), /human-cannot-post-system/, `回执必须点名 reason（实际：${textOf(out).slice(0, 260)}）`)
-  assert.ok(!fs.existsSync(path.join(stateDir, 'posts.json')), '拒绝路径不许建账本（零写盘）')
-})
-
-/* ------------------------------------------------------------------ ③ 边界二：人不能当认领目标 */
-
-await kase('H5', '人认领不带 target ⇒ 拒绝，账本一个字节都不变（绝不出现 ownerSessionId=human:gui）', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
-  const before = postsBytes(stateDir)
-  const prims = primsFor(config)
-  // 裸岗位名：人没有 cwd，所以项目只能靠账本自己解析（`bookPostByKey`，不猜）。
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'register', input: 'domain asr' }))
-  assert.equal(out.ok, false, '人不能把岗位认给自己')
-  assert.match(textOf(out), /human-needs-target/, `回执必须点名 reason（实际：${textOf(out).slice(0, 300)}）`)
-  assert.equal(postsBytes(stateDir), before, '拒绝路径账本必须一个字节都不变')
-  assert.ok(
-    !postsOf(stateDir).some((row) => row.ownerSessionId === HUMAN_ACTOR_ID),
-    '账本里绝不许出现 ownerSessionId=human:gui（那是永远无人可退役的僵尸岗）',
-  )
-})
-
-await kase('H6', '人认领给指定会话 ⇒ 成功，ownerSessionId 是**目标会话**（不是人）', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
-  const prims = primsFor(config)
-  const out = await runMenuChoice(
-    ctx,
-    depsFor({ ctx, config, prims }),
-    humanCall({ command: 'register', input: 'domain p:asr target=session-offline' }),
-  )
-  assert.equal(out.ok, true, `人在界面上「认领给某个会话」必须成功（回执：${textOf(out).slice(0, 300)}）`)
-  assert.equal(postById(stateDir, 'p:asr').ownerSessionId, 'session-offline', 'ownerSessionId 必须是目标会话')
-})
-
-/* ------------------------------------------------------------------ ④ 边界三：人不能 register system/project */
-
-await kase('H7', '人不能 /register system ⇒ 拒绝，文案说清"人没有自己"', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: null }) } })
-  const before = postsBytes(stateDir)
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'register', input: 'system' }))
-  assert.equal(out.ok, false, '人不该能把自己注册成体系主')
-  assert.match(textOf(out), /没有"自己"这个身份/, `文案必须解释为什么（实际：${textOf(out).slice(0, 300)}）`)
-  assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
-})
-
-await kase('H8', '人不能 /register project ⇒ 同样拒绝（两条一起钉，别只堵一条）', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:main': { postId: 'p:main', ...postShape({ name: 'main', layer: 'project', ownerSessionId: null }) } })
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'register', input: 'project p' }))
-  assert.equal(out.ok, false, '人不该能把自己注册成项目主')
-  assert.match(textOf(out), /把岗认给自己|没有"自己"/, `文案必须解释为什么：${textOf(out).slice(0, 300)}`)
-})
-
-/* ------------------------------------------------------------------ ⑤ 白名单：别的命令人不能代 */
-
-await kase('H9', '非白名单命令（handoff / retire）+ 人 ⇒ 拒绝，且 handler 一次都没跑', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
-  const prims = primsFor(config)
-  let ran = 0
-  const spy = (name) => ({ name, async handler() { ran += 1; return { kind: 'success', text: 'should-not-run' } } })
-  const deps = depsFor({ ctx, config, prims, defs: {} })
-  // 用**替身定义**顶掉真实的 handoff/retire：判据只看"有没有被执行"，不看它内部干什么。
-  deps.commandDefs = [spy('handoff'), spy('retire')]
-  for (const command of ['handoff', 'retire']) {
-    const out = await runMenuChoice(ctx, deps, humanCall({ command, input: 'p:asr' }))
-    assert.equal(out.ok, false, `/${command} 不许被人代执行`)
-    assert.match(textOf(out), /会话自己/, `回执要说明它代表会话自己：${textOf(out).slice(0, 200)}`)
-  }
-  assert.equal(ran, 0, `非白名单命令必须一次都没跑（实际跑了 ${ran} 次）`)
-})
-
-/* ------------------------------------------------------------------ ⑥ /spawn 的 cwd 两条来源 */
-
-await kase('H10', '/spawn 拿不到 cwd（/run 没传、账本也没记项目根）⇒ 如实拒，create 一次都不调', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
-  const fake = fakeCreate()
-  const prims = primsFor(config)
-  const deps = depsFor({ ctx, config, prims, defs: { create: fake.create } })
-  const out = await runMenuChoice(ctx, deps, humanCall({ command: 'spawn', input: 'p:asr' }))
-  assert.equal(out.ok, false, '拿不到 cwd 必须拒（不许用插件自己的目录兜底）')
-  assert.equal(fake.calls.length, 0, 'cwd 拿不到时一次会话都不许建')
-  assert.match(textOf(out), /绝对路径/, `回执要说清缺的是项目绝对路径：${textOf(out).slice(0, 260)}`)
-})
-
-await kase('H11', '/spawn 走**账本里记的项目根**（生产主路径：客户端不传 cwd）⇒ 建会话 + 代认领成功', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  const projectDir = path.join(stateDir, 'proj-p')
-  fs.mkdirSync(projectDir, { recursive: true })
-  seed(
-    stateDir,
-    { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } },
-    { projects: { p: { projectId: 'p', name: 'p', root: projectDir } } },
-  )
-  const fake = fakeCreate({ sessionId: 'session-made-by-human' })
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims, defs: { create: fake.create } }), humanCall({ command: 'spawn', input: 'p:asr' }))
-  assert.equal(out.ok, true, `账本里有项目根就该建得出来（回执：${textOf(out).slice(0, 300)}）`)
-  assert.equal(fake.calls.length, 1, '必须真调一次 create_domain_session')
-  /* 比大小写不敏感的绝对路径：账本里的根经过 `normalizePath()`（Windows 上统一小写、
-     反斜杠），Windows 路径本来就大小写不敏感 ⇒ 这样比的是"是不是同一个目录"，不是字节。 */
-  assert.equal(
-    path.resolve(String(fake.calls[0].cwd || '')).toLowerCase(),
-    path.resolve(projectDir).toLowerCase(),
-    `create 收到的 cwd 必须是账本里记的项目根（实际 ${fake.calls[0].cwd}）`,
-  )
-  assert.equal(
-    postById(stateDir, 'p:asr').ownerSessionId,
-    'session-made-by-human',
-    '账本 ownerSessionId 必须等于新建会话 id（唯一成功判据）',
-  )
-})
-
-await kase('H12', '/spawn 用 /run 透传的 cwd 优先于账本 ⇒ create 收到的是它', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  const passDir = path.join(stateDir, 'passed-dir')
-  fs.mkdirSync(passDir, { recursive: true })
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
-  const fake = fakeCreate({ sessionId: 'session-via-passthrough' })
-  const prims = primsFor(config)
-  const out = await runMenuChoice(
-    ctx,
-    depsFor({ ctx, config, prims, defs: { create: fake.create } }),
-    humanCall({ command: 'spawn', input: 'p:asr', cwd: passDir }),
-  )
-  assert.equal(out.ok, true, `透传 cwd 必须能用（回执：${textOf(out).slice(0, 260)}）`)
-  assert.equal(path.resolve(String(fake.calls[0].cwd || '')), path.resolve(passDir), '① 优先于 ②')
-})
-
-/* ------------------------------------------------------------------ ⑥ 既有保护照旧对人生效 */
-
-await kase('H16', '既有保护：体系主岗**不可终结**——人对它点「终结空岗」也必须被拒', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
+await kase('H1', "authorityOf(book,'human:gui') 必须回 null；本机维护 id 是唯一的 human 豁免", async () => {
+  const { stateDir } = caseDir()
   seed(stateDir, {
-    // 空的体系主岗（负责人已 release）：这是"能终结吗"最危险的一种形态。
-    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: null }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder' }) },
+    'p:sys': { postId: 'p:sys', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-sys' }) },
+  })
+  const book = bookOf(stateDir)
+  assert.equal(authorityOf(book, 'human:gui'), null, '旧 id human:gui 不许再推出任何权限（它现在就是一个不存在的会话）')
+  assert.equal(isLocalActor('human:gui'), false, 'human:gui 不再是"本机操作者"')
+  const local = authorityOf(book, LOCAL_ACTOR_ID)
+  assert.ok(local && local.human === true, '本机维护 id 才带 human 豁免')
+  assert.equal(local.layer, 'system', '豁免按 system 全通，再交给 canManage 按动作收紧')
+  assert.equal(isLocalActor(LOCAL_ACTOR_ID), true, 'LOCAL_ACTOR_ID 被 isLocalActor 认出')
+})
+
+/* ------------------------------------------------------------------ ② 写命令一律「已关闭」 */
+
+await kase('H2', 'runMenuChoice 对写命令一律 ok:false + 文案含「已关闭」，且 handler 零次执行、账本零字节变化', async () => {
+  const { stateDir, config } = caseDir()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
+  const before = postsBytes(stateDir)
+  const counter = { ran: 0 }
+  const ctx = fakeCtx()
+  const prims = primsFor(config)
+  const deps = depsFor({ ctx, config, prims })
+  // 用替身定义顶掉真实命令：本用例只问"入口有没有被执行"，不问命令内部干什么。
+  deps.commandDefs = spyDefs(counter)
+
+  for (const command of ['post', 'claim', 'handoff', 'exit', 'terminate', 'release', 'retire', 'spawn', 'newpost', 'unpost', 'deretire', 'initialize']) {
+    const out = await runMenuChoice(ctx, deps, { command, sessionId: 'session-any', input: 'p:asr' })
+    assert.equal(out && out.ok, false, `/${command} 的界面直办必须关闭`)
+    assert.match(textOf(out), /已关闭/, `/${command} 的回执必须明写「已关闭」：${textOf(out).slice(0, 200)}`)
+  }
+  assert.equal(counter.ran, 0, `已关闭的写命令必须一次都没跑（实际跑了 ${counter.ran} 次）`)
+  assert.equal(postsBytes(stateDir), before, '拒绝路径账本必须一个字节都不变')
+  assert.equal(ledgerExists(stateDir), false, '拒绝路径不许落下命令事件（没执行就没有留痕）')
+})
+
+/* ------------------------------------------------------------------ ③ 裸 register → 只读 status */
+
+await kase('H3', '裸 register（无参数）映射到只读 /status：ok:true、零写盘、不需活 Agent', async () => {
+  const { stateDir, config } = caseDir()
+  seed(stateDir, {})
+  const before = postsBytes(stateDir)
+  const ctx = fakeCtx() // 空体系：没有活 Agent
+  const prims = primsFor(config)
+  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), { command: 'register', sessionId: 'session-viewer', input: '' })
+  assert.equal(out.ok, true, `裸 register 必须映射到只读 status 并成功（实际：${textOf(out).slice(0, 240)}）`)
+  assert.ok(!/已关闭/.test(textOf(out)), '裸 register 是只读查看，不该回「已关闭」')
+  assert.match(textOf(out), /无岗|任职/, `回执必须是一条真正的任职查询（实际：${textOf(out).slice(0, 240)}）`)
+  assert.equal(postsBytes(stateDir), before, '只读映射不许写账本')
+  assert.equal(ledgerExists(stateDir), false, '只读映射不许落事件')
+})
+
+/* ------------------------------------------------------------------ ④ 带参数 register 仍拒绝 */
+
+await kase('H4', '带参数的 register 仍是写动作 ⇒ ok:false +「已关闭」，账本零变化', async () => {
+  const { stateDir, config } = caseDir()
+  seed(stateDir, {
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) },
+    'p:sys': { postId: 'p:sys', ...postShape({ name: 'system', layer: 'system', ownerSessionId: null }) },
   })
   const before = postsBytes(stateDir)
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'unpost', input: 'p:system' }))
-  assert.equal(out.ok, false, '体系主岗不许被终结（人也不行）')
-  assert.equal(postById(stateDir, 'p:system').terminatedAt, null, '墓碑不许被写出来')
-  assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
-})
-
-await kase('H17', '既有保护：**有主岗位不可终结**——人对它点「终结空岗」必须被拒', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder' }) } })
-  const before = postsBytes(stateDir)
-  const prims = primsFor(config)
-  const out = await runMenuChoice(ctx, depsFor({ ctx, config, prims }), humanCall({ command: 'unpost', input: 'p:asr' }))
-  assert.equal(out.ok, false, '有负责人的岗位必须先让负责人交出，不许终结')
-  assert.equal(postById(stateDir, 'p:asr').terminatedAt, null, '墓碑不许被写出来')
-  assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
-})
-
-/* ------------------------------------------------------------------ ⑦ 留痕 */
-
-await kase('H13', '留痕：命令事件写 sessionId=human:gui + kind=gui + actorKind=human；原语事件写 actorSessionId=human:gui', async () => {
-  const { stateDir, config } = caseDir()
+  const counter = { ran: 0 }
   const ctx = fakeCtx()
   const prims = primsFor(config)
   const deps = depsFor({ ctx, config, prims })
-  await runMenuChoice(ctx, deps, humanCall({ command: 'post', input: 'p:trace' }))
-
-  const events = ledgerEvents(stateDir)
-  const commandEvent = events.find((row) => row && row.kind === 'gui' && row.action === 'post')
-  assert.ok(commandEvent, `命令留痕必须落盘（实际事件 ${events.length} 条）`)
-  assert.equal(commandEvent.sessionId, HUMAN_ACTOR_ID, '命令留痕的 sessionId 必须是 human:gui')
-  assert.equal(commandEvent.detail && commandEvent.detail.actorKind, 'human', "detail.actorKind 必须是 'human'")
-  assert.equal(commandEvent.detail && commandEvent.detail.actorSessionId, HUMAN_ACTOR_ID, 'detail 里也要留一份')
-  assert.equal(commandEvent.wrote, true, '成功的人操作要记 wrote:true')
-
-  const postEvent = events.find((row) => row && row.operationType === 'post' && row.actorSessionId === HUMAN_ACTOR_ID)
-  assert.ok(postEvent, '原语事务事件里必须能看出操作人是 human:gui')
-  assert.equal(postEvent.asAuthority, 'system', '人的权限按 system 全通（asAuthority 记 system）')
-  assert.equal(postEvent.result, 'ok', '原语事件结果必须是 ok')
-})
-
-await kase('H14', '账本自净：人做过开岗/终结之后，全账本没有任何一处把 human:gui 当会话写进去', async () => {
-  const { stateDir, config } = caseDir()
-  const ctx = fakeCtx()
-  const prims = primsFor(config)
-  const deps = depsFor({ ctx, config, prims })
-  await runMenuChoice(ctx, deps, humanCall({ command: 'post', input: 'p:x1' }))
-  await runMenuChoice(ctx, deps, humanCall({ command: 'unpost', input: 'p:x1' }))
-  await runMenuChoice(ctx, deps, humanCall({ command: 'register', input: 'domain p:x2 target=session-t1' }))
-  for (const row of postsOf(stateDir)) {
-    assert.notEqual(row.ownerSessionId, HUMAN_ACTOR_ID, `${row.postId} 的 ownerSessionId 不许是人`)
-    assert.notEqual(row.by, HUMAN_ACTOR_ID, `${row.postId} 的 by 不许是人`)
-    for (const step of row.history || []) {
-      assert.notEqual(step && step.sessionId, HUMAN_ACTOR_ID, `${row.postId} 的 history 里不许记人当会话`)
-    }
+  deps.commandDefs = spyDefs(counter)
+  for (const input of ['domain asr', 'domain p:asr target=session-x', 'system', 'project p', '--confirm']) {
+    const out = await runMenuChoice(ctx, deps, { command: 'register', sessionId: 'session-any', input })
+    assert.equal(out.ok, false, `register ${input} 必须被拒`)
+    assert.match(textOf(out), /已关闭/, `register ${input} 必须回「已关闭」：${textOf(out).slice(0, 200)}`)
   }
+  assert.equal(counter.ran, 0, 'handler 一次都没跑')
+  assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
+  assert.ok(!postsOf(stateDir).some((row) => /^human:/.test(String(row.ownerSessionId || ''))), '账本里绝不许出现 ownerSessionId=human:*')
 })
 
-/* ------------------------------------------------------------------ ⑧ 真跑 /run 路由（HTTP 层，用户诉求的正面用例） */
+/* ------------------------------------------------------------------ ⑤ human:local 只能靠原语 + localMaintenance 恢复体系主岗 */
 
-await kase('H15', '真跑 /run：actorKind:"human" + sessionId:"" ⇒ 200 ok:true；任意 id 冒充 human 一律不认', async () => {
+await kase('H5', 'human:local：不能当认领目标；既有空缺体系主岗只有 localMaintenance 一条恢复路径', async () => {
+  const { stateDir } = caseDir()
+  seed(stateDir, {
+    'p:sys': {
+      postId: 'p:sys',
+      ...postShape({
+        name: 'system',
+        layer: 'system',
+        project: 'p',
+        ownerSessionId: null,
+        revision: 4,
+        createdBy: 'session-founder',
+        history: [{ sessionId: 'session-old', from: null, to: 'session-old', reason: 'claim', operationId: 'op-old', at: '2026-11-02T00:00:00.000Z' }],
+      }),
+    },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) },
+  })
+
+  // 人不能把岗位认到自己名下（不指定 target 就会写出没人能退役的僵尸岗）
+  {
+    const before = postsBytes(stateDir)
+    const r = claimPost(stateDir, { postId: 'p:asr', actorSessionId: LOCAL_ACTOR_ID, operationId: 'op-h5-notarget' })
+    assert.equal(r.ok, false, 'human:local 不许把岗位认给自己')
+    assert.equal(r.detail.reason, 'human-needs-target', '理由 human-needs-target')
+    assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
+  }
+
+  // 体系主岗：缺 localMaintenance 标记 ⇒ 拒绝（这是"通道已关"的等价判据：普通调用者连标记都没有）
+  {
+    const before = postsBytes(stateDir)
+    const r = claimPost(stateDir, {
+      postId: 'p:sys',
+      targetSessionId: 'session-next-sys',
+      actorSessionId: LOCAL_ACTOR_ID,
+      expectedRevision: 4,
+      operationId: 'op-h5-noflag',
+    })
+    assert.equal(r.ok, false, '缺 localMaintenance ⇒ 拒绝')
+    assert.equal(r.code, 'AUTHORITY_DENIED', '拒绝码 AUTHORITY_DENIED')
+    assert.equal(r.detail.reason, 'local-recover-flag-required', '理由 local-recover-flag-required')
+    assert.equal(postsBytes(stateDir), before, '拒绝路径账本零变化')
+  }
+
+  // 唯一合法路径：human:local + target + localMaintenance + 预期版本
+  const recovered = claimPost(stateDir, {
+    postId: 'p:sys',
+    targetSessionId: 'session-restored',
+    actorSessionId: LOCAL_ACTOR_ID,
+    localMaintenance: true,
+    expectedRevision: 4,
+    operationId: 'op-h5-recover',
+  })
+  assert.equal(recovered.ok, true, `本机维护恢复应成功（实际：${recovered.message}）`)
+  const row = postById(stateDir, 'p:sys')
+  assert.equal(row.ownerSessionId, 'session-restored', 'owner 是目标会话（不是 human:local）')
+  assert.equal(row.by, LOCAL_ACTOR_ID, 'by 记发起者（本机维护）')
+  assert.equal(row.revision, 5, 'revision 恰好 +1')
+})
+
+/* ------------------------------------------------------------------ ⑥ HTTP 入口：actorKind:'human' 不再是身份 */
+
+await kase("H6", "真跑 /run：actorKind:'human' 不再产生身份 —— 写命令回「已关闭」、只读命令照跑、账本零写盘", async () => {
   const { stateDir, config } = caseDir()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: null }) } })
+  const before = postsBytes(stateDir)
   const ctx = fakeCtx()
   const prims = primsFor(config)
   const deps = depsFor({ ctx, config, prims })
@@ -418,15 +287,11 @@ await kase('H15', '真跑 /run：actorKind:"human" + sessionId:"" ⇒ 200 ok:tru
   }
   registerMenuRoutes(routeCtx, deps)
 
-  const makeReq = (chunks) => {
+  const makeReq = (payload) => {
     const handlers = {}
     const req = {
       method: 'POST',
-      headers: {
-        host: '127.0.0.1:2131',
-        origin: 'http://127.0.0.1:2131',
-        'content-type': 'application/json',
-      },
+      headers: { host: '127.0.0.1:2131', origin: 'http://127.0.0.1:2131', 'content-type': 'application/json' },
       url: '/api/dsh-domain-bridge/run',
       on(event, fn) {
         handlers[event] = fn
@@ -434,7 +299,7 @@ await kase('H15', '真跑 /run：actorKind:"human" + sessionId:"" ⇒ 200 ok:tru
       },
     }
     setTimeout(() => {
-      for (const chunk of chunks) handlers.data?.(Buffer.from(String(chunk), 'utf8'))
+      handlers.data?.(Buffer.from(JSON.stringify(payload), 'utf8'))
       handlers.end?.()
     }, 0)
     return req
@@ -451,21 +316,24 @@ await kase('H15', '真跑 /run：actorKind:"human" + sessionId:"" ⇒ 200 ok:tru
   }
   const post = async (payload) => {
     const res = makeRes()
-    await routes.get('/api/dsh-domain-bridge/run')(makeReq([JSON.stringify(payload)]), res)
+    await routes.get('/api/dsh-domain-bridge/run')(makeReq(payload), res)
     return { status: res.status, body: JSON.parse(res.body || '{}') }
   }
 
-  // ① 正面用例：**空体系** + 没有会话 id，人点一下就能开岗。
-  const okRes = await post({ command: 'post', actorKind: 'human', sessionId: '', input: 'p:route' })
-  assert.equal(okRes.status, 200, `HTTP 必须 200（实际 ${okRes.status}）`)
-  assert.equal(okRes.body.ok, true, `空体系必须点得动（实际回执：${String(okRes.body.text || '').slice(0, 240)}）`)
-  assert.ok(postByName(stateDir, 'route'), '账本里必须真的多出 route 这个岗')
+  // ① 旧通道：`actorKind:'human'` + 空 sessionId + 写命令 ⇒ 拒绝（不再"点一下就开岗"）
+  const closed = await post({ command: 'post', actorKind: 'human', sessionId: '', input: 'p:route' })
+  assert.equal(closed.status, 200, `HTTP 仍是 200（拒绝是业务回执，不是协议错）`)
+  assert.equal(closed.body.ok, false, '写命令必须被拒')
+  assert.match(String(closed.body.text || ''), /已关闭/, `必须回「已关闭」：${String(closed.body.text || '').slice(0, 200)}`)
+  assert.equal(postByName(stateDir, 'route'), null, '账本里不许出现 route 这个岗')
+  assert.equal(postsBytes(stateDir), before, '拒绝路径账本一个字节都不变')
 
-  // ② 反向钉子：`actorKind` 只认字面量 'human' —— 传一个会话 id 说"我是人"不算。
-  const forged = await post({ command: 'post', actorKind: 'session-abc', sessionId: '', input: 'p:forged' })
-  assert.equal(forged.body.ok, false, 'actorKind 传任意 id 必须当没传（回落到按会话执行 ⇒ 空体系拒）')
-  assert.match(String(forged.body.text || ''), /没有活 Agent/, '应当落到老路径的拒绝文案')
-  assert.ok(!postByName(stateDir, 'forged'), '被拒的那次不许写账本')
+  // ② 只读命令照跑：映射到 status 时必须给出真正的任职回答（空体系 ⇒ 无岗）
+  const read = await post({ command: 'register', actorKind: 'human', sessionId: 'session-viewer', input: '' })
+  assert.equal(read.status, 200, '只读请求 200')
+  assert.equal(read.body.ok, true, `只读请求应成功（实际：${String(read.body.text || '').slice(0, 200)}）`)
+  assert.match(String(read.body.text || ''), /无岗|任职/, '必须是真正的任职查询回执')
+  assert.equal(postsBytes(stateDir), before, '只读请求也不许写账本')
 })
 
 /* ------------------------------------------------------------------ 收尾 */

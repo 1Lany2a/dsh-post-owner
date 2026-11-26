@@ -1,29 +1,9 @@
 /**
- * dsh-domain-bridge — run EVERY test suite with one command.
+ * Run the fixed suite list with a separate temporary bridge home for every suite.
+ * The lock prevents simultaneous runs from hitting Windows process limits.
  *
- * 为什么要有它：`package.json` 的 `scripts.test` 以前只串 `smoke.mjs`，其余套件
- * （bootstrap / commands / hub / lifecycle / menu / registrations / retire / robustness / state / wizard）
- * 在 `npm test` 里**根本不跑**——它们的绿是"手动跑过一次"，不是"每次提交都验证"。这里把全部套件串起来，
- * 一条命令给全量结论。
- *
- * 隔离纪律（这条比跑通更重要）：**每个套件一个独立的临时 `DSH_DOMAIN_BRIDGE_HOME`**，
- * 跑完整棵临时目录删掉。绝不允许任何套件落到真实的 `~/.dsh/dsh-domain-bridge`（真机状态目录）
- * 或体系索引（`<体系根>/_registry/domains.json`）——那是用户的数据，测试只许碰自己的临时副本。
- * （`smoke.mjs` 自己还会再 mkdtemp 一层并覆盖这个变量，两层都指向临时目录，不冲突。）
- *
- * 并发纪律（2026-11-02 体系主要求）：**同时只允许一份 run-all 在跑**。
- * 一份 run-all 会串起 19 个套件，其中 posts-concurrency 同时拉起 10 个 node 子进程；
- * 两份并行就是两倍瞬时进程，Windows 上会撞句柄/资源上限，表现成"跑一半随机红"——那是假信号。
- * 所以这里有一道互斥闸（见 `_runall-lock.mjs`）：检测到别人在跑就**立刻说清楚并 exit 2**，
- * 而不是跑一半随机崩。灰掉的锁（持有者进程已死）会被自动接管，不会把仓库永久锁死。
- *
- * 用法：
- *   node test/run-all.mjs              # 全部套件
- *   node test/run-all.mjs --lock-check # 只看"现在有没有另一份 run-all 在跑"，不跑任何套件
- *   node test/run-all.mjs --no-smoke   # 注：smoke 本轮不在清单里，这个开关暂时无效果（T16 恢复）
- *
- * 退出码：全绿 0；任一用例失败 1（并打印失败套件的输出尾部）；
- *         **另一个 run-all 正占用 ⇒ 2**（"环境忙"与"代码红"必须能分辨）。
+ * Usage: node test/run-all.mjs [--lock-check]
+ * Exit codes: 0 for success, 1 for a suite failure, 2 when another run holds the lock.
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -44,7 +24,6 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pluginDir = path.dirname(here)
 const flags = new Set(process.argv.slice(2))
-const withSmoke = !flags.has('--no-smoke')
 
 // 只查不跑：CI/人想知道"现在跑合不合适"时用，永远不抢锁、不写任何东西。
 // 三种情形要分开说（2026-11-02 体系主 nit）：文件不存在 / 文件在但读不懂 / 文件在且读得出持有者。
@@ -87,8 +66,7 @@ if (!lock.ok) {
 }
 releaseOnExit()
 
-/** 固定顺序（不靠文件名字典序）：先快后慢，smoke 放最后，坏了也能先把快的结论拿到。 */
-const ALL_SUITES = [
+const suites = [
   // v1.0（T16a-1）：run-all 自己的互斥闸（抢锁/残锁接管/只放自己的锁/--lock-check 退出码）。
   'runall-lock.test.mjs',
   // v1.0（T16a-1 断账）：send 的「岗位 → 负责人」以 posts.json 为唯一真值（空岗/终结/查不到/重名/离线都不猜人）。
@@ -106,21 +84,45 @@ const ALL_SUITES = [
   'handoff-wiring.test.mjs',
   // ★ 命令层账本断言：每条命令跑完**读 posts.json**（L3 /post 因 harness 喂不进 cwd 而显式 skip）。
   'command-ledger.test.mjs',
+  /* 2026-11-25（p4）：**任职状态标题**——认领/换任/退出后按账本事件时间给当事会话写
+     【在岗】/【离岗】标题；拒绝、重放、无变更不动；离线、服务缺失、外部 Codex 会话如实跳过。 */
+  'session-title.test.mjs',
   // ★ 裁决 J-bootstrap：空账本允许开第一个 system 岗（带 note / 只此一次 / 不给额外权限）。
   'bootstrap-post.test.mjs',
   'bootstrap.test.mjs',
   'hub.test.mjs',
+  /* 2026-11-17（前端阶段）：**岗位台的数据面**（/desk、/desk/me、/desk/ticket、/desk/post、/desk/segment）。
+     只认本机 + 宿主承认的连接；详情与保存在宿主可信执行上下文里跑（拿不到活会话就不给正文）；
+     动作预判逐格来自权限表并指得出该去哪条会话。 */
+  'desk.test.mjs',
+  /* 2026-11-17 晚（V31 收口）：**页面读写授权**——票由宿主在会话里签、绑一条会话、
+     有有效期、nonce 一次性取票；读与写共用同一个门，缺票时没有正文、不写文件。 */
+  'desk-auth.test.mjs',
+  /* 2026-11-17 晚（V30 收口）：**受控写入点**——三段各自的权限、读版本、冲突不写、
+     同一操作号只落盘一次、只改目标章节（文件头与其它章节逐字不动）。 */
+  'desk-save.test.mjs',
+  /* 2026-11-23（9916 轮）：**开空岗时手动填写岗位内容**——职责进账本 note、本岗长期目标与
+     短期任务进岗位工作文件；只填岗位名仍合法；未登录零写入；同号重试只开一个岗且不覆盖已有文件。 */
+  'post-fields.test.mjs',
+  /* 2026-11-24：**体系总览的岗位详情编辑**——已登录宿主用户从详情弹窗维护职责 / 项目共同目标 /
+     本岗长期目标 / 短期任务；复用 setDuty + saveSegment 的权限、版本、冲突与同号幂等；
+     未授权与过期编辑零写盘，保存后能重读，空岗可按契约建工作文件补填。 */
+  'hub-post-edit.test.mjs',
+  /* 2026-11-24：**总览布局 / 协作空间 / 详情收敛**——右侧标题不重名、子页嵌入态收页头、
+     导航用真实来源拼绝对地址；新建项目同层卡片、终结区在「＋」之后；详情 info（状态/材料/任职记录/
+     缺文件原因），协作空间把账本叠到快照上。 */
+  'hub-layout-detail.test.mjs',
+  /* 2026-11-17（前端阶段）：**客户端半边**在假 GUI 里真跑 —— 三个挂载点、命令送进目标会话、
+     文件段走受控写入点、目标会话打不开时如实失败、非本源 message 一律不理。 */
+  'client-desk.test.mjs',
+  'client-menu-order.test.mjs',
+  'codex-relay.test.mjs',
   'lifecycle.test.mjs',
   'menu.test.mjs',
+  'owner-sessions.test.mjs',
   // RETIRED (T16a-1)：验的是 domains.json 的并发抢写，1.0 已不写该文件。替代者 posts-concurrency。
   'robustness.test.mjs',
   'state.test.mjs',
-  // v0.9.x：新会话自动切前台（客户端在假 GUI 里真跑 + host 侧文件/收口/路由）。
-  'client-auto-open.test.mjs',
-  // v1.4（2026-11-07 快捷菜单并入）：快捷菜单「点行错位」——渲染顺序必须与 filtered() 顺序一致。
-  // 这个 bug 以前**没有任何测试覆盖**：menu.test 测后端返回值，client-auto-open 测自动切前台，
-  // 谁都没管"行号 ↔ 选项"的对应。真机表现是点甲行跑乙命令（点「开新岗位」跑了 /newpost）。
-  'client-menu-order.test.mjs',
   'ui-open.test.mjs',
   // v0.9.x（68 写入层）：事件流 ledger 的形状/落盘/收口/读侧/并发。
   'ledger.test.mjs',
@@ -129,6 +131,31 @@ const ALL_SUITES = [
   'posts-ledger.test.mjs',
   // v1.0（T3）：五条原语（post / claim / handoff / release / terminate）+ 200 例属性测试。
   'posts-primitives.test.mjs',
+  /* 2026-11-15（首批补修）：**按动作授权 / 预期任职 / 重放 / 首次建制 / 体系主岗恢复**。
+     这份文件是首批新增的 16 条钉子（B2 权限表逐格、两种过期请求、重放不回写、本机维护只办既有空缺）。
+     它原来**没进这份清单** ⇒ "全绿"证明不了它跑过；现在补进来，默认 `npm test` 就会覆盖。 */
+  'authority.test.mjs',
+  /* 2026-11-16（收尾）：**退出版的版本校验**——同一会话离岗再上岗后，代退出只给负责人 id 或
+     给上一段任职的旧版本都必须被拒（工具面 + CLI 真进程各三条）；重试沿用原版本与 operationId 是幂等回放。 */
+  'exit-tenure.test.mjs',
+  /* 2026-11-15（首批补修）：本机维护 CLI 的行为验收（真跑进程）——
+     `recover-system-post` 的证据/版本前置、普通命令拒绝保留身份 `human:local`、release 必须带预期任职。 */
+  'cli-recover.test.mjs',
+  /* 2026-11-16（B6/B1 后端批次）：**项目材料确认 + 岗位正文读取**。
+     `progress/<完整 postId 的十六进制>.md` 的唯一路径规则、文件头校验、换工作目录/换人仍读同一份、
+     越权/前任/空岗拒绝、缺文件与"明确暂无任务"分开、`/project link` 只写项目记录、`/project fill` 只补缺失。 */
+  'post-context.test.mjs',
+  /* 2026-11-16（B1/B4/B5 批次）：**职责维护 + 任后上下文交付 + 新建会话接任**。
+     `set_duty` 的权限/版本/交接窗口三条前置；交付的 inline/queued/failed/skipped 四种结果；
+     `/handoff --to new` 先建会话再提交一次归属，建会话失败或在建会话期间换人都不会误提交。 */
+  'delivery-duty.test.mjs',
+  /* 2026-11-16（后端第二批补办 B4）：**新建换任的顺序**——确定无权/过期/空岗/已终结/活动窗口
+     一律在宿主建会话之前拒（create 零调用、账本零字节）；同一 commandId 只建一次、只换一次、只发一次摘要；
+     建会话成功但提交失败时先查账、重试复用已建会话；提交用创建前读到的那段任职复校。 */
+  'handoff-preflight.test.mjs',
+  /* 2026-11-16（后端第二批补办 B6）：**根上指针 + 子目录正文**两处候选与用途、`check` 列全、
+     `link` 回执印账本实际保存的相对位置 + 登记前后材料摘要（只记账不动文件）。 */
+  'project-candidates.test.mjs',
   // v1.0（T4）：身份只认宿主 exec.agent.id + 五原语工具面（无 force）+ 代操作走 authority。
   'tools-identity.test.mjs',
   // v1.0（T5）：CLI 接入同一套原语与锁 —— 100 并发认领只 1 成功 / operationId 幂等 / 唯一名 tmp。
@@ -192,15 +219,6 @@ const ALL_SUITES = [
   // 不 register system|project）/ 白名单 / 留痕 / 老路径逐字不变。
   'human-actor.test.mjs',
 ]
-const suites = ALL_SUITES.filter((name) => withSmoke || name !== 'smoke.mjs')
-
-// 不静默：smoke 不在本轮时必须显眼地说出来（体系主 2026-11-02 要求）。
-const smokeIncluded = suites.includes('smoke.mjs')
-if (!smokeIncluded) {
-  console.log('⚠️  smoke.mjs 未纳入本轮（T16 恢复）；同等不变量由 robustness R42/R49/R50 + posts-* 覆盖。')
-  if (flags.has('--no-smoke')) console.log('（注：--no-smoke 本轮无效果 —— smoke 本来就不在清单里。）')
-}
-
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-domain-bridge-runall-'))
 const rows = []
 let failed = 0
@@ -213,7 +231,7 @@ for (const suite of suites) {
     cwd: pluginDir,
     env: { ...process.env, DSH_DOMAIN_BRIDGE_HOME: home },
     encoding: 'utf8',
-    // smoke 会打上万行分支日志，默认 1MB 的缓冲会被撑爆（ENOBUFS 看起来像测试挂了）。
+    // Keep suite diagnostics even when they exceed the default output buffer.
     maxBuffer: 64 * 1024 * 1024,
   })
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`

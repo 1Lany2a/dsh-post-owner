@@ -296,11 +296,11 @@ try {
        换的只是那个"代表写工具"的工具名。 */
     const writeToolDef = toolDef('post', async () => ({ ok: true, key: 'misas:asr' }), sdRetired)
     const denied = await callTool(writeToolDef, { name: 'asr' }, ID_A)
-    ok(denied && denied.ok === false && denied.retired === true, 'C16 退役者写工具仍被闸拒（回执形状不变）')
-    eq(denied && denied.reason, 'retired-write-tool', 'C17 拒绝原因仍是 retired-write-tool')
-    ok(!fs.existsSync(path.join(sdRetired, 'ledger')), 'C18 工具侧拒绝路径零写盘：连 <stateDir>/ledger 都不许建（R26 同一口径）')
+    ok(denied && denied.ok === true, 'C16 带旧退役标记的会话调工具不再被"退役闸"拒（门禁已停用：判定交给原语）')
+    eq(denied && denied.retired, undefined, 'C17 回执里不再有 retired 拒绝形状（旧标记不是权限）')
+    eq(eventsOf(sdRetired).length, 1, 'C18 工具收口照常记一行（写工具一次调用一行，与退役标记无关）')
     const refusalEvents = eventsOf(sdRetired)
-    ok(refusalEvents.every((event) => event.outcome === 'refused-retired'), 'C19 若拒绝真落了事件，outcome 必须是 refused-retired（不许记成 ok）')
+    ok(refusalEvents.every((event) => event.outcome !== 'refused-retired'), 'C19 不再产生 refused-retired 事件（门禁删了，就没有"被闸拒"）')
 
     // 记账失败不改回执：把 stateDir 弄成不可写，回执必须与正常时一模一样。
     const sdNormal = stateDirOf('tool-normal')
@@ -374,10 +374,10 @@ try {
     retireSessionAtomic(sdRefuse, ID_A, { by: ID_B, note: '退役：命令收口测试' })
     const refuseRegistered = commandDefs([{ name: 'register', handler: async () => ({ kind: 'success', text: 'ran' }) }], sdRefuse)
     const refused = await callCommand(refuseRegistered, 'register', { agent: { id: ID_A }, rawInput: 'system' })
-    eq(refused && refused.kind, 'error', 'D19 退役者走命令收口：写形态被拒')
+    eq(refused && refused.kind, 'success', 'D19 带旧退役标记的会话命令照常执行（判定交给原语，不按旧标记拒）')
     const refuseEvents = eventsOf(sdRefuse)
     eq(refuseEvents.length, 1, 'D20 被命令闸拒也留一行')
-    eq(refuseEvents[0] && refuseEvents[0].outcome, 'refused-retired', 'D21 拒绝事件 outcome=refused-retired')
+    eq(refuseEvents[0] && refuseEvents[0].outcome, 'ok', 'D21 事件 outcome=ok（不再有 refused-retired）')
     eq(refuseEvents[0] && refuseEvents[0].kind, 'command', 'D22 命令侧拒记仍是 command')
     eq(refuseEvents[0] && refuseEvents[0].action, 'register', 'D23 动作名仍是 register')
 

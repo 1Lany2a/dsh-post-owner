@@ -1,11 +1,18 @@
 /**
- * 体系主 2026-11-02 第 5 条验收：**断言看账本，不看回执里的词**。
+ * 命令层 → 账本 的行为验收（**断言看账本，不看回执里的词**）。
  *
- * 每个命令跑完都读 `posts.json`：
- *   /register domain 成功 ⇒ 该岗 ownerSessionId ＝ 本会话
- *   /release 成功        ⇒ 该岗 ownerSessionId 变空
- *   /post   成功         ⇒ 账本多出该岗、且 ownerSessionId 为空
- * 不等即红。
+ * 1.0 首批（2026-11-15）起命令面只有六条：`/status /post /claim /handoff /exit /terminate`。
+ * 每个写命令跑完都读 `posts.json`：
+ *
+ *   /claim     成功 ⇒ 该岗 ownerSessionId ＝ 本会话
+ *   /exit      成功 ⇒ 该岗 ownerSessionId 变空（且回执写清"岗位空缺、会话仍可用"）
+ *   /post      成功 ⇒ 账本多出该岗、且 ownerSessionId 为空
+ *   /handoff   成功 ⇒ 同一把锁里换人（前任离岗、继任在岗）
+ *   /terminate 成功 ⇒ 空岗变墓碑；有负责人 ⇒ 拒绝且账本不变
+ *   /status    永远只读（字节不变）
+ *
+ * 为什么坚持"看账本"：旧 `/release` 曾经可以"回执说已交出、账本一个人都没动"，
+ * 那种假绿只有读盘才抓得到。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -66,36 +73,32 @@ function seed(stateDir, posts) {
     'utf8',
   )
 }
+function readBook(stateDir) {
+  return JSON.parse(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'))
+}
 function ownerOf(stateDir, postId) {
-  const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'))
-  const row = raw.posts && raw.posts[postId]
+  const row = readBook(stateDir).posts[postId]
   return row ? row.ownerSessionId : undefined
 }
 function postOf(stateDir, postId) {
-  const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'))
-  return (raw.posts || {})[postId] || null
+  return readBook(stateDir).posts[postId] || null
 }
 function findPostByName(stateDir, name) {
-  const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'))
-  return Object.values(raw.posts || {}).find((row) => row.name === name && !row.terminatedAt) || null
+  return Object.values(readBook(stateDir).posts || {}).find((row) => row.name === name && !row.terminatedAt) || null
 }
-function hasPost(stateDir, postId) {
-  const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'))
-  return Boolean(raw.posts && raw.posts[postId])
-}
+const textOf = (r) => (typeof r === 'string' ? r : String((r && r.text) || ''))
 
 /** 真原语 + 假 ctx：只要不真的去建会话/发消息，五原语都能跑。 */
 function makeDefs(stateDir) {
   const ctx = { tools: { register() {} } }
   const config = { stateDir, domainsFile: path.join(stateDir, 'domains.json') }
   const primitives = buildPostOwnerTools(ctx, config)
-  const defs = buildCommandDefs(ctx, { config, defs: {}, primitives })
-  return { ctx, config, defs }
+  const defs = buildCommandDefs(ctx, { config, primitives })
+  return { ctx, config, defs, primitives }
 }
 /**
- * 调用者的 cwd 必须指向**项目目录本身**（目录名＝项目名）：
- * 原语用 projectFromCwd(cwd) 推项目，推不出就直接 projectRequired() 拒，
- * 根本进不到业务逻辑——这是测试环境问题，不是命令 bug（体系主 2026-11-02 定位）。
+ * 调用者的 cwd 必须指向**项目目录本身**（目录名＝项目名）：原语用 cwd 推项目，
+ * 推不出就直接拒，根本进不到业务逻辑——这是测试环境问题，不是命令 bug。
  */
 function invFor(stateDir) {
   const projectDir = path.join(stateDir, 'p')
@@ -104,32 +107,43 @@ function invFor(stateDir) {
     agent: { id, cwd: projectDir, session: { header: { cwd: projectDir } } },
     cwd: projectDir,
     rawInput,
-    args: [],
+    commandId: `cmd-${id}-${Math.random().toString(36).slice(2, 8)}`,
   })
 }
-const textOf = (r) => (typeof r === 'string' ? r : String((r && r.text) || ''))
 
-await kase('L1', '/register domain asr 成功后：posts.json 里该岗 ownerSessionId ＝ 本会话', async () => {
+await kase('L1', '/claim 成功后：posts.json 里该岗 ownerSessionId ＝ 本会话', async () => {
   const stateDir = caseDir()
   seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape() } })
   const { defs } = makeDefs(stateDir)
-  const cmd = defs.find((d) => d.name === 'register')
-  const out = await cmd.handler(invFor(stateDir)('domain p:asr', 'session-l1'))
-  console.log('  回执首行：', textOf(out).split('\n').slice(0, 3).join(' / '))
+  const out = await defs.find((d) => d.name === 'claim').handler(invFor(stateDir)('p:asr', 'session-l1'))
+  console.log('  回执首行：', textOf(out).split('\n').slice(0, 2).join(' / '))
   assert.equal(ownerOf(stateDir, 'p:asr'), 'session-l1', '账本里 ownerSessionId 必须等于本会话')
 })
 
-await kase('L2', '/release 成功后：该岗 ownerSessionId 变空', async () => {
+await kase('L2', '/exit 成功后：该岗 ownerSessionId 变空，回执写清"岗位空缺、会话仍可用"', async () => {
   const stateDir = caseDir()
   seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-l2', since: '2026-11-01T00:00:00.000Z' }) } })
   const { defs } = makeDefs(stateDir)
-  const cmd = defs.find((d) => d.name === 'release')
-  await cmd.handler(invFor(stateDir)('p:asr', 'session-l2'))
+  const out = await defs.find((d) => d.name === 'exit').handler(invFor(stateDir)('', 'session-l2'))
   assert.equal(ownerOf(stateDir, 'p:asr'), null, '账本里该岗必须变成空岗')
+  const text = textOf(out)
+  assert.match(text, /已退出/, `回执必须说"已退出"（实际：${text.slice(0, 120)}）`)
+  assert.match(text, /空缺/, '回执必须说清岗位现在是空缺')
+  assert.match(text, /会话仍然可用/, '回执必须说清会话还能继续用')
+})
+
+await kase('L2b', '/exit 在无岗时：如实报"没有变更"，且账本字节不变（零写盘）', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-someone' }) } })
+  const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const { defs } = makeDefs(stateDir)
+  const out = await defs.find((d) => d.name === 'exit').handler(invFor(stateDir)('', 'session-l2b'))
+  const after = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  assert.equal(before, after, '无岗退出不许写账本')
+  assert.match(textOf(out), /没有(发生)?变更/, '无岗时必须如实报告没有变更')
 })
 
 await kase('L3', '/post 成功后：账本多出该岗，且 ownerSessionId 为空', async () => {
-
   const stateDir = caseDir()
   // 开岗需要覆盖该项目的权限：先让本会话是体系主（seed 一条 system 岗位归它）。
   seed(stateDir, {
@@ -139,319 +153,377 @@ await kase('L3', '/post 成功后：账本多出该岗，且 ownerSessionId 为�
     },
   })
   const { defs } = makeDefs(stateDir)
-  const cmd = defs.find((d) => d.name === 'post')
-  await cmd.handler(invFor(stateDir)('asr', 'session-l3'))
-  // postId 由 allocatePostId 生成（形如 p:p20），不是「项目:岗位」——按**名字**找，不硬编码 id。
-  const created = findPostByName(stateDir, 'asr')
+  await defs.find((d) => d.name === 'post').handler(invFor(stateDir)('p:docs', 'session-l3'))
+  const created = findPostByName(stateDir, 'docs')
   assert.ok(created, '账本里必须真的多出这个岗位（按名字找）')
   assert.equal(created.ownerSessionId, null, '新开的岗必须是空岗')
 })
 
-await kase('L4', '/release <别人的岗>：退的是**它**，不是我自己（命门）', async () => {
+await kase('L4', '/exit <别人的岗>：退的是**它**，不是我自己（命门）', async () => {
   const stateDir = caseDir()
   seed(stateDir, {
-    // A 持有 X（被释放的目标）
+    // A 持有 X（被退出的目标）
     'p:x1': { postId: 'p:x1', ...postShape({ name: 'x', layer: 'domain', project: 'p', ownerSessionId: 'session-A' }) },
-    // B（调用者）持有 Y，且有 system 权限 ⇒ 能代退役
+    // B（调用者）持有体系主岗 ⇒ 有代退出权限
     'tixiweihu:p1': { postId: 'tixiweihu:p1', ...postShape({ name: 'system', layer: 'system', project: 'tixiweihu', ownerSessionId: 'session-B' }) },
-    'p:y1': { postId: 'p:y1', ...postShape({ name: 'y', layer: 'domain', project: 'p', ownerSessionId: 'session-B' }) },
   })
   const { defs } = makeDefs(stateDir)
-  const cmd = defs.find((d) => d.name === 'release')
-  const out = await cmd.handler(invFor(stateDir)('p:x', 'session-B'))
-  console.log('  回执首行：', String(out && out.text ? out.text : out).split('\n')[0].slice(0, 100))
+  const out = await defs.find((d) => d.name === 'exit').handler(invFor(stateDir)('p:x', 'session-B'))
+  console.log('  回执首行：', textOf(out).split('\n')[0].slice(0, 100))
 
   const x = postOf(stateDir, 'p:x1')
-  const y = postOf(stateDir, 'p:y1')
-  assert.equal(x.ownerSessionId, null, 'X 必须被交出来（这是调用者要求释放的那个）')
-  assert.equal(y.ownerSessionId, 'session-B', '**Y 必须还在 B 名下**——退错人就是这个断言红')
+  const system = postOf(stateDir, 'tixiweihu:p1')
+  assert.equal(x.ownerSessionId, null, 'X 必须被退出来（这是调用者指名的那个）')
+  assert.equal(system.ownerSessionId, 'session-B', '**体系主岗必须还在 B 名下**——退错人就是这个断言红')
 })
 
-await kase('L5', '/release 回执：成功必须出现「已交出」，失败不许出现（假红防线）', async () => {
-  // 成功一侧
+await kase('L5', '/exit 回执：成功必须出现「已退出」，失败不许出现（假红防线）', async () => {
   const okDir = caseDir()
   seed(okDir, {
     'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-l5' }) },
   })
   const okDefs = makeDefs(okDir).defs
-  const okOut = await okDefs.find((d) => d.name === 'release').handler(invFor(okDir)('p:asr', 'session-l5'))
-  const okText = String(okOut && okOut.ok === false ? okOut.text || '' : okOut && okOut.text) || ''
-  assert.match(okText, /已交出/, '成功回执必须写「已交出」（v2 的 ok:true 分支）')
+  const okOut = await okDefs.find((d) => d.name === 'exit').handler(invFor(okDir)('p:asr', 'session-l5'))
+  assert.match(textOf(okOut), /已退出/, '成功回执必须写「已退出」')
 
-  // 失败一侧：目标不存在 ⇒ 不许说已交出
+  // 失败一侧：目标不存在 ⇒ 不许说已退出
   const badDir = caseDir()
   seed(badDir, {})
   const badDefs = makeDefs(badDir).defs
-  const badOut = await badDefs.find((d) => d.name === 'release').handler(invFor(badDir)('p:nope', 'session-l5'))
-  const badText = String(badOut && badOut.text) || ''
-  assert.ok(!/已交出/.test(badText), `失败回执不许出现「已交出」（实际：${badText.slice(0, 80)}）`)
+  const badOut = await badDefs.find((d) => d.name === 'exit').handler(invFor(badDir)('p:nope', 'session-l5'))
+  assert.ok(!/已退出/.test(textOf(badOut)), `失败回执不许出现「已退出」（实际：${textOf(badOut).slice(0, 80)}）`)
 })
 
-await kase('L4b', '/retire：交出 posts.json 里我持有的岗 ⇒ owner 变空', async () => {
+await kase('L6', '/terminate：空岗变墓碑；有负责人的岗 ⇒ 拒绝且账本不变', async () => {
   const stateDir = caseDir()
   seed(stateDir, {
-    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-l4b' }) },
+    'tixiweihu:p1': { postId: 'tixiweihu:p1', ...postShape({ name: 'system', layer: 'system', project: 'tixiweihu', ownerSessionId: 'session-l6' }) },
+    'p:vacant': { postId: 'p:vacant', ...postShape({ name: 'vacant', layer: 'domain', project: 'p' }) },
+    'p:busy': { postId: 'p:busy', ...postShape({ name: 'busy', layer: 'domain', project: 'p', ownerSessionId: 'session-other' }) },
   })
   const { defs } = makeDefs(stateDir)
-  const out = await defs.find((d) => d.name === 'retire').handler(invFor(stateDir)('', 'session-l4b'))
-  const text = String(out && out.text ? out.text : out)
-  assert.equal(
-    postOf(stateDir, 'p:asr').ownerSessionId,
-    null,
-    `/retire 后该岗必须变空岗\n回执：${text.slice(0, 200)}`,
-  )
+  const cmd = defs.find((d) => d.name === 'terminate')
+
+  await cmd.handler(invFor(stateDir)('p:vacant', 'session-l6'))
+  assert.ok(postOf(stateDir, 'p:vacant').terminatedAt, '空岗必须被终结（terminatedAt 非空）')
+
+  const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  await cmd.handler(invFor(stateDir)('p:busy', 'session-l6'))
+  const after = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  assert.equal(before, after, '有负责人的岗不许终结，账本必须一个字节都不变')
 })
 
-await kase('L4c', '/unpost：终结空岗后 posts.json 的 terminatedAt 非空、owner 为 null', async () => {
+await kase('L7', '/handoff --to：目标必须是宿主认识的会话（一串编出来的 id 不给岗）', async () => {
   const stateDir = caseDir()
   seed(stateDir, {
-    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: null }) },
-    'tixiweihu:p1': {
-      postId: 'tixiweihu:p1',
-      ...postShape({ name: 'system', layer: 'system', project: 'tixiweihu', ownerSessionId: 'session-l4c' }),
-    },
+    'tixiweihu:p1': { postId: 'tixiweihu:p1', ...postShape({ name: 'system', layer: 'system', project: 'tixiweihu', ownerSessionId: 'session-l7' }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-old' }) },
   })
   const { defs } = makeDefs(stateDir)
-  const out = await defs.find((d) => d.name === 'unpost').handler(invFor(stateDir)('p:asr', 'session-l4c'))
-  const text = String(out && out.text ? out.text : out)
-  const row = postOf(stateDir, 'p:asr')
-  assert.ok(row.terminatedAt, `账本里必须写 terminatedAt\n回执：${text.slice(0, 200)}`)
-  assert.equal(row.ownerSessionId, null, '终结的必须是空岗')
+  const cmd = defs.find((d) => d.name === 'handoff')
+  const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const out = await cmd.handler(invFor(stateDir)('p:asr --to session-11111111-2222-3333-4444-555555555555', 'session-l7'))
+  const after = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  assert.equal(before, after, '目标证据不足时必须拒绝，且账本零变化')
+  assert.match(textOf(out), /没有宿主证据|没有已知会话/, `回执要说清"证据不足"（实际：${textOf(out).slice(0, 120)}）`)
 })
 
-await kase('L4d', '/unpost 有负责人的岗 ⇒ 拒绝，且 posts.json 不变（负向命门）', async () => {
+await kase('L8', '/status 只读：报告当前任职与版本，账本字节不变', async () => {
   const stateDir = caseDir()
   seed(stateDir, {
-    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-someone' }) },
-    'tixiweihu:p1': {
-      postId: 'tixiweihu:p1',
-      ...postShape({ name: 'system', layer: 'system', project: 'tixiweihu', ownerSessionId: 'session-l4d' }),
-    },
+    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', revision: 7, ownerSessionId: 'session-l8' }) },
   })
   const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
   const { defs } = makeDefs(stateDir)
-  await defs.find((d) => d.name === 'unpost').handler(invFor(stateDir)('p:asr', 'session-l4d'))
+  const out = await defs.find((d) => d.name === 'status').handler(invFor(stateDir)('', 'session-l8'))
   const after = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
-  assert.equal(after, before, '有负责人的岗被拒绝时，账本必须一个字节都不变')
-  assert.ok(!postOf(stateDir, 'p:asr').terminatedAt, '不许写 terminatedAt')
+  assert.equal(before, after, '/status 不许写账本')
+  const text = textOf(out)
+  assert.match(text, /p:asr/, '回执要点名岗位')
+  assert.match(text, /7/, '回执要带版本')
 })
 
-await kase('N1', '/newpost 成功 ⇒ 真的建了会话，且回执点名会话 id（防"换心"无人发现）', async () => {
-  // 体系主定位：N1 之前红在 mainOnlyDenial —— 无岗会话本来就不该开新会话（判据是对的）。
-  // 所以测试要先把调用者造成主会话（bootstrap + claim），再跑 /newpost。
-  // 1.0 定位（2026-11-02 晚）：第二层红在**判据读错账**——`/newpost` 读 `domains.json` 判"有没有这个岗位"，
-  // 而真值在 `posts.json` ⇒ 账本里明明开了空岗，它照旧回「没有这个岗位」。命令层已改读真值。
-  const stateDir = caseDir()
-  seed(stateDir, {})
-  const ctx = { tools: { register() {} } }
-  const config = { stateDir, domainsFile: path.join(stateDir, 'domains.json') }
-  const primitives = buildPostOwnerTools(ctx, config)
-  const projDir = path.join(stateDir, 'p')
-  fs.mkdirSync(projDir, { recursive: true })
-  const agent = { id: 'session-n1', cwd: projDir, session: { header: { cwd: projDir } } }
-
-  const b = await primitives.post.execute({ name: 'system', project: 'p', note: 'N1 bootstrap' }, { agent })
-  assert.equal(b.ok, true, `bootstrap 应当成功（${b.code} ${b.message}）`)
-  const c = await primitives.claim.execute({ name: 'system', project: 'p' }, { agent })
-  assert.equal(c.ok, true, `认领应当成功（${c.code} ${c.message}）`)
-  const t = await primitives.post.execute({ name: 'asr', project: 'p', note: 'n1-target' }, { agent })
-  assert.equal(t.ok, true, `开目标岗应当成功（${t.code} ${t.message}）`)
-
-  let createCalls = 0
-  let createArgs = null
-  const defs = {
-    create: {
-      execute: async (args) => {
-        createCalls += 1
-        createArgs = args
-        // 与真 `create_domain_session` 的成功回执同形状（`session-factory.js` 成功分支是 `created:true`）。
-        return { created: true, sessionId: 'session-new-n1', session: { id: 'session-new-n1' } }
-      },
-    },
-  }
-  const commands = buildCommandDefs(ctx, { config, defs, primitives })
-  const out = await commands.find((d) => d.name === 'newpost').handler(invFor(stateDir)('p:asr', 'session-n1'))
-  const text = String(out && out.text ? out.text : out)
-  assert.ok(createCalls >= 1, `/newpost 必须真的去建会话（create=${createCalls}）\n回执：${text.slice(0, 240)}`)
-  // 判据二：成功回执必须点名新建出来的会话 id（"建了但没说"是另一种假绿）。
-  assert.ok(text.includes('session-new-n1'), `/newpost 回执要点名新会话 id\n回执：${text.slice(0, 240)}`)
-  // 判据三：不许再传已废弃的 `claim:true`（1.0 建会话不记账）。
-  assert.equal(createArgs && createArgs.claim, undefined, '/newpost 不许再传已废弃的 claim:true')
-})
-
-await kase('N1b', '无岗会话跑 /newpost ⇒ 必须被拒，且 create 一次都没调（负向）', async () => {
+await kase('L9', '/exit 不写旧账 domains.json（旧账剥离：写点必须只剩 posts.json）', async () => {
   const stateDir = caseDir()
   seed(stateDir, {
-    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: null }) },
-  })
-  let createCalls = 0
-  const ctx = { tools: { register() {} } }
-  const config = { stateDir, domainsFile: path.join(stateDir, 'domains.json') }
-  const primitives = buildPostOwnerTools(ctx, config)
-  const defs = {
-    create: {
-      execute: async () => {
-        createCalls += 1
-        return { ok: true, sessionId: 'session-should-not-exist' }
-      },
-    },
-  }
-  const commands = buildCommandDefs(ctx, { config, defs, primitives })
-  await commands.find((d) => d.name === 'newpost').handler(invFor(stateDir)('p:asr', 'session-nobody'))
-  assert.equal(createCalls, 0, '无岗会话不许建会话（mainOnlyDenial 应当先拒）')
-})
-
-await kase('N1c', '空岗已有负责人跑 /newpost ⇒ 必须被拒，且 create 一次都没调（负向：不许按旧账再建第二条会话）', async () => {
-  // 判据来源：命令层改建账后，"这个岗有没有人"必须看 `posts.json`。
-  // 反向风险：若仍旧账 `domains.json`（本机那份里没有这个岗）⇒ 会再建一条会话，
-  // 同一岗位出现两条"负责人"候选。这条断言就是钉这个洞。
-  const stateDir = caseDir()
-  seed(stateDir, {})
-  const ctx = { tools: { register() {} } }
-  const config = { stateDir, domainsFile: path.join(stateDir, 'domains.json') }
-  const primitives = buildPostOwnerTools(ctx, config)
-  const projDir = path.join(stateDir, 'p')
-  fs.mkdirSync(projDir, { recursive: true })
-  const agent = { id: 'session-n1c', cwd: projDir, session: { header: { cwd: projDir } } }
-  // 顺序很重要：账本必须**先空**才允许开第一个 system 岗（J-bootstrap），所以先自举再开目标岗。
-  const b = await primitives.post.execute({ name: 'system', project: 'p', note: 'N1c bootstrap' }, { agent })
-  assert.equal(b.ok, true, `bootstrap 应当成功（${b.code} ${b.message}）`)
-  const c = await primitives.claim.execute({ name: 'system', project: 'p' }, { agent })
-  assert.equal(c.ok, true, `认领应当成功（${c.code} ${c.message}）`)
-  const t = await primitives.post.execute({ name: 'asr', project: 'p', note: 'n1c-target' }, { agent })
-  assert.equal(t.ok, true, `开目标岗应当成功（${t.code} ${t.message}）`)
-  const otherAgent = { id: 'session-other-owner', cwd: projDir, session: { header: { cwd: projDir } } }
-  const oc = await primitives.claim.execute({ name: 'asr', project: 'p' }, { agent: otherAgent })
-  assert.equal(oc.ok, true, `另一个会话认领目标岗应当成功（${oc.code} ${oc.message}）`)
-
-  let createCalls = 0
-  const defs = {
-    create: {
-      execute: async () => {
-        createCalls += 1
-        return { created: true, sessionId: 'session-should-not-exist', session: { id: 'session-should-not-exist' } }
-      },
-    },
-  }
-  const commands = buildCommandDefs(ctx, { config, defs, primitives })
-  const out = await commands.find((d) => d.name === 'newpost').handler(invFor(stateDir)('p:asr', 'session-n1c'))
-  const text = String(out && out.text ? out.text : out)
-  assert.equal(createCalls, 0, `有负责人的岗不许新建会话（create=${createCalls}）\n回执：${text.slice(0, 240)}`)
-})
-
-await kase('D1', '/deretire 代退役 ⇒ 账本里目标会话的岗位**真的**变空（旧写法只改旧册、回执照打成功）', async () => {
-  // 判据来源：`/deretire` 以前是"删旧册 owners + 写旧墓碑"，`posts.json` 一个字节都不动。
-  // 这条断言只读账本：岗的主人不是目标会话了才算数。
-  const stateDir = caseDir()
-  seed(stateDir, {})
-  const ctx = { tools: { register() {} } }
-  const config = { stateDir, domainsFile: path.join(stateDir, 'domains.json') }
-  const primitives = buildPostOwnerTools(ctx, config)
-  const projDir = path.join(stateDir, 'p')
-  fs.mkdirSync(projDir, { recursive: true })
-  const boss = { id: 'session-boss', cwd: projDir, session: { header: { cwd: projDir } } }
-  assert.equal((await primitives.post.execute({ name: 'system', project: 'p', note: 'D1 bootstrap' }, { agent: boss })).ok, true)
-  assert.equal((await primitives.claim.execute({ name: 'system', project: 'p' }, { agent: boss })).ok, true)
-  assert.equal((await primitives.post.execute({ name: 'asr', project: 'p', note: 'd1-target' }, { agent: boss })).ok, true)
-  const victim = { id: 'session-victim', cwd: projDir, session: { header: { cwd: projDir } } }
-  assert.equal((await primitives.claim.execute({ name: 'asr', project: 'p' }, { agent: victim })).ok, true)
-  const claimed = findPostByName(stateDir, 'asr')
-  assert.equal(claimed && claimed.ownerSessionId, 'session-victim', '前置：目标会话应当占着这个岗')
-
-  const defs = buildCommandDefs(ctx, { config, defs: {}, primitives })
-  const out = await defs.find((d) => d.name === 'deretire').handler(invFor(stateDir)('session-victim 主会话测试', 'session-boss'))
-  const text = String(out && out.text ? out.text : out)
-  const after = findPostByName(stateDir, 'asr')
-  assert.equal(after && after.ownerSessionId, null, `代退役后账本里该岗必须变空\n回执：${text.slice(0, 300)}`)
-})
-
-await kase('D2', '/retire 不再写旧账 domains.json（旧账剥离：第四个写点）', async () => {
-  // 判据：旧账文件的**字节**必须一个不变。这条能变红——把 removeRegistration 加回去就红。
-  const stateDir = caseDir()
-  seed(stateDir, {
-    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-l6', since: '2026-11-01T00:00:00.000Z' }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-l9', since: '2026-11-01T00:00:00.000Z' }) },
   })
   const domainsFile = path.join(stateDir, 'domains.json')
   fs.writeFileSync(
     domainsFile,
-    JSON.stringify(
-      {
-        version: 2,
-        owners: { 'p:asr': { sessionId: 'session-l6', since: '2026-11-01T00:00:00.000Z' } },
-        registrations: { 'p:asr': { sessionId: 'session-l6', layer: 'domain', since: '2026-11-01T00:00:00.000Z' } },
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({ version: 2, owners: { 'p:asr': { sessionId: 'session-l9' } }, registrations: {} }, null, 2),
     'utf8',
   )
   const before = fs.readFileSync(domainsFile, 'utf8')
   const { defs } = makeDefs(stateDir)
-  const out = await defs.find((d) => d.name === 'retire').handler(invFor(stateDir)('D2 测试退役', 'session-l6'))
-  const text = String(out && out.text ? out.text : out)
-  assert.equal(ownerOf(stateDir, 'p:asr'), null, `退役必须真的交出账本里的岗\n回执：${text.slice(0, 300)}`)
-  assert.equal(fs.readFileSync(domainsFile, 'utf8'), before, '退役不许再写旧账：domains.json 必须一个字节都不变')
+  await defs.find((d) => d.name === 'exit').handler(invFor(stateDir)('', 'session-l9'))
+  assert.equal(fs.readFileSync(domainsFile, 'utf8'), before, '旧账 domains.json 一个字节都不许改')
 })
 
-await kase('D3', 'config.stateDir 为空串时，命令层读账本必须过 stateRoot（否则误判「账本里没有岗位」）', async () => {
-  // 真机模拟抓到的缺陷（2026-11-07）：
-  //   部署配置里 `stateDir` 通常是**空串**，实际目录由 `stateRoot()` 补成 `<home>/state`。
-  //   原语写盘走 stateRoot 解析后的目录，命令层却有函数拿裸 `config.stateDir` 拼路径 ⇒
-  //   空串时直接 return null/[] ⇒ 账本明明有行，命令回「账本里没有岗位」。
-  //   真机表现：/post 开岗成功、账本里就有那一行，紧接着 /unpost 却说"没有这个岗位"。
-  //
-  // 判据：**不传 stateDir**（留空串），账本放到 DSH_DOMAIN_BRIDGE_HOME 默认的 state 目录。
-  //   修复前：/newpost、/unpost 都会说"账本里没有岗位"；
-  //   修复后：它们必须认出这个岗（这里是"已经有负责人"这条更靠后的判据）。
-  const homeState = path.join(process.env.DSH_DOMAIN_BRIDGE_HOME, 'state')
-  fs.mkdirSync(homeState, { recursive: true })
-  seed(homeState, {
-    // 操作者先得是主会话（否则会先撞权限闸，测不到"读账本"这条判据）
+await kase('L10', '空账本首次建制：`/post` 开体系主岗 → `/claim` 首任认领（**全程只用公开入口**）', async () => {
+  // 用户裁定："删 /register 之前，要用公开入口从空账本完整跑过一次开岗和首次认领。"
+  // 这条就是那次演练：不直调原语、不写夹具，账本是空的。
+  const stateDir = caseDir()
+  fs.writeFileSync(path.join(stateDir, 'posts.json'), JSON.stringify({ schemaVersion: 2, updatedAt: new Date().toISOString(), seq: {}, posts: {} }, null, 2), 'utf8')
+  const { defs } = makeDefs(stateDir)
+  const inv = invFor(stateDir)
+
+  const openOut = await defs.find((d) => d.name === 'post').handler(inv('p:system --note 首批建制演练', 'session-boot'))
+  assert.match(textOf(openOut), /已开岗/, `开岗回执（${textOf(openOut).slice(0, 120)}）`)
+  const opened = findPostByName(stateDir, 'system')
+  assert.ok(opened, '账本里必须真的出现体系主岗')
+  assert.equal(opened.ownerSessionId, null, '开出来的必须是空岗')
+  const bookAfterOpen = readBook(stateDir)
+  assert.ok(bookAfterOpen.bootstrappedAt, '空账本开第一个体系主岗必须写 bootstrappedAt（自举只此一次）')
+
+  const claimOut = await defs.find((d) => d.name === 'claim').handler(inv('p:system', 'session-boot'))
+  assert.match(textOf(claimOut), /已认领/, `认领回执（${textOf(claimOut).slice(0, 160)}）`)
+  assert.equal(ownerOf(stateDir, opened.postId), 'session-boot', '首任认领必须真的落到账本')
+
+  const statusOut = await defs.find((d) => d.name === 'status').handler(inv('', 'session-boot'))
+  assert.match(textOf(statusOut), /体系/, '查任职要能看到这是体系主岗')
+})
+
+await kase('L11', '命令接单时就绑定"所指的那段任职"：裸 `/exit` 与带岗位的 `/exit` 都把版本+现任交给原语', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-l11', revision: 9 }) },
+    'p:ui': { postId: 'p:ui', ...postShape({ name: 'ui', layer: 'domain', project: 'p', ownerSessionId: 'session-other', revision: 3 }) },
+  })
+  const { defs } = makeDefs(stateDir)
+  const seen = []
+  const spy = {
+    ...defs.find((d) => d.name === 'exit'),
+    async handler(invocation) {
+      // 用真实的退出定义，但把原语换成"只记录参数"的探针 —— 这样能看清命令交出了什么，而不改行为。
+      const real = defs.find((d) => d.name === 'exit')
+      return real.handler(invocation)
+    },
+  }
+  void spy
+  // 直接替换原语：buildCommandDefs 拿到的 prims 是对象，这里构造一份带探针的。
+  const { ctx, config, primitives } = makeDefs(stateDir)
+  const probed = {
+    ...primitives,
+    release: {
+      async execute(args) {
+        seen.push(args)
+        return { ok: true, code: null, message: 'probe-ok', operationId: args.operationId }
+      },
+    },
+  }
+  const { buildCommandDefs: build } = await import('../lib/adapters/dsh/commands.js')
+  const commands = build(ctx, { config, primitives: probed })
+  const exit = commands.find((d) => d.name === 'exit')
+  const inv = invFor(stateDir)
+
+  // ① 裸 `/exit`：应当是"我持有那个岗"的版本 + 现任
+  await exit.handler(inv('', 'session-l11'))
+  assert.equal(seen.length, 1, '应当调用了一次原语')
+  assert.equal(seen[0].postId, undefined, '裸 /exit 不指定岗位（由原语自己找）')
+  assert.equal(seen[0].expectedRevision, 9, `裸 /exit 必须绑定当前版本（实际 ${seen[0].expectedRevision}）`)
+  assert.equal(seen[0].expectedOwnerSessionId, 'session-l11', '裸 /exit 必须绑定当前现任')
+
+  // ② 带岗位的 `/exit`：绑定的是**那个岗**的版本 + 现任
+  await exit.handler(inv('p:ui', 'session-l11'))
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1].postId, 'p:ui')
+  assert.equal(seen[1].expectedRevision, 3, '带岗位时绑那个岗的版本')
+  assert.equal(seen[1].expectedOwnerSessionId, 'session-other', '带岗位时绑那个岗的现任')
+
+  // ③ 无岗 + 裸 `/exit`：不编造前提（交给原语报"没有变更"）
+  await exit.handler(inv('', 'session-nobody-l11'))
+  assert.equal(seen.length, 3)
+  assert.equal(seen[2].expectedRevision, undefined, '无岗时不编造版本')
+  assert.equal(seen[2].expectedOwnerSessionId, undefined, '无岗时不编造现任')
+})
+
+await kase('L12', '`/handoff --to <完整id>`：宿主没有活 Agent、但**落盘过**这条会话 ⇒ 接受（真机演练撞出来的洞）', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-old', revision: 2 }) } })
+  // 造一个"宿主落过盘"的会话目录，并把 store 指过去（commands.js 用 DSH_SESSION_STORE / DSH_HOME 找它）。
+  const store = path.join(stateDir, '..', 'sessions')
+  const target = 'session-484b84ed-1907-4c4d-8068-9cd819ab4d24'
+  fs.mkdirSync(path.join(store, '--proj--', target), { recursive: true })
+  fs.writeFileSync(path.join(store, '--proj--', target, 'session.v4.jsonl.zstd'), 'stub', 'utf8')
+  const prev = process.env.DSH_SESSION_STORE
+  process.env.DSH_SESSION_STORE = store
+  try {
+    const { defs } = makeDefs(stateDir)
+    const out = await defs.find((d) => d.name === 'handoff').handler(invFor(stateDir)(`p:asr --to ${target}`, 'session-old'))
+    assert.equal(out.kind, 'success', `落盘证据足够时应当交接成功（实际：${String(out.text).slice(0, 140)}）`)
+    assert.equal(ownerOf(stateDir, 'p:asr'), target, '账本里必须真的换人')
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_STORE
+    else process.env.DSH_SESSION_STORE = prev
+  }
+})
+
+await kase('L13', '`/handoff --to <完整id>`：既没活 Agent、也没落盘、也不在账本 ⇒ 拒绝并说明证据不足', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-old', revision: 2 }) } })
+  const store = path.join(stateDir, '..', 'sessions-empty')
+  fs.mkdirSync(store, { recursive: true })
+  const prev = process.env.DSH_SESSION_STORE
+  process.env.DSH_SESSION_STORE = store
+  try {
+    const { defs } = makeDefs(stateDir)
+    const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+    const out = await defs.find((d) => d.name === 'handoff').handler(
+      invFor(stateDir)('p:asr --to session-ffffffff-0000-0000-0000-000000000000', 'session-old'),
+    )
+    assert.equal(out.kind, 'error', '没有证据就必须拒绝')
+    assert.match(String(out.text), /没有宿主证据/, `文案要说清是"拿不到证据"（实际：${String(out.text).slice(0, 120)}）`)
+    assert.equal(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'), before, '拒绝路径账本不变')
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_STORE
+    else process.env.DSH_SESSION_STORE = prev
+  }
+})
+
+/* ── 2026-11-17（补证②）：**把"读到的版本"带到提交里** ──
+   页面预检通过 ⇒ 提交时账本已经变了 ⇒ 必须被事务拒，不能"按新版本悄悄改"。
+   这三条钉的是命令层真的把 `--expected-revision` 交给原语，而不是自己重读一遍版本。 */
+async function seedSystemAndTarget(stateDir, actor, targetRev) {
+  seed(stateDir, {
     'p:system': {
       postId: 'p:system',
-      ...postShape({ name: 'system', layer: 'system', project: 'p', ownerSessionId: 'session-d3-actor', since: '2026-11-01T00:00:00.000Z' }),
+      ...postShape({ name: 'system', layer: 'system', ownerSessionId: actor, revision: 3 }),
     },
-    'p:asr': {
-      postId: 'p:asr',
-      ...postShape({ ownerSessionId: 'session-d3-owner', since: '2026-11-01T00:00:00.000Z' }),
-    },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: targetRev }) },
   })
-  const ctx = { tools: { register() {} } }
-  // ⚠️ 故意不给 stateDir（部署配置的真实形态就是空串/缺键）
-  const config = { domainsFile: path.join(homeState, 'domains.json') }
-  const primitives = buildPostOwnerTools(ctx, config)
-  const defs = buildCommandDefs(ctx, { config, defs: {}, primitives })
-  const inv = invFor(homeState)
+}
 
-  const newpostOut = textOf(await defs.find((d) => d.name === 'newpost').handler(inv('p:asr', 'session-d3-actor')))
-  assert.ok(
-    !newpostOut.includes('账本里没有岗位'),
-    `/newpost 不许在 stateDir 为空串时误判"账本里没有岗位"\n回执：${newpostOut.slice(0, 300)}`,
-  )
-
-  // /unpost 是这条缺陷**最直接的证据**：它必须先按 key 找到那一行（resolvePostIdByKey）、
-  // 再交给 terminate。修复前这里回「账本里没有岗位」；修复后必须认出它、并如实说"还有负责人"。
-  const unpostOut = textOf(await defs.find((d) => d.name === 'unpost').handler(inv('p:asr', 'session-d3-actor')))
-  assert.ok(
-    !unpostOut.includes('账本里没有岗位'),
-    `/unpost 不许在 stateDir 为空串时误判"账本里没有岗位"\n回执：${unpostOut.slice(0, 300)}`,
-  )
-  assert.ok(
-    unpostOut.includes('负责人') || unpostOut.includes('post-staffed'),
-    `/unpost 应当认出这个岗**有负责人**（说明它真的读到了账本那一行）\n回执：${unpostOut.slice(0, 300)}`,
-  )
+await kase('L14', '/duty --expected-revision <页面读到的版本>：声明与现状不一致 ⇒ REVISION_CONFLICT + 账本零变化', async () => {
+  const stateDir = caseDir()
+  await seedSystemAndTarget(stateDir, 'session-l14', 5)
+  const { defs } = makeDefs(stateDir)
+  const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const out = await defs.find((d) => d.name === 'duty').handler(invFor(stateDir)('p:asr --note 页面写的新职责 --expected-revision 4', 'session-l14'))
+  assert.equal(out.kind, 'error', '必须拒绝')
+  assert.match(String(out.text), /REVISION_CONFLICT|版本/, `要说明是版本冲突（实际：${String(out.text).slice(0, 140)}）`)
+  assert.equal(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'), before, '冲突路径账本零字节变化')
 })
 
-if (process.env.KEEP_TMP !== '1') {
-  try {
-    fs.rmSync(ROOT, { recursive: true, force: true })
-  } catch {
-    /* best effort */
+await kase('L15', '/duty --expected-revision 与现状一致 ⇒ 提交成功，且只改 post.note', async () => {
+  const stateDir = caseDir()
+  await seedSystemAndTarget(stateDir, 'session-l15', 5)
+  const { defs } = makeDefs(stateDir)
+  const out = await defs.find((d) => d.name === 'duty').handler(invFor(stateDir)('p:asr --note 页面写的新职责 --expected-revision 5', 'session-l15'))
+  assert.equal(out.kind, 'success', `应成功（实际：${textOf(out).slice(0, 140)}）`)
+  const row = postOf(stateDir, 'p:asr')
+  assert.equal(row.note, '页面写的新职责', '职责写进去了')
+  assert.equal(row.revision, 6, '版本 +1')
+  assert.equal(row.ownerSessionId, 'session-holder', '任职没有被动过')
+})
+
+await kase('L16', '/claim --expected-revision <旧版本>：页面看到的是空岗，提交前被人抢先认领 ⇒ 拒绝', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, { 'p:asr': { postId: 'p:asr', ...postShape({ revision: 4 }) } })
+  const { defs } = makeDefs(stateDir)
+  const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const out = await defs.find((d) => d.name === 'claim').handler(invFor(stateDir)('p:asr --expected-revision 3', 'session-l16'))
+  assert.equal(out.kind, 'error', '必须拒绝')
+  assert.match(String(out.text), /REVISION_CONFLICT|版本/, `要说明是版本冲突（实际：${String(out.text).slice(0, 140)}）`)
+  assert.equal(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'), before, '冲突路径账本零字节变化')
+})
+
+await kase('L16b', '/claim --to：只有有权主体能指派给宿主已知的会话', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-manager' }) },
+    'p:asr': { postId: 'p:asr', ...postShape() },
+  })
+  const assignee = 'session-9b197298-1e87-4b33-8b46-c8d3d2cd55c0'
+  const { ctx, defs } = makeDefs(stateDir)
+  ctx.agents = { get: (id) => id === assignee ? { id } : undefined }
+  const claim = defs.find((d) => d.name === 'claim')
+  const invoke = invFor(stateDir)
+  const before = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+  const line = `p:asr --to ${assignee} --expected-revision 1 --operation-id delegate-claim`
+  for (const [raw, actor, message] of [
+    ['p:asr --to', 'session-manager', /指定/],
+    ['p:asr --to session-8870b4ab-a6e2-4070-aac5-d446aee9908a', 'session-manager', /没有宿主证据/],
+    [line, 'session-unassigned', /AUTHORITY_DENIED|无权|权限/],
+  ]) {
+    const denied = await claim.handler(invoke(raw, actor))
+    assert.equal(denied.kind, 'error')
+    assert.match(textOf(denied), message)
+    assert.equal(fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8'), before)
   }
+  const result = await claim.handler(invoke(line, 'session-manager'))
+  assert.equal(result.kind, 'success', textOf(result))
+  assert.equal(ownerOf(stateDir, 'p:asr'), assignee)
+  assert.equal(postOf(stateDir, 'p:asr').revision, 2)
+  const retried = await claim.handler(invoke(line, 'session-manager'))
+  assert.equal(retried.kind, 'success', textOf(retried))
+  assert.equal(postOf(stateDir, 'p:asr').revision, 2)
+})
+
+await kase('L17', '`--operation-id` 重试：同一次操作提交两次，账本只变一次（幂等沿用原操作号）', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l17', revision: 1 }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: 2 }) },
+  })
+  // 目标会话要有"宿主落过盘"的证据（与 L12 同一手法）
+  const store = path.join(stateDir, '..', 'sessions')
+  const target = 'session-77777777-7777-7777-7777-777777777777'
+  fs.mkdirSync(path.join(store, '--proj--', target), { recursive: true })
+  fs.writeFileSync(path.join(store, '--proj--', target, 'session.v4.jsonl.zstd'), 'stub', 'utf8')
+  const prev = process.env.DSH_SESSION_STORE
+  process.env.DSH_SESSION_STORE = store
+  try {
+    const { defs } = makeDefs(stateDir)
+    const handoff = defs.find((d) => d.name === 'handoff')
+    const line = `p:asr --to ${target} --expected-revision 2 --operation-id op-retry-1`
+    const first = await handoff.handler(invFor(stateDir)(line, 'session-l17'))
+    const afterFirst = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+    const revisionAfterFirst = postOf(stateDir, 'p:asr').revision
+    const second = await handoff.handler(invFor(stateDir)(line, 'session-l17'))
+    const afterSecond = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+    assert.equal(first.kind, 'success', `第一次应成功（实际 ${textOf(first).slice(0, 120)}）`)
+    assert.equal(afterSecond, afterFirst, `同一操作号重试不许再改账本（第二次回执：${textOf(second).slice(0, 140)}）`)
+    assert.equal(postOf(stateDir, 'p:asr').revision, revisionAfterFirst, '版本只涨一次')
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_STORE
+    else process.env.DSH_SESSION_STORE = prev
+  }
+})
+
+await kase('L18', '`--operation-id` 幂等闸：同号重试（哪怕版本已变）只回放、不再执行', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l18', revision: 1 }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: 2 }) },
+  })
+  const store = path.join(stateDir, '..', 'sessions')
+  const target = 'session-88888888-8888-8888-8888-888888888888'
+  fs.mkdirSync(path.join(store, '--proj--', target), { recursive: true })
+  fs.writeFileSync(path.join(store, '--proj--', target, 'session.v4.jsonl.zstd'), 'stub', 'utf8')
+  const prev = process.env.DSH_SESSION_STORE
+  process.env.DSH_SESSION_STORE = store
+  try {
+    const { defs } = makeDefs(stateDir)
+    const handoff = defs.find((d) => d.name === 'handoff')
+    const first = await handoff.handler(invFor(stateDir)(`p:asr --to ${target} --expected-revision 2 --operation-id op-idem-1`, 'session-l18'))
+    assert.equal(first.kind, 'success', `第一次应成功（实际 ${textOf(first).slice(0, 120)}）`)
+    const afterFirst = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+    // 关键：第二次带的是**当前**版本（3），版本锁拦不住它，只有操作号的幂等闸能拦
+    const second = await handoff.handler(invFor(stateDir)(`p:asr --to ${target} --expected-revision 3 --operation-id op-idem-1`, 'session-l18'))
+    const afterSecond = fs.readFileSync(path.join(stateDir, 'posts.json'), 'utf8')
+    assert.match(textOf(second), /已经执行过|没有重复执行/, `第二次应是回放（实际 ${textOf(second).slice(0, 140)}）`)
+    assert.equal(afterSecond, afterFirst, '回放不许再改账本')
+    assert.equal(postOf(stateDir, 'p:asr').revision, 3, '版本只涨一次')
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_STORE
+    else process.env.DSH_SESSION_STORE = prev
+  }
+})
+
+console.log(`\n[command-ledger] 用例 ${passed + failed} 条，PASS ${passed} / FAIL ${failed}`)
+if (failed) {
+  console.log('失败项：')
+  for (const f of failures) console.log(`  - ${f.id} ${f.title}\n    ${f.message}`)
+  process.exitCode = 1
 }
-if (failures.length) {
-  console.log('')
-  for (const item of failures) console.log(`${item.id} ${item.title}\n  ${item.message}`)
-}
-console.log(`[command-ledger] 用例 ${passed + failed} 条，PASS ${passed} / FAIL ${failed}`)
-process.exitCode = failed ? 1 : 0

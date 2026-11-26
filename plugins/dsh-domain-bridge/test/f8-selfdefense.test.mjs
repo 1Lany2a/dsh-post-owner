@@ -159,7 +159,7 @@ try {
     eq(grabbed.ok, false, 'B1 陌生会话不能靠 claim 直接拿走体系主岗')
     eq(grabbed.code, R.CODES.AUTHORITY_DENIED, 'B2 拒绝码 AUTHORITY_DENIED')
     eq(grabbed.detail && grabbed.detail.reason, 'system-claim-denied', 'B3 理由 system-claim-denied')
-    ok(/reset-bootstrap/.test(String(grabbed.message)), 'B4 拒绝文案指路到受控恢复命令')
+    ok(/recover-system-post/.test(String(grabbed.message)), 'B4 拒绝文案指路到本机维护恢复命令（post-owner recover-system-post）')
 
     // 项目主也不行（它不是体系主，claim 体系主岗同样是越级）
     const byMain = P.claimPost(dir, { postId: 'p:p1', actorSessionId: MAIN, operationId: OPS('b-main') })

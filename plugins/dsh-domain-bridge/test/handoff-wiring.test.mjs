@@ -2,7 +2,7 @@
  * ② prepare 真接线（T16a-1）：`handoff-flow` 的六步接上**真** `create_domain_session` 与 `send`。
  *
  * 这套用例只证明 **② 层**（磁盘上的代码行为）：真调建会话、真投卡、失败不换人。
- * 真机效果（新会话真的被建出来、真的读到卡）在重启后的活进程里验 —— 见 `docs/重启后待验.md`。
+ * 真机效果（新会话真的被建出来、真的读到卡）在重启后的活进程里验 —— 见 `docs/DEVELOPER-GUIDE.md`。
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

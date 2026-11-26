@@ -169,7 +169,7 @@ try {
     eq(rows.filter((row) => row.kind === 'privilege' && row.action === 'claim').length, 1, 'C8 代认领那条动作是 claim')
 
     // 代退役：是特权；自己退役：不是
-    const delegatedRelease = P.releasePost(dirOf(root), { postId: vacant.postId, actorSessionId: MAIN, operationId: OPS('p-rel-deleg') })
+    const delegatedRelease = P.releasePost(dirOf(root), { postId: vacant.postId, expectedRevision: (readBook(root).posts[vacant.postId] || {}).revision, actorSessionId: MAIN, operationId: OPS('p-rel-deleg') })
     eq(delegatedRelease.ok, true, 'C9 代退役成功')
     rows = S.readSecurity(dirOf(root)).entries
     eq(rows.filter((row) => row.kind === 'privilege' && row.action === 'release').length, 1, 'C10 代退役记 privilege')
@@ -239,11 +239,13 @@ try {
     const allowed = new Set(Object.values(R.CODES))
     const root = mk()
     seed(root)
+    // 三条**真的会被拒**的动作（2026-11-15 更新第三条：无岗 /exit 现在是"成功但没变化"，
+    // 不再产生 deny 记录；换成"项目主代退出体系主岗"——B2 收紧后必拒的那一格）。
     P.claimPost(dirOf(root), { postId: 'p:p99', actorSessionId: 'session-w1', operationId: OPS('g1') })
     P.terminatePost(dirOf(root), { postId: 'p:p2', actorSessionId: MAIN, operationId: OPS('g2') })
-    P.releasePost(dirOf(root), { actorSessionId: 'session-nobody', operationId: OPS('g3') })
+    P.releasePost(dirOf(root), { postId: 'p:p1', actorSessionId: MAIN, operationId: OPS('g3') })
     const rows = S.readSecurity(dirOf(root)).entries.filter((row) => row.kind === 'deny')
-    ok(rows.length >= 3, 'G1 至少三条拒绝留痕')
+    ok(rows.length >= 3, `G1 至少三条拒绝留痕（实际 ${rows.length}）`)
     for (const row of rows) ok(allowed.has(row.code), `G2 错误码 ${row.code} 在 SPEC 固定清单内`)
   }
 } catch (error) {

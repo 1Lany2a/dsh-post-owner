@@ -144,8 +144,8 @@ try {
     const root = mk()
     seed(root)
     const tools = T.buildPostOwnerTools({}, cfg(dirOf(root)))
-    eq(Object.keys(tools).join(','), 'post,claim,handoff,release,terminate,board', 'B1 六个工具（5 原语 + 告示板）')
-    eq(T.POST_OWNER_TOOL_NAMES.join(','), 'post,claim,handoff,release,terminate,board', 'B2 工具名清单与实现一致')
+    eq(Object.keys(tools).join(','), 'post,claim,handoff,release,terminate,set_duty,board', 'B1 七个工具（5 身份原语 + 职责维护 + 告示板）')
+    eq(T.POST_OWNER_TOOL_NAMES.join(','), 'post,claim,handoff,release,terminate,set_duty,board', 'B2 工具名清单与实现一致')
     for (const [name, def] of Object.entries(tools)) {
       eq(def.name, name, `B3.${name} 工具名正确`)
       eq(def.parameters.type, 'object', `B4.${name} schema 是 object-rooted`)

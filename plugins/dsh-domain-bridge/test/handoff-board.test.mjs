@@ -203,36 +203,28 @@ try {
     eq(r.detail.reason, 'window-superseded', 'C17 理由 window-superseded')
   }
 
-  // ══════════════════════════════ D. T9 通讯放行
+  // ══════════════════════════════ D. T9 退役标记的历史投影（2026-11-15 起不再是门禁）
   {
     const root = mk()
     const dir = seed(root)
     const { retireSessionAtomic } = await mod('session-records')
     const retired = retireSessionAtomic(dir, 'session-w1', { by: 'session-sys-1', note: '演练退役' })
     eq(retired.ok, true, 'D1 造一个退役会话（状态记录）')
-    const gate = (name) => Retire.toolRetireGate({ name, sessionId: 'session-w1', stateDir: dir })
-    // 1.0：通讯面只剩 `send` 与 `board`（who / withdraw_domain_message / list_domain_queue 随工具面收敛下线）。
-    for (const name of ['send', 'board']) {
-      eq(gate(name).allow, true, `D2 退役者仍可用通讯面工具 ${name}`)
-    }
-    /* 2026-11-11（用户拍板「退役可逆」）：`claim` 从"被拒"改成"放行"——
-       它是退役者**回到体系的唯一通道**，认领成功后由工具层写 `retiredClearedAt` 自动解除退役。
-       其余治理工具仍然被拒：用户要的是"能回来干活"，不是"能绕开退役这把闸"。 */
-    eq(gate('claim').allow, true, 'D3 退役者可以 claim（回归通道：认领空岗后自动解除退役）')
-    eq(Retire.REENTRY_TOOL_NAMES.includes('claim'), true, 'D3b 回归通道白名单导出（可被测试/文档引用）')
-    for (const name of ['handoff', 'release', 'terminate', 'post']) {
-      eq(gate(name).allow, false, `D3c 退役者不能用治理工具 ${name}`)
-    }
-    // 2.0（T16 收尾）：只读白名单里的工具名必须**真在 1.0 工具面上**。
-    // 这条原来是 `list_domain_sessions`——它随工具面收敛到 11 个已经下线，拿它做探针等于
-    // 断言"一个永远调不到的工具被放行"（假绿）。改用真在面上的 `list_models`。
-    eq(gate('list_models').allow, true, 'D4 只读查询仍放行')
-    eq(
-      Retire.READONLY_TOOL_NAMES.includes('list_domain_sessions'),
-      false,
-      'D4b 已下线工具名不再留在只读白名单里（不许假绿）',
-    )
-    eq(Retire.MESSAGING_TOOL_NAMES.includes('send'), true, 'D5 通讯白名单导出（可被测试/文档引用）')
+    /* ── 2026-11-15（首批补修）：B2 §最小迁移顺序第 3 条 —— **旧退役门禁已停用**。
+       以前这里钉的是"退役者能用哪些工具"（白名单/黑名单）。门禁删掉之后，正确的事实变成两条：
+         · 退役标记仍然**读得到**（历史投影，`/state` 要显示它）；
+         · 它**不再参与任何判定**：`retire.js` 只导出读，不再导出任何 allow/deny 的闸。
+       所以这组的判据从"白名单放行/拒绝"改成"投影还在 + 门禁确实不存在"。 */
+    const state = Retire.retiredStateOf(Retire.readSessionRecord(dir, 'session-w1'))
+    eq(state.retired, true, 'D2 历史投影仍能读出"曾经退役"（/state 展示要用）')
+    eq(typeof Retire.isRetired, 'function', 'D2b isRetired 仍可读（展示用途）')
+    eq(typeof Retire.toolRetireGate, 'undefined', 'D3 工具闸必须已删除（门禁停用，不留死代码当第二套权限）')
+    eq(typeof Retire.commandRetireGate, 'undefined', 'D3b 命令闸必须已删除')
+    eq(typeof Retire.REENTRY_TOOL_NAMES, 'undefined', 'D3c 退役放行白名单也随之删除（没有闸就没有白名单）')
+    // 反向钉子：判定权只剩账本。一个"曾退役"的会话重新持岗后按当前任职被授权（不按旧标记）。
+    const book = { posts: { 'p:x1': { postId: 'p:x1', name: 'asr', layer: 'domain', project: 'p', ownerSessionId: 'session-w1' } } }
+    const authority = await mod('posts').then((m) => m.authorityOf(book, 'session-w1'))
+    eq(authority && authority.postId, 'p:x1', 'D4 重新在岗后按**当前任职**取得权限（旧退役标记不影响）')
   }
 
   // ══════════════════════════════ E. T10 事件流：预留 kind + 坏行容忍

@@ -1,10 +1,4 @@
-/**
- * T15 契约测试（静态夹具）：GUI 真值 = `D:\xiangmu\space\hub.html`。
- *
- * 为什么是"静态"而不是跑浏览器：地图/卡片渲染依赖真实 /state；但**契约层**（消费哪些字段、
- * 哪些命令还能呼出、幽灵入口是否摘掉）完全可以对源码做夹具断言，且能在重启前就跑。
- * 重启后另做五项回归。
- */
+/** Static checks for the repository workbench's actions and state projection. */
 
 import fs from 'node:fs'
 
@@ -23,7 +17,8 @@ function eq(actual, expected, msg) {
   ok(actual === expected, `${msg}（期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}）`)
 }
 
-const GUI = 'D:/xiangmu/space/hub.html'
+// 仓库相对路径：`<plugin>/test/` → `<plugin>/space/hub.html`。
+const GUI = new URL('../space/hub.html', import.meta.url)
 
 try {
   const text = fs.readFileSync(GUI, 'utf8')
@@ -33,16 +28,21 @@ try {
   ok(!text.includes("'/pause'") && !text.includes('"/pause"'), 'A2 HUB_UI 不再含 /pause')
   ok(!text.includes("'/resume'"), 'A3 HUB_UI 不再含 /resume')
   ok(!text.includes("'/pause-all'"), 'A4 HUB_UI 不再含 /pause-all')
-  ok(text.includes("'/handoff'") && text.includes("'/retire'") && text.includes("'/register'"), 'A5 交接/退役/注册仍可呼出')
+  ok(
+    ['post', 'claim', 'handoff', 'exit', 'terminate'].every((action) => text.includes(`data-hub-action="${action}"`)) &&
+    text.includes('window.__dshPostDeskHost?.openPostAction?.') &&
+    !/data-hub-action="(?:retire|register)"/.test(text),
+    'A5 岗位动作统一转发给宿主操作窗口，旧退役和注册入口已撤下',
+  )
   ok(!text.includes('data-act="toggle"'), 'A6 会话卡的暂停/恢复按钮已删')
 
   // ── B. J6：/adopt 幽灵入口已摘掉
   ok(!text.includes('data-act="adopt"'), 'B1 不再有 /adopt 按钮')
   ok(!text.includes('cmd: `/adopt'), 'B2 不再生成 /adopt 命令')
-  /* 2026-11-11 重构（卡内岗位平权）：未接入项目的提示不再是那句静态文案，
-     改成 `joinHint`＝一条可直接复制的 `/register` 命令。意图没变——
-     不留 `/adopt` 幽灵入口，一律指向 `/register`。 */
-  ok(text.includes('joinHint: `/register'), 'B3 未接入项目仍给出指向 /register 的接入提示（joinHint）')
+  ok(
+    /const body = c\.unregistered\s*\? `<div class="unreg-note"[^\n]*\n\s*:\s*`\$\{collaborationInboxHtml\(c\.main\)\}\$\{domainsSection\(c\)\}/.test(text),
+    'B3 未接入项目只显示接入说明，已接入项目才渲染岗位槽',
+  )
 
   // ── C. posts[] 消费（T15 第二批核心）
   ok(text.includes('st.posts'), 'C1 mapState 消费 /state.posts')

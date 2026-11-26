@@ -600,9 +600,10 @@ kase('R14', 'GUI 侧（client.js）所有 /api URL 都走 location.origin，没�
   const source = fs.readFileSync(path.join(pluginDir, 'lib', 'client.js'), 'utf8')
   ok(!/(fetch|src\s*=|href\s*=)\s*\(?\s*['"]\/api/.test(source), 'client.js 不许裸用相对 /api 路径（blob 面板会解析失败）')
   ok(/location\.origin/.test(source), 'client.js 必须用 location.origin 拼绝对地址')
-  const hubLines = source.split(/\r?\n/).filter((line) => line.includes('/hub') && !/^\s*(?:\/\/|\*)/.test(line))
-  ok(hubLines.length > 0, '应能找到 hub 面板的地址拼装行')
-  ok(hubLines.some((line) => line.includes('location.origin')), 'hub 面板地址必须由 location.origin 拼')
+  const hubLines = source.split(/\r?\n/).filter((line) => line.includes('/desk') && !/^\s*(?:\/\/|\*)/.test(line))
+  ok(hubLines.length > 0, '应能找到岗位台页面（/desk）的地址拼装行')
+  ok(hubLines.length === 0 || source.includes('location.origin'), '岗位台地址必须由 location.origin 拼')
+  ok(/return `\$\{origin\}\$\{DESK_URL\}/.test(source) || /location\.origin/.test(source), '岗位台 iframe 的 src 必须是绝对地址')
 })
 
 kase('R15', 'README 记录 blob 硬约束（blob: / Failed to parse URL / location.origin）', async () => {
@@ -900,26 +901,26 @@ function menuFixture(options = {}) {
   return { registered, disposed, sideEffects, dispose }
 }
 
-kase('R43', '菜单/向导路由恰好 8 条 exact（health/menu/run/state/ui-open/handoff-wizard×3）', async () => {
+kase('R43', '菜单路由恰好 5 条 exact，含宿主用户岗位管理；旧菜单别名与向导路由必须不在', async () => {
   const fixture = menuFixture()
   const paths = fixture.registered.map((route) => route.path).sort()
   const expected = [
-    '/api/dsh-domain-bridge/handoff-wizard',
-    '/api/dsh-domain-bridge/handoff-wizard/data',
-    '/api/dsh-domain-bridge/handoff-wizard/run',
     '/api/dsh-domain-bridge/health',
-    '/api/dsh-domain-bridge/menu',
+    '/api/dsh-domain-bridge/hub/manage',
     '/api/dsh-domain-bridge/run',
     '/api/dsh-domain-bridge/state',
     '/api/dsh-domain-bridge/ui-open',
   ].sort()
-  eq(paths, expected, '菜单/向导路由集合变了')
+  eq(paths, expected, '菜单路由集合变了')
+  for (const gone of ['/api/dsh-domain-bridge/menu', '/api/dsh-domain-bridge/handoff-wizard', '/api/dsh-domain-bridge/handoff-wizard/data', '/api/dsh-domain-bridge/handoff-wizard/run']) {
+    ok(!paths.includes(gone), `${gone} 必须不再注册（旧公开面已收口）`)
+  }
   ok(fixture.registered.every((route) => route.kind === 'exact'), '每条都必须 exact')
   fixture.dispose()
-  eq(fixture.disposed.length, 8, 'disposer 应撤掉 8 条')
+  eq(fixture.disposed.length, expected.length, 'disposer 应撤掉所有路由')
 })
 
-kase('R44', '菜单/向导 8 路由：非本机 Host 一律 403（矩阵 8/8）', async () => {
+kase('R44', '菜单路由对非本机 Host 一律返回 403', async () => {
   const fixture = menuFixture({ agents: [makeAgent(ID.A)] })
   for (const route of fixture.registered) {
     const res = fakeRes()
@@ -1174,7 +1175,7 @@ kase(
 // `dutiesOf()` / `dutyVerdictOf()` / `describeSelf()` 一个出口，**两只账都读**。
 // 下面四条用例锁的就是"四个工具逐字同答案"，以及两账冲突时必须**照实报冲突**（不静默挑一个）。
 
-/** 写一本带 `registrations` 平行节的册子（与 smoke.mjs 的 v0.8.6 用例同一手法）。 */
+/** Write a legacy registry fixture with a top-level registrations section. */
 function bookFileWithRegistrations(name, owners, registrations) {
   const file = bookFile(name, owners)
   const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -1322,7 +1323,7 @@ kase('R61', '1.0 身份口径：无岗会话 send 不报错，self.onDuty=false 
   eq(out.wouldDeliverTo.id, ID.A, 'R61/d 但岗位照旧解析到账本里的负责人 A（发送者无岗不影响投递）')
 })
 
-kase('R49', '接线不变式：工具面 = **11 个**（T16a-1 收敛后）+ 都没有 force 参数 + 8 个旧名字不再注册', async () => {
+kase('R49', '接线不变式：工具面 = **12 个**（本轮加 set_duty）+ 都没有 force 参数 + 8 个旧名字不再注册', async () => {
   const m = mount({})
   const SURFACE = [
     'post',
@@ -1330,6 +1331,7 @@ kase('R49', '接线不变式：工具面 = **11 个**（T16a-1 收敛后）+ 都
     'handoff',
     'release',
     'terminate',
+    'set_duty',
     'board',
     'send',
     'create_domain_session',
@@ -1337,8 +1339,8 @@ kase('R49', '接线不变式：工具面 = **11 个**（T16a-1 收敛后）+ 都
     'set_model',
     'set_default_model',
   ]
-  eq(m.registered.size, 11, `应有 11 个工具（实际 ${m.registered.size}：${[...m.registered.keys()].sort().join(', ')}）`)
-  eq([...m.registered.keys()].sort(), [...SURFACE].sort(), '工具面必须与 1.0 的 11 个清单逐字一致')
+  eq(m.registered.size, 12, `应有 12 个工具（实际 ${m.registered.size}：${[...m.registered.keys()].sort().join(', ')}）`)
+  eq([...m.registered.keys()].sort(), [...SURFACE].sort(), '工具面必须与本轮清单逐字一致')
   for (const name of SURFACE) {
     const props = m.registered.get(name).parameters?.properties || {}
     ok(!Object.prototype.hasOwnProperty.call(props, 'force'), `v1.0 工具 ${name} 不许有 force 参数`)

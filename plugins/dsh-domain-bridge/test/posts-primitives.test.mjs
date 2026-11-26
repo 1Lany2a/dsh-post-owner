@@ -506,30 +506,31 @@ try {
     eq(afterRelease.revision, 3, 'D6 revision 恰好 +1')
     eq(afterRelease.history[afterRelease.history.length - 1].reason, 'release', 'D7 history 记 release')
 
-    // D8 再 release：手上没岗 ⇒ 拒绝且零写盘
+    // D8 再 release（2026-11-15 起）：手上没岗 ⇒ **成功但没有变更**，零写盘、零错误
     {
       const { result, unchanged } = zeroWrite(root, () => releasePost(dir, { actorSessionId: 'session-w1', operationId: OPS('r2') }))
-      eq(result.ok, false, 'D8 无岗可交 ⇒ 拒绝')
-      eq(result.code, R.CODES.AUTHORITY_DENIED, 'D9 拒绝码 AUTHORITY_DENIED')
-      eq(result.detail.reason, 'no-post-held', 'D10 理由 no-post-held')
-      eq(unchanged, true, 'D11 拒绝零写盘')
+      eq(result.ok, true, 'D8 无岗可交 ⇒ 如实报告无变更（不再是错误）')
+      eq(result.code, null, 'D9 无变更的回执码是 null')
+      eq(result.detail.reason, 'no-post-held', 'D10 理由仍是 no-post-held')
+      eq(result.detail.changed, false, 'D10b changed=false')
+      eq(unchanged, true, 'D11 无变更零写盘')
     }
 
     // D12 代退役：项目主可以；无关岗位负责人不行
     claimPost(dir, { postId: post.postId, actorSessionId: 'session-w2', operationId: OPS('r-claim2') })
     {
-      const { result, unchanged } = zeroWrite(root, () => releasePost(dir, { postId: post.postId, actorSessionId: 'session-w1', operationId: OPS('r-byworker') }))
+      const { result, unchanged } = zeroWrite(root, () => releasePost(dir, { postId: post.postId, expectedRevision: onePost(root, post.postId).revision, actorSessionId: 'session-w1', operationId: OPS('r-byworker') }))
       eq(result.ok, false, 'D12 无关岗位负责人不能代退役')
       eq(result.code, R.CODES.AUTHORITY_DENIED, 'D13 拒绝码 AUTHORITY_DENIED')
       eq(unchanged, true, 'D14 拒绝零写盘')
     }
-    const delegated = releasePost(dir, { postId: post.postId, actorSessionId: MAIN, operationId: OPS('r-bymain') })
+    const delegated = releasePost(dir, { postId: post.postId, expectedRevision: onePost(root, post.postId).revision, actorSessionId: MAIN, operationId: OPS('r-bymain') })
     eq(delegated.ok, true, 'D15 项目主可代退役（特权动作，走 authority）')
     eq(delegated.detail.previousOwner, 'session-w2', 'D16 回执记被退役的人')
 
     // D17 对空岗 release（显式给 postId）⇒ 拒绝但码是 AUTHORITY_DENIED（前置条件不成立）
     {
-      const { result, unchanged } = zeroWrite(root, () => releasePost(dir, { postId: post.postId, actorSessionId: MAIN, operationId: OPS('r-empty') }))
+      const { result, unchanged } = zeroWrite(root, () => releasePost(dir, { postId: post.postId, expectedRevision: onePost(root, post.postId).revision, actorSessionId: MAIN, operationId: OPS('r-empty') }))
       eq(result.ok, false, 'D17 空岗没有可退役的人')
       eq(result.detail.reason, 'post-vacant', 'D18 理由 post-vacant')
       eq(unchanged, true, 'D19 拒绝零写盘')
@@ -609,6 +610,152 @@ try {
     }
     // E25 体系主可以
     eq(terminatePost(dir, { postId: qPost.postId, actorSessionId: SYS, operationId: OPS('t-q-sys') }).ok, true, 'E25 体系主可跨项目终结')
+  }
+
+  // ══════════════════════════════════════════ H. 「人」＝本机维护入口（`human:local`，2026-11-15 收窄）
+  //
+  // 旧语义（2026-11-12）里「人」是 `human:gui`（GUI 前端通道）。用户裁定后这条通道**已删**：
+  // 命令层/工具层/界面都产生不出操作者 id，只剩本机 CLI（`bin/post-owner.mjs`）能造出
+  // `human:local`。原语层因此只保留两条边界，并且**都要显式参数**：
+  //   ① 人不能当认领目标（不指定 target 就会写出 ownerSessionId='human:local' 的僵尸岗）；
+  //   ② 既有空缺体系主岗**只有** `localMaintenance:true` + 预期版本这一条恢复路径。
+  // 旧 id `human:gui` 在新语义下**不特殊**：它就是一个不存在的会话（authorityOf 回 null）。
+  {
+    const root = mk()
+    const dir = seed(root)
+    const LOCAL = R.LOCAL_ACTOR_ID
+    eq(typeof LOCAL, 'string', 'H0 posts.js 必须导出 LOCAL_ACTOR_ID（旧名 HUMAN_ACTOR_ID 已删）')
+    eq(R.isLocalActor(LOCAL), true, 'H0b 本机维护 id 被 isLocalActor 认出')
+    eq(R.isLocalActor('human:gui'), false, 'H0c 旧 id human:gui 不再特殊')
+
+    // H1 人不能把岗位认到自己名下（缺 target）
+    {
+      const vacant = openPost(dir, { project: 'p', name: 'human-target', actorSessionId: MAIN, operationId: OPS('h-open') })
+      eq(vacant.ok, true, 'H1 准备一个空岗')
+      const { result, unchanged } = zeroWrite(root, () => claimPost(dir, { postId: vacant.postId, actorSessionId: LOCAL, operationId: OPS('h1-notarget') }))
+      eq(result.ok, false, 'H1b 「人」不带 target ⇒ 拒绝（人不是账本里的会话）')
+      eq(result.code, R.CODES.AUTHORITY_DENIED, 'H1c 拒绝码 AUTHORITY_DENIED')
+      eq(result.detail.reason, 'human-needs-target', 'H1d 理由 human-needs-target')
+      eq(unchanged, true, 'H1e 拒绝零写盘')
+      // ① 旧 id `human:gui` **不再特殊**：它不推导出任何权限（authorityOf 回 null），
+      //    所以它走不到"人"这条专条上；它之所以拿不到岗位，是因为没人能把它当身份注入，
+      //    而不是因为原语又给它开了一条特例。这就是"通道已删"在原语层的等价判据。
+      eq(R.authorityOf(readBook(root), 'human:gui'), null, 'H1f 旧 id human:gui 不再从账本/豁免里推出任何权限')
+      eq(R.authorityOf(readBook(root), LOCAL).human, true, 'H1g 本机维护 id 是唯一带 human 豁免的操作者')
+      eq(
+        Object.values(readBook(root).posts).some((row) => row.ownerSessionId === LOCAL),
+        false,
+        'H1h 账本里绝不许出现 ownerSessionId=human:local（没人能退出它的僵尸岗）',
+      )
+    }
+
+    // H2 人代认领普通岗：显式 target 才认，owner 是目标会话（不是人）
+    {
+      const vacant = openPost(dir, { project: 'p', name: 'human-deleg', actorSessionId: MAIN, operationId: OPS('h2-open') })
+      const r = claimPost(dir, {
+        postId: vacant.postId,
+        targetSessionId: 'session-picked-by-human',
+        actorSessionId: LOCAL,
+        operationId: OPS('h2-claim'),
+      })
+      eq(r.ok, true, 'H2 本机维护可代认领普通岗（显式 target）')
+      eq(onePost(root, vacant.postId).ownerSessionId, 'session-picked-by-human', 'H2b owner 是目标会话，不是 human:local')
+      eq(onePost(root, vacant.postId).by, LOCAL, 'H2c by 记发起者（本机维护）')
+    }
+
+    // H3 既有空缺体系主岗：三条路分开验（本机维护恢复 / 普通会话 / 旧 id）
+    {
+      const SYS_VACANT = 'p:p8'
+      const book = readBook(root)
+      book.posts[SYS_VACANT] = {
+        postId: SYS_VACANT,
+        ...postShape({
+          name: 'ledger-system',
+          layer: 'system',
+          project: 'p',
+          ownerSessionId: null,
+          createdBy: 'session-founder',
+          revision: 5,
+          // 有过首任 ⇒ 已不是"首次建制"，普通会话再也不能自领
+          history: [{ sessionId: 'session-old-sys', from: null, to: 'session-old-sys', reason: 'claim', operationId: 'op-old', at: '2026-11-02T00:00:00.000Z' }],
+        }),
+      }
+      fs.writeFileSync(path.join(dirOf(root), 'posts.json'), JSON.stringify(book, null, 2))
+
+      // ① 本机维护，但**缺 localMaintenance 标记** ⇒ 拒绝
+      {
+        const { result, unchanged } = zeroWrite(root, () =>
+          claimPost(dir, { postId: SYS_VACANT, targetSessionId: 'session-next-sys', actorSessionId: LOCAL, expectedRevision: 5, operationId: OPS('h3-noflag') }),
+        )
+        eq(result.ok, false, 'H3 本机维护缺 localMaintenance 标记 ⇒ 拒绝')
+        eq(result.code, R.CODES.AUTHORITY_DENIED, 'H3b 拒绝码 AUTHORITY_DENIED')
+        eq(result.detail.reason, 'local-recover-flag-required', 'H3c 理由 local-recover-flag-required')
+        eq(unchanged, true, 'H3d 拒绝零写盘')
+      }
+      // ② 带标记但缺预期版本 ⇒ 拒绝（REVISION_CONFLICT 那一格）
+      {
+        const { result, unchanged } = zeroWrite(root, () =>
+          claimPost(dir, { postId: SYS_VACANT, targetSessionId: 'session-next-sys', actorSessionId: LOCAL, localMaintenance: true, operationId: OPS('h3-norev') }),
+        )
+        eq(result.ok, false, 'H3e 本机维护恢复必须带预期版本')
+        eq(result.code, R.CODES.REVISION_CONFLICT, 'H3f 拒绝码 REVISION_CONFLICT')
+        eq(result.detail.reason, 'local-recover-needs-revision', 'H3g 理由 local-recover-needs-revision')
+        eq(unchanged, true, 'H3h 拒绝零写盘')
+      }
+      // ③ 预期版本过期 ⇒ 拒绝
+      {
+        const { result, unchanged } = zeroWrite(root, () =>
+          claimPost(dir, { postId: SYS_VACANT, targetSessionId: 'session-next-sys', actorSessionId: LOCAL, localMaintenance: true, expectedRevision: 1, operationId: OPS('h3-stalerev') }),
+        )
+        eq(result.ok, false, 'H3i 预期版本对不上 ⇒ 拒绝')
+        eq(result.code, R.CODES.REVISION_CONFLICT, 'H3j 拒绝码 REVISION_CONFLICT')
+        eq(unchanged, true, 'H3k 拒绝零写盘')
+      }
+      // ④ 旧 id human:gui 走同一条路 ⇒ 不特殊，按"没有权限的陌生人"拒
+      {
+        const { result, unchanged } = zeroWrite(root, () =>
+          claimPost(dir, { postId: SYS_VACANT, targetSessionId: 'session-next-sys', actorSessionId: 'human:gui', localMaintenance: true, expectedRevision: 5, operationId: OPS('h3-oldgui') }),
+        )
+        eq(result.ok, false, 'H3l 旧 id human:gui 不再是特权操作者')
+        eq(result.code, R.CODES.AUTHORITY_DENIED, 'H3m 拒绝码 AUTHORITY_DENIED')
+        eq(unchanged, true, 'H3n 拒绝零写盘')
+      }
+      // ⑤ 普通会话自领既有空缺体系主岗 ⇒ 拒绝（旧实现"谁都能一步拿全局权限"那条洞）
+      {
+        const { result, unchanged } = zeroWrite(root, () =>
+          claimPost(dir, { postId: SYS_VACANT, actorSessionId: 'session-climber', operationId: OPS('h3-climb') }),
+        )
+        eq(result.ok, false, 'H3o 普通会话不能自领既有空缺体系主岗')
+        eq(result.code, R.CODES.AUTHORITY_DENIED, 'H3p 拒绝码 AUTHORITY_DENIED')
+        eq(result.detail.reason, 'system-claim-denied', 'H3q 理由 system-claim-denied')
+        eq(unchanged, true, 'H3r 拒绝零写盘')
+      }
+      // ⑥ 本机维护 + localMaintenance + 预期版本 ⇒ 唯一合法的恢复路径
+      const recovered = claimPost(dir, {
+        postId: SYS_VACANT,
+        targetSessionId: 'session-restored-sys',
+        actorSessionId: LOCAL,
+        localMaintenance: true,
+        expectedRevision: 5,
+        operationId: OPS('h3-recover'),
+      })
+      eq(recovered.ok, true, 'H3s 本机维护可恢复既有空缺体系主岗')
+      eq(onePost(root, SYS_VACANT).ownerSessionId, 'session-restored-sys', 'H3t 体系主岗恢复给目标会话（不是人）')
+      eq(onePost(root, SYS_VACANT).revision, 6, 'H3u revision 恰好 +1')
+    }
+
+    // H4 人不能开体系主岗（自举也不许：自举只此一次，不能靠"本机维护"点出来）
+    {
+      const fresh = mk()
+      const freshDir = dirOf(fresh)
+      const { result, unchanged } = zeroWrite(fresh, () =>
+        openPost(freshDir, { project: 'p', name: 'system', note: '空账本', actorSessionId: R.LOCAL_ACTOR_ID, operationId: OPS('h4-open') }),
+      )
+      eq(result.ok, false, 'H4 本机维护不能开体系主岗')
+      eq(result.code, R.CODES.AUTHORITY_DENIED, 'H4b 拒绝码 AUTHORITY_DENIED')
+      eq(result.detail.reason, 'human-cannot-post-system', 'H4c 理由 human-cannot-post-system')
+      eq(unchanged, true, 'H4d 拒绝零写盘（连目录都不建）')
+    }
   }
 
   // ══════════════════════════════════════════ F. 空账本 / 缺 stateDir

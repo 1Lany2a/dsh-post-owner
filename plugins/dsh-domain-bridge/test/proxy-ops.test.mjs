@@ -126,7 +126,7 @@ await kase('P1', '代退役 + 目标在线 ⇒ notify.delivered=true，send 恰�
   })
   const send = fakeSend()
   const tools = toolsWith({ stateDir: dir, send: send.definition })
-  const receipt = await tools.release.execute({ postId: 'p:x1', operationId: 'op-p1' }, as(MAIN))
+  const receipt = await tools.release.execute({ postId: 'p:x1', expectedRevision: 1, operationId: 'op-p1' }, as(MAIN))
 
   eq(receipt.ok, true, `代退役应当成功（实际 ${receipt.code || ''} ${receipt.message || ''}）`)
   eq(receipt.notify.delivered, true, 'notify.delivered 必须为 true（目标在线、inject 已进 inbox）')
@@ -140,6 +140,31 @@ await kase('P1', '代退役 + 目标在线 ⇒ notify.delivered=true，send 恰�
   eq(receipt.postId, 'p:x1', '不传重复 id 也不许改成别的岗')
 })
 
+// ══════════════════════════════════════════ P1b 重放：不再提交、不再通知
+
+await kase('P1b', '同一 operationId 重放 ⇒ replayed=true、账本不再变、send 不重复发', async () => {
+  const dir = caseDir()
+  seed(dir, {
+    'p:x1': { postId: 'p:x1', ...postShape({ name: 'asr', project: 'p', ownerSessionId: TARGET }) },
+    'p:p2': { postId: 'p:p2', ...postShape({ name: 'main', layer: 'project', project: 'p', ownerSessionId: MAIN }) },
+  })
+  const send = fakeSend()
+  const tools = toolsWith({ stateDir: dir, send: send.definition })
+  const args = { postId: 'p:x1', expectedRevision: 1, operationId: 'op-p1b' }
+  const first = await tools.release.execute(args, as(MAIN))
+  eq(first.ok, true, '第一次应当成功')
+  eq(send.calls.length, 1, '第一次发了 1 条通知')
+  const snapshot = fs.readFileSync(path.join(dir, 'posts.json'), 'utf8')
+
+  const second = await tools.release.execute(args, as(MAIN))
+  eq(second.ok, true, '重放回成功')
+  eq(second.replayed, true, '必须标明这是重放')
+  eq(fs.readFileSync(path.join(dir, 'posts.json'), 'utf8'), snapshot, '重放不许再写账本')
+  eq(send.calls.length, 1, '**重放不许再发一次通知**（多一次就是给同一个人刷屏）')
+  eq(second.notify && second.notify.attempted, false, '重放回执里 notify.attempted=false')
+  eq(second.notify && second.notify.reason, 'replayed', 'reason=replayed')
+})
+
 // ══════════════════════════════════════════ P2 离线目标：如实报没送到
 
 await kase('P2', '代退役 + 目标离线 ⇒ delivered=false 且带 reason；账本照常已改（不受通知影响）', async () => {
@@ -150,7 +175,7 @@ await kase('P2', '代退役 + 目标离线 ⇒ delivered=false 且带 reason；�
   })
   const send = fakeSend({ result: { delivered: false, reason: 'unreachable-race' } })
   const tools = toolsWith({ stateDir: dir, send: send.definition })
-  const receipt = await tools.release.execute({ postId: 'p:x1', operationId: 'op-p2' }, as(MAIN))
+  const receipt = await tools.release.execute({ postId: 'p:x1', expectedRevision: 1, operationId: 'op-p2' }, as(MAIN))
 
   eq(receipt.ok, true, '投递失败不许把 release 变成失败（账本已经改了）')
   eq(receipt.notify.attempted, true, '确实尝试过')
@@ -173,7 +198,7 @@ await kase('P3', '自己交出自己 ⇒ attempted=false / reason=self-release�
   const tools = toolsWith({ stateDir: dir, send: send.definition })
 
   // 自己交出自己：postId 指向自己那个岗
-  const byId = await tools.release.execute({ postId: 'p:p2', operationId: 'op-p3a' }, as(MAIN))
+  const byId = await tools.release.execute({ postId: 'p:p2', expectedRevision: 1, operationId: 'op-p3a' }, as(MAIN))
   eq(byId.ok, true, '自己交出自己本来就合法')
   eq(byId.notify.attempted, false, '自己交出自己**不发**通知')
   eq(byId.notify.reason, 'self-release', 'reason 必须是 self-release')
@@ -181,10 +206,16 @@ await kase('P3', '自己交出自己 ⇒ attempted=false / reason=self-release�
   eq(ownerOf(dir, 'p:p2'), null, '账本照常改成空岗')
 
   // 常态路径：不带 postId 交出自己当前持有的岗 —— 同样不发
+  const beforeNoop = postsBytes(dir)
   const noPostId = await tools.release.execute({ operationId: 'op-p3b' }, as(WORKER))
-  // WORKER 现在没有岗 ⇒ 这条应当被拒；换一个持岗的会话来验常态路径
-  eq(noPostId.ok, false, 'WORKER 没岗时被拒（这是原语既有行为）')
-  eq(send.calls.length, 0, '被拒路径更不许发通知')
+  // 2026-11-15：WORKER 这时没岗，但**没岗不是错误**（用户裁定：如实报告"没有变更"）。
+  // 判据随之改成"成功但没有变更"，并且同样不许发通知。
+  eq(noPostId.ok, true, '没岗时如实报告没有变更（不再当错误）')
+  eq(noPostId.detail.changed, false, 'detail.changed 必须是 false')
+  eq(noPostId.detail.reason, 'no-post-held', '理由 no-post-held')
+  eq(Object.prototype.hasOwnProperty.call(noPostId, 'notify'), false, '没有变更就不该有通知字段')
+  eq(send.calls.length, 0, '没有变更 ⇒ send 零调用')
+  ok(beforeNoop.equals(postsBytes(dir)), '没有变更 ⇒ **账本一个字节都不动**（命门：noop 不许写盘）')
 })
 
 await kase('P3b', '不带 postId 交出自己持有的岗（常态路径）⇒ 也是 self-release，send 零调用', async () => {
@@ -211,7 +242,7 @@ await kase('P4', '拿不到 send 定义 ⇒ attempted=false / send-unavailable�
   })
   // 宿主工具表里没有 send，config 里也没有 defs
   const tools = toolsWith({ stateDir: dir, send: null })
-  const receipt = await tools.release.execute({ postId: 'p:x1', operationId: 'op-p4' }, as(MAIN))
+  const receipt = await tools.release.execute({ postId: 'p:x1', expectedRevision: 1, operationId: 'op-p4' }, as(MAIN))
 
   eq(receipt.ok, true, '送不出通知也不能影响 release 成功')
   eq(receipt.notify.attempted, false, '没拿到 send ⇒ attempted=false')
@@ -230,7 +261,7 @@ await kase('P5', '越权代退役被拒 ⇒ ok=false、send 零调用、账本�
   const send = fakeSend()
   const tools = toolsWith({ stateDir: dir, send: send.definition })
   const before = postsBytes(dir)
-  const receipt = await tools.release.execute({ postId: 'p:x1', operationId: 'op-p5' }, as(WORKER))
+  const receipt = await tools.release.execute({ postId: 'p:x1', expectedRevision: 1, operationId: 'op-p5' }, as(WORKER))
 
   eq(receipt.ok, false, 'domain 岗的负责人越权代退役必须被拒')
   eq(receipt.code, 'AUTHORITY_DENIED', '拒绝码 AUTHORITY_DENIED')
@@ -251,7 +282,7 @@ await kase('P6', 'send.execute 抛错 ⇒ release 不抛、notify 如实写失�
   })
   const send = fakeSend({ throws: 'host dispatch exploded' })
   const tools = toolsWith({ stateDir: dir, send: send.definition })
-  const receipt = await tools.release.execute({ postId: 'p:x1', operationId: 'op-p6' }, as(MAIN))
+  const receipt = await tools.release.execute({ postId: 'p:x1', expectedRevision: 1, operationId: 'op-p6' }, as(MAIN))
 
   eq(receipt.ok, true, 'best-effort 不许变成崩溃：release 必须仍然成功')
   eq(receipt.notify.attempted, true, '尝试过')
@@ -260,7 +291,7 @@ await kase('P6', 'send.execute 抛错 ⇒ release 不抛、notify 如实写失�
   ok(String(receipt.notify.error).includes('host dispatch exploded'), '原始错误带出来（排障要用）')
   eq(ownerOf(dir, 'p:x1'), null, '账本照常已改')
   // 脚本能继续：后面还能正常调一次工具
-  const again = await tools.release.execute({ postId: 'p:x1', operationId: 'op-p6b' }, as(MAIN))
+  const again = await tools.release.execute({ postId: 'p:x1', expectedRevision: 1, operationId: 'op-p6b' }, as(MAIN))
   eq(again.ok, false, '空岗再 release ⇒ 被拒（说明工具实例仍然可用，没被上一次抛错弄坏）')
 })
 

@@ -19,6 +19,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { claimPost, ensureSystemPost } from '../lib/core/primitives.js'
+import { LOCAL_ACTOR_ID, readBook } from '../lib/core/posts.js'
 
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-apply-boot-'))
@@ -99,13 +101,24 @@ try {
 }
 
 const fatal = warns.filter((line) => /apply failed|is not defined|Cannot read|TypeError|ReferenceError/.test(line))
+const bootStateDir = path.join(ROOT, 'state')
+const [builtin] = Object.values(readBook(bootStateDir).book.posts)
+ok(builtin.layer === 'system' && builtin.name === builtin.project && builtin.ownerSessionId === null, '加载后自带同名空体系主岗')
+ok(ensureSystemPost(bootStateDir, { name: '其他目录' }).ok && Object.keys(readBook(bootStateDir).book.posts).length === 1, '重载或目录变化不创建第二个体系主岗')
+const target = 'session-fresh-dsh'
+const identity = { postId: builtin.postId, expectedRevision: builtin.revision }
+ok(!claimPost(bootStateDir, { ...identity, actorSessionId: target }).ok, '没有宿主授权的会话不能自行取得体系权限')
+ok(claimPost(bootStateDir, { ...identity, actorSessionId: LOCAL_ACTOR_ID, targetSessionId: target, localMaintenance: true }).ok,
+  '经宿主所有者确认可任命自动主岗的首任')
 ok(fatal.length === 0, `apply 不许有致命 warn（实际：${fatal.join(' | ') || '无'}）`)
 ok(
   warns.some((line) => /loaded v\d+\.\d+\.\d+ \(tools:/.test(line)),
   '加载日志必须打印（它是 apply 的最后一句：没打印＝中间被异常截断）',
 )
 
-// ① 工具面：恰好 11 个，且就是 1.0 那 11 个（多一个少一个都算破面）
+// ① 工具面：恰好 12 个，且就是本轮后端收敛后的那 12 个（多一个少一个都算破面）
+// 2026-11-16（B1/B6 批次）：`set_duty` 加入——职责维护是 B1 D2 要求的受控写入口，
+// 它和五原语共用同一把事务锁与同一张权限表，所以登记在同一个工具面上。
 const EXPECTED = [
   'create_domain_session',
   'list_models',
@@ -116,12 +129,13 @@ const EXPECTED = [
   'handoff',
   'release',
   'terminate',
+  'set_duty',
   'board',
   'send',
 ].sort()
 ok(
   JSON.stringify([...registered.keys()].sort()) === JSON.stringify(EXPECTED),
-  `工具面必须恰好是 11 个（实际 ${registered.size}：${[...registered.keys()].join(', ')}）`,
+  `工具面必须恰好是 12 个（实际 ${registered.size}：${[...registered.keys()].join(', ')}）`,
 )
 
 // ② 命令面：十条（2026-11-09 起；此前是九条）
@@ -129,37 +143,31 @@ ok(
 // ⇒ 命令面从九条变十条。这条断言没放宽：比的仍是"真实命令表与该清单逐字相同"，
 // 只是清单里多了 `spawn`。类比的既有纪律：新增命令必须**同一轮**把这份清单改齐，
 // 否则这里的红就是"有人加了命令却没登记"——那正是它存在的意义。
-const EXPECTED_COMMANDS = [
-  'register',
-  'initialize',
-  'handoff',
-  'retire',
-  'release',
-  'post',
-  'spawn',
-  'newpost',
-  'unpost',
-  // 2026-11-11（用户九条清单）：菜单有「认领岗位」「让岗位换人」两个入口，
-  // 命令层补齐了 `/claim` / `/transfer`（补之前从菜单点进去必然失败）。
-  'claim',
-  'transfer',
-  'deretire',
-].sort()
+// 2026-11-15（首批）：公开命令面收敛到**六条**（任职与退出）。旧九条入口移出公开版，
+// 留在生产切换那边；这条断言比对的仍是"真实命令表与该清单逐字相同"。
+// 2026-11-16（B6/B1 批次）：新增 `/context`（读岗位正文）、`/project`（材料确认与补缺）、
+// `/duty`（显式职责维护）——它们是新契约的只读/受控入口，不是旧入口回头。
+// 2026-11-17（V31）：新增 `/desk`——岗位台的**会话授权票**入口（宿主在会话里签一张 15 分钟的票，
+// 页面凭票才能读详情、做分段保存）。它不是账本写命令，权限判定仍在原语里。
+const EXPECTED_COMMANDS = ['desk', 'status', 'context', 'project', 'post', 'claim', 'duty', 'handoff', 'exit', 'terminate'].sort()
 ok(
   JSON.stringify(commandDefs.map((d) => d.name).sort()) === JSON.stringify(EXPECTED_COMMANDS),
-  `斜杠命令必须恰好十二条（实际：${commandDefs.map((d) => d.name).join(', ')}）`,
+  `斜杠命令必须与本轮命令表逐字相同（实际：${commandDefs.map((d) => d.name).join(', ')}）`,
 )
 
-// ③ 路由面：菜单 3 条 + hub 7 条（路径都是固定 exact，不接子路径）
+// ③ 路由面：菜单 4 条 + hub 7 条（路径都是固定 exact，不接子路径）
+//    2026-11-16（B7）：`/menu`（旧命令别名表）与 `/handoff-wizard` 三条已撤下。
 const paths = routes.map((route) => String(route.path))
 for (const need of [
   '/api/dsh-domain-bridge/health',
-  '/api/dsh-domain-bridge/menu',
   '/api/dsh-domain-bridge/run',
   '/api/dsh-domain-bridge/state',
   '/api/dsh-domain-bridge/hub',
 ]) {
   ok(paths.includes(need), `路由必须注册：${need}（实际：${paths.join(', ')}）`)
+}
+for (const gone of ['/api/dsh-domain-bridge/menu', '/api/dsh-domain-bridge/handoff-wizard']) {
+  ok(!paths.includes(gone), `旧入口必须不再注册：${gone}`)
 }
 
 // ④ apply 的返回值必须是 disposer（宿主只收集它；缺了会在重载时留下失效旧路由）
