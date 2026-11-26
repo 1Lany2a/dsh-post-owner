@@ -324,8 +324,10 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   .panel.left{left:auto;right:8px;top:12px;height:auto}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-.embed #btnTheme,.embed #lnkHub,.embed .brand,.embed .tabs,.embed .axis-note{display:none!important}
-.embed .brand span{display:none}
+/* 嵌入（hub 右栏）时收掉本页自己的页头：外层已有「协作空间 · 体系拓扑图/文件三维图」，
+   再画一遍就是两个同名标题叠在一起（用户 2026-11-24 图1–3）。 */
+.embed .brand,.embed .tabs,.embed .axis-note,.embed #btnTheme,.embed #lnkHub{display:none!important}
+.embed .top{padding:6px 10px;border-bottom-color:transparent}
 
 /* ---- 详情栏：右侧固定卡片列（默认收起；点节点展开；× 收起） ---- */
 .panel.right.v9{width:var(--col-w);padding:0;background:transparent;border:0;box-shadow:none;isolation:auto;
@@ -375,14 +377,20 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 .relgroup{display:flex;flex-direction:column;gap:3px}
 .relgroup > .gl{font-size:9px;color:var(--dim2);letter-spacing:var(--track)}
 @media (max-width:860px){.stage{--dock-x:8px}}
-.embed #btnTheme,.embed #lnkHub,.embed .brand,.embed .tabs,.embed .axis-note{display:none!important}
-.embed .brand span{display:none}
 </style>
 <script>
 (function () {
+  /* 与 topology.html 同一份基址规则：http(s) 来源一律用它（origin 读作 'null' 时退回 URL 目录），
+     否则本机打开时导航与资源会指向不存在的 dsh-app://app。 */
   try {
     var o = location.origin;
-    window.__ORIGIN = (o && o !== 'null' && o !== undefined) ? o : (location.protocol === 'file:' ? '' : 'dsh-app://app');
+    if (o && o !== 'null' && o !== undefined) { window.__ORIGIN = o; return; }
+    if (/^https?:$/i.test(location.protocol) && location.href) {
+      window.__ORIGIN = location.href.replace(/[?#].*$/, '').replace(/\/[^/]*$/, '');
+      if (!window.__ORIGIN) window.__ORIGIN = location.protocol + '//' + location.host;
+      return;
+    }
+    window.__ORIGIN = location.protocol === 'file:' ? '' : 'dsh-app://app';
   } catch (e) { window.__ORIGIN = 'dsh-app://app'; }
 })();
 (function () {
@@ -397,8 +405,8 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 <div class="app">
   <header class="top">
     <div class="brand">
-      <b>会话协作空间</b>
-      <span>文件三维图</span>
+      <b class="brand-main">文件三维图</b>
+      <span class="brand-sub">分层：机制 · 功能 · 文件</span>
     </div>
     <nav class="tabs" aria-label="视图切换">
       <a id="lnkHub" href="hub.html" data-tip="返回会话管理入口"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
@@ -743,6 +751,18 @@ let GAP_ANCHOR_I = 0;
 let GAP_ANCHOR_Y = 0;
 let LAYER_Y_CUR = [];
 let gapGeomReady = false;
+/**
+ * 展开/折叠一组时**不要重解层间距**（2026-11-25 Demo 前缺陷②的第二个根因）。
+ *
+ * 以前点开一个簇之后会调 applyLayerGap()：它按"这一层画出来的最大半径"重算 Δy，
+ * 而展开瞬间这一层的节点从"簇圆"变成"小环"，R 变了 ⇒ Δy 变 ⇒ **整层连同它的节点一起往上/下平移**
+ * （实测：簇圆在屏幕 y≈108，展开后成员跑到 y≈516）。用户看到的就是
+ *   「我点的是这个圆，展开出来的东西却出现在另一个地方」—— 正是"展开/折叠显示不对应"。
+ * 层间距只应该在**布局切换 / 视口变化 / 拖动滑杆**时重解；展开折叠属于"同一层的内部展开"，
+ * 位置必须原地不动，否则控件与内容脱节。
+ * 这个开关就让 applyLayerGap() 在展开折叠期间**什么都不做**（几何量仍按原值保留）。
+ */
+let gapFrozenForExpand = false;
 function ensureGapGeometry() {
   if (gapGeomReady) return;
   gapGeomReady = true;
@@ -942,6 +962,11 @@ function refreshGapCheck() {
 }
 /* 摆一次层 y（自动档 / 人工档同一条闭式解），并把自检字段刷新到位 */
 function applyLayerGap() {
+  if (gapFrozenForExpand) {
+    /* 展开/折叠期间：原地不动（见 gapFrozenForExpand 的说明）。只刷新读数，不摆层。 */
+    refreshGapCheck();
+    return { ratio: gapRatioOf(), measured: GAP_MEASURED, auto: GAP_RATIO == null, frozen: true };
+  }
   placeLayersByRatio(gapRatioOf());
   refreshGapCheck();
   return { ratio: gapRatioOf(), measured: GAP_MEASURED, auto: GAP_RATIO == null };
@@ -955,6 +980,42 @@ const collapsedCluster = (n) => {
   const c = CLUSTER_BY_ID.get(cid);
   return c && !clusterExpanded(c) ? c : null;
 };
+/**
+ * 展开组的组框现在**画没画出来**（2026-11-25 复验补的边界）。
+ *
+ * ⚠ Codex 复验指出的真问题：drawClusters() 在层被筛掉时 `continue`，
+ * 于是那个组这一帧**没画框**、`c._bbox` 还是上一帧的旧坐标。而命中函数只看
+ * 「可折叠 + 已展开 + 有 _bbox」，不看层可见 ⇒ 筛掉这一层之后，屏幕上啥都没有的地方
+ * 仍然拦得住点击，还会把看不见的组"折叠"掉。
+ *
+ * 判据只写这一份，**画（drawClusters）与命中（expandedClusterBoxAt）共用**：
+ * 一个框要有几何（_bbox）**并且**它所在的层当前是可见的，才算"真的画出来了"。
+ * 每帧开头 drawClusters() 会把所有 _bbox 清空，所以"上帧遗留"在这里根本不可能成立。
+ */
+function clusterBoxVisible(c) {
+  if (!c || !c._bbox) return false;
+  if (!c.collapsible || !clusterExpanded(c)) return false;
+  return typeOn.has(ctKey(c.no));          // 与 drawClusters() 的层可见判据逐字一致
+}
+/**
+ * 展开态的「组框」命中：屏幕点是否落在某个**当前真画出来**的组框内（2026-11-25 缺陷②）。
+ * 框的几何由 drawClusters() 每帧写进 c._bbox —— 这里只读，不自己算第二份。
+ * 只认**可折叠、已展开、且层可见**的组（见 clusterBoxVisible），
+ * 所以折叠组的圆点不会跟它抢，被筛掉的层也不会留下隐形点击区。
+ *
+ * 组框相交时的确定性（复验要求）：**后画的在上面**。drawClusters() 按 CLUSTERS 顺序画，
+ * 后者覆盖前者；命中这里就按**逆序**扫，取最后画的那个 —— 与眼睛看到的一致，且唯一。
+ */
+function expandedClusterBoxAt(x, y) {
+  if (layoutMode !== 'cnn') return null;
+  for (let i = CLUSTERS.length - 1; i >= 0; i--) {
+    const c = CLUSTERS[i];
+    if (!clusterBoxVisible(c)) continue;
+    const b = c._bbox;
+    if (x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2) return c;
+  }
+  return null;
+}
 const endpointOf = (id) => {
   const n = byId.get(id);
   const c = n ? collapsedCluster(n) : null;
@@ -1202,7 +1263,8 @@ const relOn = new Set(layoutMode === 'cnn' ? ['supported_by', 'implemented_in', 
 const dirOn = new Set();
 // 「只看文件层」时才给文件节点出标签（避免 42 个文件标签糊满屏）
 const filesOnly = () => typeOn.size === 1 && typeOn.has('file');
-let scopeFocus = null;
+/* 2026-11-25（缺陷④）：「来自体系拓扑的映射收缩」已取消，scopeFocus 不再存在；
+   本图只按自己的搜索/类型/证据/目录筛选。 */
 const dirOf = (n) => {
   if (n.type !== 'file') return null;
   const rel = (n.props && n.props.rel) || '';
@@ -1224,7 +1286,7 @@ function visible(n) {
   if (!verOn.has(n.verified)) return false;
   if (layoutMode === 'cnn' && collapsedCluster(n)) return false;
   if (n.type === 'file' && dirOn.size && !dirOn.has(dirOf(n))) return false;
-  if (scopeFocus && !scopeFocus.ids.has(n.id)) return false;
+  /* 2026-11-25（缺陷④）：scopeFocus（来自体系拓扑的映射收缩）已取消，本图只看自己的筛选。 */
   return true;
 }
 function endVisible(id) {
@@ -1412,11 +1474,71 @@ function textLabel(n, px, r, dimmed, depth2) {
   ctx.fillText(label, px.x, by);
   ctx.restore();
 }
+/**
+ * 簇的两种状态都要"画得出来"，否则控件与内容对不上（2026-11-25 Demo 前缺陷②）：
+ *   · 折叠：一个圆 + 数量 + 组名（原来的样子）；
+ *   · **展开：一圈虚线包住这一组的成员 + 组名**（本轮新增）。
+ * 为什么必须加：以前点开一个簇，簇圆直接消失，成员按 1.7 倍撒开，
+ * 但**没有任何东西说明"这几个点是一组的"** —— 在 130 个点的画面里，
+ * 展开后的组和别组的点糊成一片，用户看到的就是"展开了，但显示不对应"。
+ * 现在展开态留一个组框（虚线 + 组名 + 数量），再点框里任意位置就是"这一组收起"。
+ * 只画框、不占位、不改布局：位置仍由 posCnn 决定，框是按成员屏幕位置实时算的。
+ */
 function drawClusters() {
   if (layoutMode !== 'cnn') return;
+  /* ⚠ 每帧先把所有组的框几何清空（2026-11-25 复验）：这一帧没画框的组必须没有几何，
+     否则筛掉一层之后，上一帧的框还会留在命中区里"拦点击 + 折叠看不见的组"。
+     清空 + 下面按同一判据回填 = 几何永远描述"当前这一帧真的画了什么"。 */
+  for (const c of CLUSTERS) c._bbox = null;
   for (const c of CLUSTERS) {
-    if (clusterExpanded(c) || !c._p) continue;
     if (!typeOn.has(ctKey(c.no))) continue;
+    /* ---- 展开态：组框 ---- */
+    if (clusterExpanded(c)) {
+      if (!c.collapsible) continue;                 // 本来就不折叠的小层：没有"组"的概念，不画框
+      const pts = c.ids.map((id) => proj.get(id)).filter(Boolean);
+      if (!pts.length) { c._bbox = null; continue; }
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      for (const p of pts) { if (p.x < x1) x1 = p.x; if (p.x > x2) x2 = p.x; if (p.y < y1) y1 = p.y; if (p.y > y2) y2 = p.y; }
+      const pad = 14;
+      x1 -= pad; y1 -= pad - 4; x2 += pad; y2 += pad;
+      c._bbox = { x1, y1, x2, y2 };
+      const col = c.color;
+      ctx.save();
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 1;
+      ctx.beginPath();
+      const rr = 7;
+      ctx.moveTo(x1 + rr, y1); ctx.lineTo(x2 - rr, y1); ctx.quadraticCurveTo(x2, y1, x2, y1 + rr);
+      ctx.lineTo(x2, y2 - rr); ctx.quadraticCurveTo(x2, y2, x2 - rr, y2);
+      ctx.lineTo(x1 + rr, y2); ctx.quadraticCurveTo(x1, y2, x1, y2 - rr);
+      ctx.lineTo(x1, y1 + rr); ctx.quadraticCurveTo(x1, y1, x1 + rr, y1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      /* 组名放框顶边（压在线上，左侧留一点），数量跟在后面。
+         2026-11-25：以前这里直接用 fillRect 涂背景，会盖住 L1/L2 的层标签；
+         现在先走 labelFree() 找一个不压别家的位置，找不到就退到框内左上角，
+         并且**不涂不透明底**（改成同底色的半透明描边字），不再吃掉下面的标签。 */
+      ctx.font = '600 9.5px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
+      const txt = c.short + ' ' + c.count;
+      const tw = ctx.measureText(txt).width + 6;
+      const cands = [
+        { x1: x1 + 8, y1: y1 - 7, x2: x1 + 8 + tw, y2: y1 + 5 },                 // 框顶边
+        { x1: x1 + 8, y1: y1 + 3, x2: x1 + 8 + tw, y2: y1 + 15 },                // 框内左上
+        { x1: x2 - 8 - tw, y1: y1 - 7, x2: x2 - 8, y2: y1 + 5 },                 // 框顶右边
+      ];
+      let lb = cands[0];
+      for (const cand of cands) { if (labelFree(cand)) { lb = cand; break; } }
+      labelBoxes.push(lb);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3; ctx.strokeStyle = C.bg;
+      ctx.strokeText(txt, lb.x1 + 3, (lb.y1 + lb.y2) / 2);
+      ctx.fillStyle = hexA(col, 0.95);
+      ctx.fillText(txt, lb.x1 + 3, (lb.y1 + lb.y2) / 2);
+      ctx.restore();
+      continue;
+    }
+    /* ---- 折叠态：簇圆 ---- */
+    if (!c._p) continue;
     const p = c._p;
     const s = Math.max(15, Math.min(26, 9 + Math.sqrt(c.count) * 3.6));
     const col = c.color;
@@ -1435,6 +1557,7 @@ function drawClusters() {
     ctx.fillText(c.short, p.x, above ? p.y - s - 4 : p.y + s + 4);
     ctx.restore();
     c._r = s + 6;
+    /* 折叠态没有框（上面每帧已统一清空，这里不再需要单独置空） */
   }
 }
 function drawEdges() {
@@ -1796,8 +1919,10 @@ function buildChips() {
       if (allOpen) expandedClusters.clear();
       else for (const c of CLUSTERS) if (c.collapsible) expandedClusters.add(c.id);
       buildChips(); syncMeta(); markDirty();
-      /* 展开/折叠换了这层「画出来的最大半径」⇒ 按同一闭式解重摆一次（比值恒等于 ratio） */
-      applyLayerGap();
+      /* 全展开/全折叠同样是"层内展开"，不重解层间距（见 gapFrozenForExpand）：
+         重解会把整层平移走，用户点的那一下和看到的结果对不上。 */
+      gapFrozenForExpand = true;
+      try { applyLayerGap(); } finally { gapFrozenForExpand = false; }
       syncGapUI();
     }, undefined, '超过 25 个节点的层默认折叠成簇；点簇可逐个展开'));
   }
@@ -2038,20 +2163,10 @@ function renderDetail(n) {
   if (!out.length && !inc.length) rc._bd.appendChild(dNote(n.type === 'gap' ? '缺口节点按规范不连边。' : '没有已核对的关系——不画假线。'));
   body.appendChild(rc);
 
-  const links = (S.crossLinks || []).filter((l) => l.nodeId === n.id);
-  const cc = dCard('跨视图映射', links.length);
-  if (links.length) {
-    const names = new Map((A ? A.nodes : []).map((x) => [x.id, x.name]));
-    for (const l of links) {
-      const a = el('a', 'rel');
-      a.href = abs('topology') + '?focus=' + encodeURIComponent(l.entityId);
-      a.appendChild(el('span', 'arrow', '◈'));
-      a.appendChild(el('span', 'nm', names.get(l.entityId) || l.entityId));
-      if (l.basis) a.setAttribute('data-tip', l.basis);
-      cc._bd.appendChild(a);
-    }
-  } else cc._bd.appendChild(dNote('没有可靠映射：不跳转、不猜。'));
-  body.appendChild(cc);
+  /* 2026-11-25（Demo 前缺陷④）：**取消跨视图映射**。
+     以前这里有一张「跨视图映射」卡，点条目会跳去体系拓扑图（?focus=…）；
+     现在两图各自独立——文件图不跟体系拓扑的选择走，也不把拓扑的筛选带过来。
+     本图的机制/功能/文件关系仍在上面的「对外/被指向」里完整保留。 */
 
   const sc = dCard('数据来源');
   sc._bd.appendChild(dNote('space.json · views.network.nodes["' + n.id + '"] · generatedAt ' + S.generatedAt));
@@ -2412,17 +2527,40 @@ canvas.addEventListener('pointerup', (e) => {
   drag = null;
   if (moved < 4) {
     const rect = canvas.getBoundingClientRect();
-    const id = hit(e.clientX - rect.left, e.clientY - rect.top);
-    if (id && id.startsWith('cluster:')) {
+    const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+    /* 2026-11-25（缺陷② + 复验补的边界）：点击优先级，顺序即语义——
+        ① **点到具体节点**（文件 / 机制 / 功能）⇒ 永远是"看它的详情"。
+           这是本页最核心的操作，任何组框都不许把它抢走（复验明确要求保底）。
+        ② 点到的不是节点，而落在某个**当前真画出来**的组框里 ⇒ 收回这一组。
+        ③ 点到折叠簇圆 ⇒ 展开这一组。
+        ④ 其余（空白）⇒ 清选。
+       组框只吃"节点之外的空白"，因此"框压在某个文件节点上"时点节点仍是详情。 */
+    const id = hit(sx, sy);
+    const nodeHit = id && !String(id).startsWith('cluster:') ? id : null;
+    const boxHit = nodeHit ? null : expandedClusterBoxAt(sx, sy);
+    if (nodeHit) {
+      select(nodeHit);
+    } else if (boxHit) {
+      /* 落在某个**当前真画出来**的组框里（且没点在节点上）⇒ 收回这一组。 */
+      expandedClusters.delete(boxHit.id);
+      buildChips(); syncMeta(); markDirty();
+      toast('已折叠：' + boxHit.label + ' ' + boxHit.count);
+      gapFrozenForExpand = true;
+      try { applyLayerGap(); } finally { gapFrozenForExpand = false; }
+      syncGapUI();
+    } else if (id && String(id).startsWith('cluster:')) {
       expandedClusters.add(id);
       buildChips(); syncMeta(); markDirty();
       const cc = CLUSTER_BY_ID.get(id);
-      toast('已展开：' + (cc ? cc.label + ' ' + cc.count : id) + '（再点「层簇 展开」可全部展开）');
-      /* 展开后这层「画出来的最大半径」从簇圆变成节点小环 ⇒ 公式的 r 变了。
-         按同一公式重摆一次（不是旧式"重解"：闭式解、无迭代、不动机位与缩放），比值仍恒等于 ratio。 */
-      applyLayerGap();
+      toast('已展开：' + (cc ? cc.label + ' ' + cc.count : id) + '（点组框或「层簇 展开」可全部展开）');
+      /* 展开只是"同一层的内部展开"：**不重解层间距**，否则整层会被平移走、
+         用户点的圆和展开出来的内容对不上（见 gapFrozenForExpand）。 */
+      gapFrozenForExpand = true;
+      try { applyLayerGap(); } finally { gapFrozenForExpand = false; }
       syncGapUI();
-    } else select(id);
+    } else {
+      select(null);                       // 纯空白：清选
+    }
   } else {
     refreshGapCheck();            // 转动视角：px 跟着变，比值不变
     syncGapUI();
@@ -2511,34 +2649,9 @@ $('btnDetailClose').addEventListener('click', () => {
   slide($('pRight'), false);
   $('btnDetail').setAttribute('aria-pressed', 'false');
 });
-function applyFocus() {
-  const focus = new URLSearchParams(location.search).get('focus');
-  if (!focus) return;
-  if (byId.has(focus)) { select(focus); focusNode(focus); return; }
-  const links = (S.crossLinks || []).filter((l) => l.entityId === focus);
-  if (links.length) {
-    const base = new Set(links.map((l) => l.nodeId));
-    const ids = new Set(base);
-    // 带上被映射节点的一跳邻居：否则只剩孤立的机制点、看不到任何关系
-    for (const e of EDGES) {
-      if (base.has(e.from)) ids.add(e.to);
-      if (base.has(e.to)) ids.add(e.from);
-    }
-    scopeFocus = { entityId: focus, ids, base };
-    const b = $('banner');
-    b.innerHTML = '';
-    b.appendChild(document.createTextNode('来自体系拓扑图：'));
-    b.appendChild(el('b', null, focus));
-    b.appendChild(document.createTextNode(` · ${base.size} 个映射节点 + 一跳邻居，共 ${ids.size} 个`));
-    const clear = el('button', null, '清除定位');
-    clear.addEventListener('click', () => { scopeFocus = null; b.classList.remove('show'); syncMeta(); });
-    b.appendChild(clear);
-    b.classList.add('show');
-    syncMeta();
-    return;
-  }
-  toast(`没有可验证的映射：${focus}——“不要猜”`, true);
-}
+/* 2026-11-25（缺陷④）：**取消跨视图映射**后，文件图不再接受来自体系拓扑的 `?focus=`
+   收缩（那是"把拓扑的选中带过来"的另一条路）。本页只认自己的搜索/筛选/详情。 */
+function applyFocus() { /* 有意留空：两图各自独立，不再按外部实体收缩本图 */ }
 document.addEventListener('visibilitychange', function () {
   if (document.visibilityState !== 'visible') return;
   // 回前台：若动画明显悬挂（rAF 曾被节流），直接收尾
@@ -2639,6 +2752,24 @@ function boot() {
     /* 验收/自动化用：节点屏幕位置与命中 */
     projOf: (id) => { const p = proj.get(id); return p ? { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) } : null; },
     hitTest: (x, y) => hit(x, y),
+    /* 验收/自检用（只读）：已展开组的组框与折叠态簇圆，供自动化判断"控件↔内容"是否对应。
+       与画面同一份数据（c._bbox / c._p 由 drawClusters 每帧写），不另算第二份。 */
+    clusters: () => CLUSTERS.map((c) => ({
+      id: c.id, no: c.no, label: c.label, count: c.count,
+      collapsible: Boolean(c.collapsible), expanded: clusterExpanded(c),
+      /* 层是否可见（与 drawClusters 同一判据）与"框是否真的画出来了" */
+      layerVisible: typeOn.has(ctKey(c.no)),
+      boxVisible: clusterBoxVisible(c),
+      circle: c._p ? { x: +c._p.x.toFixed(1), y: +c._p.y.toFixed(1), r: +(c._r || 0).toFixed(1) } : null,
+      box: c._bbox ? { x1: +c._bbox.x1.toFixed(1), y1: +c._bbox.y1.toFixed(1), x2: +c._bbox.x2.toFixed(1), y2: +c._bbox.y2.toFixed(1) } : null,
+    })),
+    boxAt: (x, y) => { const c = expandedClusterBoxAt(x, y); return c ? c.id : null; },
+    /** 验收用：切换某一层（机制/功能/文件）的可见性，喂给 typeOn 与页面同一套。 */
+    setLayerVisible: (type, on) => {
+      if (on) typeOn.add(type); else typeOn.delete(type);
+      buildChips(); syncMeta(); markDirty();
+      return typeOn.has(type);
+    },
     selfCheckCamera: assertCameraRoundTrip, selfCheckCameraAnimated: selfCheckCameraAnimated,
     /* 层间距人工入口：传**倍数**（1＝与层内竖向格距一样松），传 null/0 ＝ 回自动（1.15）。
        **只重新摆层 y**（每层按新 Δy 重算、节点随层平移），
@@ -2741,6 +2872,10 @@ function bootOnce() { if (__booted) return; __booted = true; boot(); }
 if (window.SPACE) bootOnce();
 else {
   window.__BOOT_SPACE = bootOnce;
+  // 嵌入态先标上：boot() 要等数据才跑，页头必须一进来就收掉（否则会先闪一遍本页标题）
+  try {
+    if (new URLSearchParams(location.search).get('embed') === '1') document.documentElement.classList.add('embed');
+  } catch (e) { /* 没有 URLSearchParams 也不该让页面停摆 */ }
   // 头里的 loader 可能在主脚本执行前就把数据取回来了（onload 早于 __BOOT_SPACE 赋值），所以补一个轮询
   let __tries = 0;
   const __timer = setInterval(() => {

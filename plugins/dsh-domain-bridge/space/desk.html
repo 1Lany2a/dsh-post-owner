@@ -1,0 +1,1272 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>岗位台 · 我的任职与岗位详情</title>
+<!--
+  岗位台（前端阶段的唯一操作界面）。
+
+  四条纪律，改这个文件之前先读：
+   1. **页面不写账本**。读的是 /api/dsh-domain-bridge/desk/me 与 /desk/post（本机回环路由）；
+      页面不写账本、不写文件、不建会话，唯一写入口是受控写入点 POST /desk/segment。所有写操作的
+      按钮只做一件事：把命令/指令送到 **该执行的那条会话** 里，由宿主命令处理器拿到真实调用主体再判一次权限。
+   2. **动作可不可做由后端说了算**。每行按钮旁边的「不可」理由来自 `actionsFor` 的预判
+      （权限表 canManage + 原语既有前置），页面不自己发明授权，也不把"看得见"当"点得动"。
+   3. **来源与版本必须同屏**。职责来自 posts.json#post.note（带岗位修订），项目共同目标来自
+      PROJECT.md 的章节（带文件摘要），本岗目标/短任务来自 progress/<hex>.md（带文件摘要 + 章节摘要）。
+      「缺文件（未知）」与「明确暂无任务（已知空闲）」分开显示，不许合并成一句"没有内容"。
+   4. **读写都要会话授权票（2026-11-17 起）**。/desk/post 要请求头 `x-dsh-desk-ticket`（也接受 ?ticket=），
+      /desk/segment 要 body 里的 `ticket`。票只能由宿主在**那条会话**里签发：会话里执行 `/desk`，默认 15 分钟。
+      页面拿到票的两条路：① 点 `/desk` 回执里的链接（`?sessionId=…&ticket=…`）——读完立刻存进
+      sessionStorage 并从地址栏抹掉（replaceState），票不进浏览历史；② 嵌在宿主 iframe 里时自动取票：
+      生成 nonce → 让宿主在那条会话里执行 `/desk --for <nonce>` → GET /desk/ticket?nonce=… 取一次。
+      **没有票不是错误**：/desk/me 仍然 200（多给 auth.capability 说明），详情与保存回 403 且**永远不带正文**，
+      页面据此显示「需要授权」卡片（可复制 /desk、可重新取票）。非 200 的响应同样必须按 JSON 解析。
+
+  与宿主客户端的协议（同源 postMessage，父窗口是 dsh-post-owner 的客户端插件）：
+    page → host : {source:'dsh-post-desk', type:'exec-command'|'exec-prompt'|'open-session'|'ping',
+                   reqId, sessionId, line?, text?}
+    host → page : {source:'dsh-post-desk-host', type:'ack', reqId, ok, text?}
+                  {source:'dsh-post-desk-host', type:'session', sessionId}
+  没有父窗口（直接把本页开在浏览器里）⇒ 退化成「复制命令」，并说明该去哪条会话粘贴。
+-->
+<style>
+  :root{
+    --bg:#0f1113; --panel:#171a1d; --panel2:#1d2125; --line:rgba(255,255,255,.07);
+    --line2:rgba(255,255,255,.12); --fg:#dfe5e8; --dim:#9aa5aa; --dim2:#6f7a80;
+    --ok:#6fbf8b; --warn:#d8a657; --bad:#d98282; --accent:#7fa6c9;
+    --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+    --sans:"Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--fg);font:13px/1.6 var(--sans);overflow:hidden}
+  #app{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+  header{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{font-size:14px;margin:0;font-weight:600;letter-spacing:.3px}
+  header .sub{color:var(--dim2);font-size:11.5px}
+  header .grow{flex:1}
+  .chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);border-radius:999px;
+        padding:2px 9px;font-size:11.5px;color:var(--dim);background:rgba(255,255,255,.03)}
+  .chip b{color:var(--fg);font-weight:600}
+  .chip.ok{border-color:rgba(111,191,139,.4);color:var(--ok)}
+  .chip.bad{border-color:rgba(217,130,130,.4);color:var(--bad)}
+  button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line2);
+         border-radius:7px;padding:3px 9px;cursor:pointer}
+  button:hover:not(:disabled){border-color:rgba(127,166,201,.55);background:#232830}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{border-color:rgba(127,166,201,.5);color:#dceaf5;background:rgba(127,166,201,.14)}
+  button.small{padding:1px 7px;font-size:11.5px;border-radius:6px}
+  main{display:grid;grid-template-columns:300px 1fr;min-height:0}
+  #list{border-right:1px solid var(--line);overflow:auto;padding:10px}
+  #detail{overflow:auto;padding:12px 14px}
+  h2{font-size:12px;margin:14px 0 6px;color:var(--dim);font-weight:600;letter-spacing:.4px;text-transform:none}
+  h2:first-child{margin-top:2px}
+  .row{display:flex;align-items:center;gap:7px;padding:5px 7px;border:1px solid transparent;border-radius:6px;cursor:pointer}
+  .row:hover{background:rgba(255,255,255,.04);border-color:var(--line)}
+  .row.sel{background:rgba(127,166,201,.12);border-color:rgba(127,166,201,.4)}
+  .row .pid{font:11.5px var(--mono);color:var(--dim2)}
+  .row .nm{font-weight:600}
+  .row .grow{flex:1}
+  .tag{font-size:10.5px;padding:0 6px;border-radius:999px;border:1px solid var(--line2);color:var(--dim)}
+  .tag.staffed{color:var(--ok);border-color:rgba(111,191,139,.35)}
+  .tag.vacant{color:var(--warn);border-color:rgba(216,166,87,.35)}
+  .tag.term{color:var(--dim2)}
+  .tag.owner{color:#dceaf5;border-color:rgba(127,166,201,.5);background:rgba(127,166,201,.14)}
+  .card{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 12px;margin:0 0 10px}
+  .card h3{margin:0 0 4px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .card h3 .src{font:11px var(--mono);color:var(--dim2);font-weight:400}
+  .card h3 .grow{flex:1}
+  .body{white-space:pre-wrap;word-break:break-word;color:var(--fg);font-size:12.5px;line-height:1.65;
+        max-height:230px;overflow:auto;background:rgba(255,255,255,.02);border-radius:6px;padding:7px 9px;margin-top:5px}
+  .muted{color:var(--dim2)}
+  .dim{color:var(--dim)}
+  .mono{font-family:var(--mono)}
+  .empty{border:1px dashed var(--line2);border-radius:8px;padding:10px;color:var(--dim2);font-size:12px}
+  .missing{border-color:rgba(216,166,87,.35);color:var(--warn)}
+  .warnbox{border:1px solid rgba(216,166,87,.35);background:rgba(216,166,87,.07);color:#e8c98d;
+           border-radius:8px;padding:8px 10px;font-size:12px;margin:0 0 10px;white-space:pre-wrap}
+  .badbox{border:1px solid rgba(217,130,130,.4);background:rgba(217,130,130,.08);color:#f0b4b4;
+          border-radius:8px;padding:8px 10px;font-size:12px;margin:0 0 10px;white-space:pre-wrap}
+  .okbox{border:1px solid rgba(111,191,139,.35);background:rgba(111,191,139,.07);color:#a9dfbc;
+         border-radius:8px;padding:8px 10px;font-size:12px;margin:0 0 10px;white-space:pre-wrap}
+  .act{display:flex;align-items:flex-start;gap:9px;padding:6px 0;border-top:1px dashed var(--line)}
+  .act:first-of-type{border-top:0}
+  .act .name{width:96px;flex:none;font-weight:600;font-size:12.5px;padding-top:2px}
+  .act .why{color:var(--warn);font-size:11.5px}
+  .act .line{font:11.5px/1.5 var(--mono);color:var(--dim);word-break:break-all}
+  .act .ops{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;align-items:center}
+  textarea{width:100%;min-height:86px;background:#121518;border:1px solid var(--line2);border-radius:7px;
+           color:var(--fg);font:12.5px/1.6 var(--mono);padding:7px 9px;resize:vertical}
+  textarea:focus{outline:none;border-color:rgba(127,166,201,.55)}
+  footer{border-top:1px solid var(--line);padding:4px 12px;color:var(--dim2);font-size:11px;
+         display:flex;gap:12px;background:var(--panel);align-items:center;flex-wrap:wrap}
+  .split{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .kv{font:11.5px var(--mono);color:var(--dim2)}
+  .pulse{animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.45}}
+  .seg-body{max-height:170px}
+  .hint{font-size:11.5px;color:var(--dim2);margin:4px 0 0}
+  #toast{position:fixed;right:14px;bottom:38px;max-width:460px;z-index:50;display:flex;flex-direction:column;gap:6px}
+  #toast div{border:1px solid var(--line2);background:#22272c;border-radius:8px;padding:7px 10px;font-size:12px;
+             box-shadow:0 12px 30px -14px #000;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>岗位台</h1>
+    <span class="sub">我的任职 · 岗位详情 · 从正确会话执行</span>
+    <span class="grow"></span>
+    <span class="chip" id="chipSession" title="这个窗口现在指着哪条会话">会话 <b id="sidText">—</b></span>
+    <span class="chip" id="chipBridge" title="是否嵌在桌面宿主里（决定按钮能否直接执行）">宿主 —</span>
+    <button id="btnReticket" class="small" title="让宿主在这条会话里重新签一张授权票（嵌入模式）">重新取票</button>
+    <button id="btnRefresh" class="small">刷新</button>
+  </header>
+
+  <main>
+    <section id="list">
+      <h2>我的任职</h2>
+      <div id="mine"></div>
+      <h2>项目与岗位</h2>
+      <div class="split" style="margin-bottom:6px">
+        <button class="small" data-filter="all">全部</button>
+        <button class="small" data-filter="staffed">在岗</button>
+        <button class="small" data-filter="vacant">空岗</button>
+      </div>
+      <div id="posts"></div>
+    </section>
+
+    <section id="detail">
+      <div class="empty" id="hintStart">选一个岗位看详情。详情只对「现任」与「有权管理它的人」开放；没有权限时会如实说原因。</div>
+      <div id="detailBody"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="footSource">数据：账本 posts.json + PROJECT.md + progress/&lt;hex&gt;.md（只读）</span>
+    <span class="grow" style="flex:1"></span>
+    <span id="footAt" class="kv"></span>
+  </footer>
+</div>
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict'
+  var PREFIX = '/api/dsh-domain-bridge'
+  var qs = new URLSearchParams(location.search)
+  var state = {
+    sessionId: (qs.get('sessionId') || '').trim(),
+    postId: (qs.get('postId') || '').trim(),
+    me: null,
+    filter: 'all',
+    detail: null,
+    pending: {},     // reqId -> {timer, resolve}
+    reqSeq: 0,
+    embedded: false,
+    draft: {},       // postId+segment -> 待提交正文（冲突时保留）
+    ticket: '',           // 会话授权票：只放内存 + sessionStorage，绝不进地址栏/浏览历史
+    ticketExpiresAt: '',  // ISO 时间；空＝服务端没给到期时间（交给服务端判）
+    pendingOp: null,      // {postId, key, before:{revision, ownerSessionId}} 待结算的操作号
+    footBase: ''          // 页脚左半边（生成时间），授权状态追加在它后面
+  }
+
+  var el = function (id) { return document.getElementById(id) }
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  }
+  function short(id) {
+    var s = String(id || '')
+    if (!s) return '—'
+    var t = s.replace(/^session-/, '')
+    return t.length > 9 ? t.slice(0, 8) + '…' : t
+  }
+  function sha7(v) { return v && v.sha256 ? v.sha256.slice(0, 7) : '—' }
+  function layerWord(l) { return l === 'system' ? '体系主岗' : l === 'project' ? '项目主岗' : l === 'domain' ? '普通岗' : String(l || '?') }
+  function toast(text) {
+    var box = el('toast')
+    var node = document.createElement('div')
+    node.textContent = text
+    box.appendChild(node)
+    setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node) }, 6000)
+  }
+
+  /* ── 会话授权票 ──────────────────────────────────────────────────────
+     票只能由宿主在**那条会话**里签发（会话里执行 `/desk`）。页面只做三件事：
+       收票（地址栏链接 / 嵌入模式自动取票）→ 存票（内存 + sessionStorage，绝不进 URL 历史）
+       → 带票（GET 走 `x-dsh-desk-ticket` 头，POST /desk/segment 走 body 里的 `ticket`）。
+     没有票不是错误：概况照常显示，详情与保存会被 403 挡住，页面显示「需要授权」卡片。 */
+  var TICKET_KEY = 'dsh-desk-ticket'
+  var TICKET_EXP_KEY = 'dsh-desk-ticket-exp'
+
+  function ticketExpiresMs() {
+    var ms = Date.parse(state.ticketExpiresAt || '')
+    return isFinite(ms) ? ms : null     /* null＝不知道到期时间，交给服务端判 */
+  }
+  function ticketMinutesLeft() {
+    var ms = ticketExpiresMs()
+    if (ms === null) return null
+    return Math.max(0, Math.ceil((ms - Date.now()) / 60000))
+  }
+  function ticketExpired() {
+    var ms = ticketExpiresMs()
+    return ms !== null && ms <= Date.now()
+  }
+  function saveTicket(ticket, expiresAt) {
+    if (!ticket) return ''
+    state.ticket = String(ticket)
+    state.ticketExpiresAt = expiresAt ? String(expiresAt) : ''
+    try {
+      sessionStorage.setItem(TICKET_KEY, state.ticket)
+      if (state.ticketExpiresAt) sessionStorage.setItem(TICKET_EXP_KEY, state.ticketExpiresAt)
+      else sessionStorage.removeItem(TICKET_EXP_KEY)
+    } catch (e) { /* 存储被禁用（隐私模式）：只留内存，本页仍然能用 */ }
+    return state.ticket
+  }
+  function touchTicketExpiry(expiresAt) {
+    if (!expiresAt || !state.ticket) return
+    state.ticketExpiresAt = String(expiresAt)
+    try { sessionStorage.setItem(TICKET_EXP_KEY, state.ticketExpiresAt) } catch (e) { /* 忽略 */ }
+  }
+  function clearTicket() {
+    state.ticket = ''
+    state.ticketExpiresAt = ''
+    try {
+      sessionStorage.removeItem(TICKET_KEY)
+      sessionStorage.removeItem(TICKET_EXP_KEY)
+    } catch (e) { /* 忽略 */ }
+  }
+  function stripTicketFromUrl() {
+    /* 用 replaceState 抹掉 ticket：保留 sessionId / postId，且不留一条带票的历史记录。 */
+    try {
+      var url = new URL(location.href)
+      if (!url.searchParams.has('ticket')) return
+      url.searchParams.delete('ticket')
+      history.replaceState(null, '', url.pathname + (url.search || '') + (url.hash || ''))
+    } catch (e) { /* 没有 URL/History API：票已在内存里，别为了抹地址栏把页面搞崩 */ }
+  }
+  function restoreTicket() {
+    /* 优先级：地址栏（`/desk` 回执里的链接）→ sessionStorage（未过期才用）。 */
+    var fromUrl = (qs.get('ticket') || '').trim()
+    if (fromUrl) {
+      saveTicket(fromUrl, '')
+      stripTicketFromUrl()
+      return
+    }
+    var stored = ''
+    var exp = ''
+    try {
+      stored = (sessionStorage.getItem(TICKET_KEY) || '').trim()
+      exp = sessionStorage.getItem(TICKET_EXP_KEY) || ''
+    } catch (e) { return }
+    if (!stored) return
+    var ms = Date.parse(exp || '')
+    if (isFinite(ms) && ms <= Date.now()) { clearTicket(); return }
+    state.ticket = stored
+    state.ticketExpiresAt = exp
+  }
+  /** 页脚授权状态：`授权剩余 N 分钟` / `已授权（到期未知）` / `未授权（/desk）`。 */
+  function renderAuthFoot() {
+    if (state.ticket && ticketExpired()) clearTicket()
+    var tail
+    if (state.ticket) {
+      var left = ticketMinutesLeft()
+      tail = left === null ? '已授权（到期未知）' : ('授权剩余 ' + left + ' 分钟')
+    } else {
+      tail = '未授权（/desk）'
+    }
+    el('footAt').textContent = state.footBase ? (state.footBase + ' · ' + tail) : tail
+  }
+  /* 嵌入模式自动取票：让宿主**在那条会话里**执行 `/desk --for <nonce>`，再按 nonce 取一次票。
+     命令只是"被接收"，所以取不到就重试 2 次、每次间隔约 400ms；都失败就把服务端回执带回去。 */
+  function pollTicket(nonce, tries) {
+    var url = PREFIX + '/desk/ticket?nonce=' + encodeURIComponent(nonce) +
+      '&sessionId=' + encodeURIComponent(state.sessionId)
+    return getJson(url).then(function (data) {
+      if (data && data.ok === true && data.ticket) {
+        saveTicket(data.ticket, data.expiresAt || '')
+        return data
+      }
+      if (tries > 1) {
+        return new Promise(function (res) { setTimeout(res, 400) }).then(function () { return pollTicket(nonce, tries - 1) })
+      }
+      return data || { ok: false, code: 'TICKET_PENDING' }
+    }, function (error) {
+      if (tries > 1) {
+        return new Promise(function (res) { setTimeout(res, 400) }).then(function () { return pollTicket(nonce, tries - 1) })
+      }
+      return { ok: false, code: 'TICKET_PENDING', message: String((error && error.message) || error) }
+    })
+  }
+  function mintTicket() {
+    if (!bridgeAlive() || !state.sessionId) return Promise.resolve({ ok: false, code: 'NO_BRIDGE' })
+    var nonce = 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+    return callHost({ type: 'exec-command', sessionId: state.sessionId, line: '/desk --for ' + nonce }, 15000)
+      .then(function (res) {
+        /* 回执 ok=false 也照样按 nonce 取一次：命令可能已经提交，票可能已经签好。 */
+        return pollTicket(nonce, 3).then(function (data) {
+          if (!data || data.ok !== true) {
+            return { ok: false, code: (data && data.code) || 'TICKET_PENDING', message: (data && data.message) || (res && res.text) || '' }
+          }
+          return data
+        })
+      })
+  }
+  function autoTicket() {
+    if (!bridgeAlive() || !state.sessionId || state.ticket) return Promise.resolve(null)
+    return mintTicket().then(function (data) {
+      renderAuthFoot()
+      if (data && data.ok === true) { loadMe(); return data }
+      if (state.postId) renderDetail()
+      return data
+    })
+  }
+  /** 「重新取票」：嵌入模式重新走一遍签发 + 取票；独立打开只能给命令。 */
+  function retakeTicket() {
+    if (!bridgeAlive() || !state.sessionId) {
+      toast('独立打开的页面不能自己签票。\n在要看的会话里执行：\n/desk\n然后点回执里的链接（那个链接带票）。')
+      return Promise.resolve(null)
+    }
+    toast('正在让会话 ' + short(state.sessionId) + ' 签一张授权票…')
+    return mintTicket().then(function (data) {
+      renderAuthFoot()
+      if (data && data.ok === true && data.ticket) {
+        var left = ticketMinutesLeft()
+        toast('已拿到授权票' + (left === null ? '（到期时间未知）' : '（剩 ' + left + ' 分钟）'))
+        loadMe()
+        return data
+      }
+      var code = (data && data.code) || 'TICKET_PENDING'
+      toast('没取到票（' + code + '）。\n在要看的会话里执行 /desk，点回执里的链接；或稍后再点「重新取票」。' +
+        (data && data.message ? '\n' + data.message : ''))
+      if (state.postId) renderDetail()
+      return data
+    })
+  }
+
+  /* ── 与宿主客户端插件的通道 ─────────────────────────────────────────── */
+  function bridgeAlive() { return state.embedded }
+  window.addEventListener('message', function (event) {
+    var data = event && event.data
+    if (!data || data.source !== 'dsh-post-desk-host') return
+    if (data.type === 'session' && data.sessionId) {
+      if (String(data.sessionId) !== state.sessionId) {
+        state.sessionId = String(data.sessionId)
+        state.postId = ''
+        state.detail = null
+        state.draft = {}
+        clearTicket()   /* 票是「那条会话」的：换会话必须换票，否则会被 TICKET_SESSION_MISMATCH 拒 */
+        el('detailBody').innerHTML = ''
+        el('hintStart').style.display = ''
+        loadMe()
+        autoTicket()    /* 不阻塞概况：概况先渲染，票回来了再刷一次 */
+      }
+      return
+    }
+    if (data.type === 'ack' && data.reqId && state.pending[data.reqId]) {
+      var pending = state.pending[data.reqId]
+      delete state.pending[data.reqId]
+      clearTimeout(pending.timer)
+      pending.resolve({ ok: data.ok === true, text: data.text || '' })
+    }
+  })
+  function callHost(payload, timeoutMs) {
+    return new Promise(function (resolve) {
+      if (!bridgeAlive()) return resolve({ ok: false, text: 'no-bridge' })
+      /* 首选：同源直连（宿主把 `__dshPostDeskHost` 挂到本页的 window 上）。
+         直接调函数，没有消息中转、没有竞态；拿不到才退 postMessage。 */
+      var host = window.__dshPostDeskHost
+      if (host && typeof host === 'object') {
+        /* 直连也要有超时：`sessions.retain` 对"已经冷掉、又不在当前工作区"的会话可能一直不 settle，
+           没有超时的话按钮就静默卡住（V30 实测：换任目标会话冷掉时页面毫无反应）。 */
+        var wait = function (p, what) {
+          return Promise.race([
+            Promise.resolve(p),
+            new Promise(function (res) {
+              setTimeout(function () {
+                res({ ok: false, text: what + ' 没有回执（10 秒）——先切到那条会话让它活着，或去会话里看回执后再决定要不要重试' })
+              }, timeoutMs || 10000)
+            })
+          ])
+        }
+        try {
+          if (payload.type === 'exec-command' && typeof host.execCommand === 'function') {
+            return wait(host.execCommand(payload.sessionId, payload.line), '在会话 ' + short(payload.sessionId) + ' 执行 ' + payload.line).then(function (res) {
+              resolve(res && typeof res === 'object' ? res : { ok: false, text: '宿主没给回执' })
+            }, function (error) {
+              resolve({ ok: false, text: '直连调用失败：' + ((error && error.message) || error) })
+            })
+          }
+          if (payload.type === 'exec-prompt' && typeof host.execPrompt === 'function') {
+            return wait(host.execPrompt(payload.sessionId, payload.text), '把指令交给会话 ' + short(payload.sessionId)).then(function (res) {
+              resolve(res && typeof res === 'object' ? res : { ok: false, text: '宿主没给回执' })
+            }, function (error) {
+              resolve({ ok: false, text: '直连调用失败：' + ((error && error.message) || error) })
+            })
+          }
+          if (payload.type === 'open-session' && typeof host.openSession === 'function') {
+            return Promise.resolve(host.openSession(payload.sessionId)).then(function (res) {
+              resolve(res && typeof res === 'object' ? res : { ok: false, text: '宿主没给回执' })
+            }, function (error) {
+              resolve({ ok: false, text: '直连调用失败：' + ((error && error.message) || error) })
+            })
+          }
+        } catch (error) {
+          return resolve({ ok: false, text: '直连调用抛错：' + ((error && error.message) || error) })
+        }
+      }
+      state.reqSeq += 1
+      var reqId = 'r' + state.reqSeq
+      payload.source = 'dsh-post-desk'
+      payload.reqId = reqId
+      state.pending[reqId] = { resolve: resolve, timer: setTimeout(function () {
+        delete state.pending[reqId]
+        resolve({ ok: false, text: '宿主没有回执（10 秒）——命令可能已提交，先去那条会话看回执，别直接重试' })
+      }, timeoutMs || 10000) }
+      try { window.parent.postMessage(payload, '*') } catch (e) {
+        delete state.pending[reqId]
+        resolve({ ok: false, text: 'postMessage 失败：' + (e && e.message) })
+      }
+    })
+  }
+
+  /* ── 数据面 ────────────────────────────────────────────────────────── */
+  /* 不看 HTTP 状态码，按 JSON 解析：403/409 的 body 里才有 code / message / guidance / auth，
+     按状态码抛错会把"被拒的原因"整块丢掉。 */
+  function readJson(res) {
+    return res.text().then(function (text) {
+      try { return JSON.parse(text) } catch (e) {
+        return {
+          ok: false, code: 'BAD_RESPONSE', httpStatus: res.status,
+          message: '服务端回了非 JSON（HTTP ' + res.status + '）' + (text ? '：' + String(text).slice(0, 200) : '')
+        }
+      }
+    })
+  }
+  function getJson(url) {
+    var headers = { accept: 'application/json' }
+    /* 有票才加：详情读取要的是**这条会话**的授权。走请求头而不是 ?ticket=，票就不会出现在
+       地址栏、也不会被复制进别人手里的链接。 */
+    if (state.ticket) headers['x-dsh-desk-ticket'] = state.ticket
+    return fetchJson(url, { headers: headers, cache: 'no-store', credentials: 'same-origin' }, 12000)
+  }
+
+  /* 取数据一律有上限：浏览器对"服务端一直不回"没有任何内置超时，没有这一层，一个卡住的
+     请求会把后续轮询一起拖住（V31 真实现象：一直停在「提交中」）。超时也要给一句能执行的话。 */
+  function fetchJson(url, options, timeoutMs) {
+    var ctrl = null
+    try { if (typeof AbortController === 'function') ctrl = new AbortController() } catch (e) { ctrl = null }
+    var opts = {}
+    if (options) Object.keys(options).forEach(function (k) { opts[k] = options[k] })
+    if (ctrl) opts.signal = ctrl.signal
+    var ms = timeoutMs || 12000
+    return new Promise(function (resolve) {
+      var done = false
+      var timer = setTimeout(function () {
+        if (done) return
+        done = true
+        if (ctrl) { try { ctrl.abort() } catch (e) { /* 已经结束就算了 */ } }
+        resolve({ ok: false, code: 'CLIENT_TIMEOUT', message: '等了 ' + Math.round(ms / 1000) + ' 秒没有回执：宿主那边可能还在跑，先刷新看落盘没有，别直接重试。' })
+      }, ms)
+      fetch(url, opts).then(function (res) {
+        return readJson(res).then(function (data) { return data })
+      }).then(function (data) {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolve(data)
+      }, function (error) {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolve({
+          ok: false,
+          code: (error && error.name === 'AbortError') ? 'CLIENT_TIMEOUT' : 'CLIENT_FETCH_FAILED',
+          message: String((error && error.message) || error),
+        })
+      })
+    })
+  }
+  function loadMe() {
+    var url = PREFIX + '/desk/me' + (state.sessionId ? '?sessionId=' + encodeURIComponent(state.sessionId) : '')
+    return getJson(url).then(function (data) {
+      state.me = data
+      el('sidText').textContent = state.sessionId ? short(state.sessionId) : '（未选）'
+      el('chipSession').className = 'chip' + (state.sessionId ? ' ok' : '')
+      state.footBase = data && data.at ? ('生成 ' + new Date(data.at).toLocaleTimeString()) : ''
+      renderAuthFoot()
+      renderMine(); renderPosts()
+      settlePendingOp()
+      if (state.postId) loadDetail(state.postId)
+    }).catch(function (e) {
+      el('mine').innerHTML = '<div class="badbox">读不到 /desk/me：' + esc(e && e.message) + '</div>'
+    })
+  }
+  function loadDetail(postId) {
+    /* URL 不变：票走请求头（`x-dsh-desk-ticket`），不进地址栏。 */
+    var url = PREFIX + '/desk/post?postId=' + encodeURIComponent(postId) +
+      (state.sessionId ? '&sessionId=' + encodeURIComponent(state.sessionId) : '')
+    return getJson(url).then(function (data) {
+      state.detail = data
+      state.postId = postId
+      /* 票过期 / 不属于这条会话：立刻清掉本地票，页脚改回「未授权」，详情区显示授权卡片。 */
+      if (data && data.ok !== true && /^TICKET_/.test(String(data.code || ''))) {
+        clearTicket()
+        renderAuthFoot()
+      }
+      renderDetail()
+      return data
+    })
+  }
+
+  /* ── 左栏 ──────────────────────────────────────────────────────────── */
+  function renderMine() {
+    var me = state.me
+    var box = el('mine')
+    if (!me || me.ok !== true) {
+      box.innerHTML = '<div class="badbox">' + esc(me && me.message || '读不到概况') + '</div>'
+      return
+    }
+    if (!state.sessionId) {
+      box.innerHTML = '<div class="empty">还没选中会话。在桌面宿主里从输入栏左下角的「岗位」按钮打开，本页就会带上当前会话。</div>'
+      return
+    }
+    var rows = (me.me && me.me.holdings) || []
+    if (!rows.length) {
+      var auth = me.me && me.me.authority
+      box.innerHTML = '<div class="empty">这条会话现在<b>无岗</b>。' +
+        (auth ? '<br>权限面：' + esc(layerWord(auth.layer)) + (auth.project ? ' · ' + esc(auth.project) : '') : '') +
+        '<br>空岗可以自领：在会话里执行 <span class="mono">/claim &lt;项目:岗位&gt;</span>。</div>'
+      return
+    }
+    box.innerHTML = rows.map(function (row) {
+      return '<div class="row" data-post="' + esc(row.postId) + '">' +
+        '<span class="nm">' + esc(row.name) + '</span>' +
+        '<span class="tag owner">现任</span>' +
+        '<span class="grow"></span>' +
+        '<span class="kv">' + esc(row.postId) + ' · rev ' + esc(row.revision) + '</span></div>'
+    }).join('')
+    Array.prototype.forEach.call(box.querySelectorAll('[data-post]'), function (node) {
+      node.addEventListener('click', function () { openPost(node.getAttribute('data-post')) })
+    })
+  }
+  function renderPosts() {
+    var me = state.me
+    var box = el('posts')
+    if (!me || me.ok !== true) { box.innerHTML = ''; return }
+    var rows = (me.posts || []).filter(function (row) {
+      if (state.filter === 'staffed') return row.state === 'staffed'
+      if (state.filter === 'vacant') return row.state === 'vacant'
+      return true
+    })
+    if (!rows.length) { box.innerHTML = '<div class="empty">这个筛选下没有岗位。</div>'; return }
+    var groups = {}
+    rows.forEach(function (row) { (groups[row.project] = groups[row.project] || []).push(row) })
+    box.innerHTML = Object.keys(groups).map(function (project) {
+      var head = '<div class="kv" style="margin:8px 0 2px">' + esc(project) + '</div>'
+      return head + groups[project].map(function (row) {
+        var cls = row.terminated ? 'term' : row.state === 'staffed' ? 'staffed' : 'vacant'
+        var word = row.terminated ? '已终结' : row.state === 'staffed' ? '在岗' : '空岗'
+        var mine = state.sessionId && row.ownerSessionId === state.sessionId
+        return '<div class="row' + (row.postId === state.postId ? ' sel' : '') + '" data-post="' + esc(row.postId) + '">' +
+          '<span class="tag ' + cls + '">' + word + '</span>' +
+          '<span class="nm">' + esc(row.name) + '</span>' +
+          (mine ? '<span class="tag owner">我</span>' : '') +
+          '<span class="grow"></span>' +
+          '<span class="kv">rev ' + esc(row.revision) + '</span></div>'
+      }).join('')
+    }).join('')
+    Array.prototype.forEach.call(box.querySelectorAll('[data-post]'), function (node) {
+      node.addEventListener('click', function () { openPost(node.getAttribute('data-post')) })
+    })
+  }
+  function openPost(postId) {
+    el('hintStart').style.display = 'none'
+    el('detailBody').innerHTML = '<div class="empty pulse">读取 ' + esc(postId) + ' 的正文…</div>'
+    loadDetail(postId)
+    renderPosts()
+  }
+
+  /* ── 详情 ──────────────────────────────────────────────────────────── */
+  function segCard(title, sourceText, seg, kind) {
+    var body, cls = ''
+    if (!seg || seg.present === false) {
+      body = '<div class="empty missing">材料缺失（未知）：这一节还没有内容。' +
+        (kind === 'work' ? '岗位工作文件还没建立或没有这一节——与"明确暂无任务"不是一回事。' : '') + '</div>'
+    } else if (seg.empty) {
+      body = '<div class="empty">明确暂无（这一节存在但正文为空）。</div>'
+    } else {
+      body = '<div class="body seg-body">' + esc(seg.text || '') + '</div>'
+    }
+    if (seg && seg.present === false) cls = ' missing'
+    return '<div class="card' + cls + '"><h3>' + esc(title) +
+      '<span class="src">' + esc(sourceText) + '</span><span class="grow"></span>' +
+      '<span class="kv" title="读版本（sha256 前 7 位）">ver ' + esc(sha7(seg)) + '</span>' +
+      '<button class="small" data-copy="' + esc(sourceText) + '">复制来源</button></h3>' + body + '</div>'
+  }
+
+  /* 这些 code ＝「票的问题」，一律走授权卡片，不显示任何岗位正文相关的提示。 */
+  var AUTH_CODES = {
+    SESSION_CAPABILITY_REQUIRED: 1, TICKET_EXPIRED: 1, TICKET_INVALID: 1,
+    TICKET_SESSION_MISMATCH: 1, REQUEST_NOT_TRUSTED: 1
+  }
+  function isAuthCode(code) { return AUTH_CODES[String(code || '')] === 1 }
+
+  /* 「需要授权」卡片：读和写都要会话授权票，票只能由宿主在那条会话里签发。
+     不用 window.prompt / window.alert（它们会冻住整个页面，宿主 iframe 里连主线程一起卡住）：
+     命令是可选中的等宽文本 + 复制按钮，嵌入模式还能直接「重新取票」。 */
+  function authCardHtml(d) {
+    var reason = (d && d.message) || '这条会话还没有可用的岗位台授权票，所以这里读不到岗位正文。'
+    var guide = d && d.guidance
+    if (guide && guide.length) reason = reason + '（' + (Array.isArray(guide) ? guide.join('；') : String(guide)) + '）'
+    return '<div class="card" id="authCard"><h3>这条会话还没授权岗位台' +
+      '<span class="grow"></span><span class="kv">' + esc((d && d.code) || 'SESSION_CAPABILITY_REQUIRED') + '</span></h3>' +
+      '<div class="warnbox" id="authReason">' + esc(reason) + '</div>' +
+      '<div class="act"><div class="name">授权命令</div><div style="flex:1">' +
+      '<code class="line" id="authDeskCmd">/desk</code>' +
+      '<div class="ops"><button class="small primary" id="btnCopyDesk">复制命令</button>' +
+      '<button class="small" id="btnRetakeTicket">重新取票</button>' +
+      (state.sessionId ? '<button class="small" data-open-session="' + esc(state.sessionId) + '">先切到这条会话</button>' : '') +
+      '</div>' +
+      '<p class="hint">在要看的会话里执行 <span class="mono">/desk</span>，点回执里的链接；' +
+      '或在本页右上角点「重新取票」。</p>' +
+      '<p class="hint">票只放本页 sessionStorage（默认 15 分钟），不进浏览历史；过期或被拒就在这里重新取一张。</p>' +
+      '</div></div></div>'
+  }
+  function wireAuthCard(box) {
+    var copy = el('btnCopyDesk')
+    if (copy) copy.addEventListener('click', function () {
+      var text = '/desk'
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { toast('已复制：' + text) },
+          function () { toast('复制没成功：请手动选中上面那行 ' + text + ' 复制') })
+      } else { toast('浏览器不给剪贴板权限：请手动选中上面那行 ' + text + ' 复制') }
+    })
+    var retake = el('btnRetakeTicket')
+    if (retake) retake.addEventListener('click', function () { retakeTicket() })
+  }
+
+  function renderDetail() {
+    var d = state.detail
+    var box = el('detailBody')
+    if (!d) { box.innerHTML = ''; return }
+    if (d.ok !== true) {
+      /* 2026-11-17：读和写都要会话授权票。没票 / 票过期 / 票不属于这条会话时服务端回 403，
+         body 只有 code + message + guidance + auth，**永远没有岗位正文**；这里显示授权卡片。 */
+      if (isAuthCode(d.code) || !state.ticket) {
+        box.innerHTML = authCardHtml(d)
+        wireAuthCard(box)
+        wireCopy()
+        wireActions()
+        return
+      }
+      /* 2026-11-17 晚 V30：读取授权只在宿主可信执行上下文里做。页面拿不到活会话时
+         **不显示正文**，退回概况 + 会话内 /context 指引（这是契约允许的降级）。 */
+      var hint = ''
+      if (d.code === 'TRUSTED_CONTEXT_REQUIRED' || d.code === 'TRUSTED_CONTEXT_UNAVAILABLE' || d.code === 'TRUSTED_READ_FAILED') {
+        var lines = (d.guidance && d.guidance.length) ? d.guidance : ['/context <岗位>', 'board({ postId })']
+        hint = '<div class="card"><h3>详情要在该会话里打开</h3>' +
+          '<p class="kv">读取权限由宿主在**可信执行上下文**里判：页面的会话必须活着，才拿得到它的执行主体。' +
+          '这条会话现在没有可用的执行上下文，所以这里只给概况。</p>' +
+          '<div class="ops">' + lines.map(function (l) {
+            return '<code class="line">' + esc(l) + '</code>' +
+              (l.indexOf('/context') === 0
+                ? '<button class="small" data-copy="' + esc(l) + '">复制 /context</button>'
+                : '')
+          }).join('') + '</div>' +
+          '<div class="ops"><button class="small primary" data-self-context="' + esc(d.postId || '') + '">在这条会话里执行 /context</button>' +
+          '<button class="small" id="btnRetakeTicket">重新取票</button>' +
+          '<button class="small" data-open-session="' + esc(state.sessionId) + '">先切到这条会话</button></div>' +
+          '<p class="hint">「切到这条会话」＝让宿主把它拉活；活过来之后再点刷新，详情就会按它自己的执行主体读。</p></div>'
+      }
+      box.innerHTML = '<div class="badbox"><b>读不到这个岗位的正文：</b>' + esc(d.code || '') + '\n' + esc(d.message || '') +
+        (d.detail && d.detail.reason ? '\n原因：' + esc(d.detail.reason) : '') +
+        (d.subject && d.subject.boundBy ? '\n绑定：' + esc(d.subject.boundBy) : '') +
+        '\n\n（正文只对现任与有权管理它的人开放；想只读概况请用左侧列表或工作台的体系总览。）</div>' + hint
+      wireCopy()
+      wireActions()
+      wireAuthCard(box)
+      var selfCtx = box.querySelector('[data-self-context]')
+      if (selfCtx) selfCtx.addEventListener('click', function () {
+        var pid = selfCtx.getAttribute('data-self-context')
+        if (!pid) { toast('没有目标岗位 id'); return }
+        execCommand(state.sessionId, '/context ' + pid)
+      })
+      return
+    }
+    var p = d.post
+    var acts = d.actions || {}
+    var targets = d.targets || {}
+    var mine = state.sessionId && p.ownerSessionId === state.sessionId
+    var head = '<div class="card"><h3>' + esc(p.postId) + ' · ' + esc(p.name) +
+      '<span class="tag ' + (p.terminated ? 'term' : p.state === 'staffed' ? 'staffed' : 'vacant') + '">' +
+      (p.terminated ? '已终结' : p.state === 'staffed' ? '在岗' : '空岗') + '</span>' +
+      (mine ? '<span class="tag owner">我是现任</span>' : '') +
+      '<span class="grow"></span><span class="kv">rev ' + esc(p.revision) + '</span>' +
+      (p.ownerSessionId ? '<button class="small" data-open-session="' + esc(p.ownerSessionId) + '">切到现任会话</button>' : '') +
+      '</div>' +
+      '<div class="kv">' + esc(layerWord(p.layer)) + ' · 项目 ' + esc(p.project) +
+      ' · 现任 ' + (p.ownerSessionId ? esc(short(p.ownerSessionId)) : '<span class="dim">空岗</span>') +
+      (p.pendingHandoff ? ' · 交接窗口 → ' + esc(short(p.pendingHandoff.to || '')) : '') + '</div></div>'
+
+    var gaps = (d.gaps || [])
+    var gapHtml = gaps.length
+      ? '<div class="warnbox"><b>缺项（' + gaps.length + '）</b>\n' + gaps.map(function (g) {
+          return '· ' + esc(g.message || g.code) + (g.path ? '\n  ' + esc(g.path) : '')
+        }).join('\n') + '</div>'
+      : ''
+
+    var seg = d.segments
+    var projectSecs = seg.project && seg.project.sections ? seg.project.sections : {}
+    var projectGoal = projectSecs['项目共同目标'] || null
+    var cards = []
+    cards.push(segCard('岗位职责', 'posts.json#post.note · rev ' + p.revision, seg.duty, 'duty'))
+    cards.push(segCard('项目共同目标', (seg.project && seg.project.file ? seg.project.file : 'PROJECT.md') + '#项目共同目标',
+      projectGoal, 'project'))
+    cards.push(segCard('本岗长期目标', (seg.own && seg.own.relPath ? seg.own.relPath : 'progress/') + '#本岗长期目标',
+      seg.own && seg.own.longTerm, 'work'))
+    cards.push(segCard('短期任务', (seg.own && seg.own.relPath ? seg.own.relPath : 'progress/') + '#短期任务',
+      seg.own && seg.own.shortTasks, 'work'))
+    /* 文件里真实存在的其它章节（例如「验收标准」）：只读展示，别把最终结论藏起来。 */
+    var others = (seg.own && seg.own.others) || {}
+    var contractTitles = { '本岗长期目标': 1, '短期任务': 1, '当前状态': 1 }
+    Object.keys(others).forEach(function (title) {
+      if (contractTitles[title]) return
+      var s = others[title]
+      cards.push(segCard(title, (seg.own.relPath || 'progress/') + '#' + title, s, 'work'))
+    })
+
+    box.innerHTML = head + gapHtml + cards.join('') + actionsCard(acts, targets, p, d) + editorCard(d, targets)
+    wireCopy()
+    wireActions()
+    wireEditor()
+  }
+
+  function actionsCard(acts, targets, p, d) {
+    var rows = [
+      ['查看正文', acts.context, '/context ' + p.postId, 'self'],
+      ['认领上岗', acts.claim, acts.claim && acts.claim.line, 'claim'],
+      ['退出任职', acts.exit, acts.exit && acts.exit.line, 'exit'],
+      ['换任（已有会话 / 新建）', acts.handoff, acts.handoff && acts.handoff.line, 'handoff'],
+      ['维护职责', acts.duty, acts.duty && acts.duty.line, 'duty'],
+      ['终结空岗', acts.terminate, acts.terminate && acts.terminate.line, 'terminate']
+    ]
+    var html = rows.map(function (row) {
+      var label = row[0], act = row[1] || {}, kind = row[3]
+      var allowed = act.allowed === true
+      var runIn = act.runIn || null
+      var where = ''
+      if (allowed && runIn) {
+        where = runIn.kind === 'cli'
+          ? '<span class="tag vacant">本机维护</span>'
+          : '<span class="tag">会话 ' + esc(short(runIn.sessionId)) + '</span>' +
+            (runIn.why ? '<span class="kv">' + esc(runIn.why) + '</span>' : '')
+      }
+      var ops = []
+      if (kind === 'handoff') {
+        ops.push('<button class="small" data-handoff="' + esc(p.postId) + '"' + (allowed ? '' : ' disabled') + '>换任…</button>')
+      } else if (kind === 'duty') {
+        ops.push('<button class="small" data-focus-duty="1">去编辑职责</button>')
+      } else if (kind === 'claim' || kind === 'exit' || kind === 'terminate') {
+        ops.push('<button class="small" data-run="' + esc(label) + '" data-action="' + esc(kind) + '" data-line="' + esc(act.line || '') + '" data-target="' +
+          esc(runIn && runIn.sessionId || '') + '" data-kind="' + esc(runIn && runIn.kind || '') + '"' +
+          (allowed ? '' : ' disabled') + '>执行</button>')
+      } else {
+        ops.push('<button class="small" data-run="查看正文" data-line="' + esc(act.line || '') + '" data-target="' +
+          esc(state.sessionId) + '" data-kind="session">在会话里看</button>')
+      }
+      if (act.line) ops.push('<button class="small" data-copy="' + esc(act.line) + '">复制命令</button>')
+      return '<div class="act"><div class="name">' + esc(label) + '</div><div style="flex:1">' +
+        (allowed
+          ? '<div class="dim">可执行' + (where ? ' · ' + where : '') + '</div>'
+          : '<div class="why">不可：' + esc(act.why || '当前主体没有这一格权限') + '</div>' +
+            (where ? '<div class="dim">' + where + '</div>' : '')) +
+        (act.line ? '<div class="line">' + esc(act.line) + '</div>' : '') +
+        '<div class="ops">' + ops.join('') + '</div></div></div>'
+    }).join('')
+    return '<div class="card"><h3>可执行动作<span class="grow"></span>' +
+      '<span class="kv">预判来自后端权限表 · 提交时原语再判一次</span></h3>' + html +
+      (d ? handoffFormHtml(d, p.postId) : '') +
+      '<p class="hint">「执行」＝把命令送进<b>该执行的那条会话</b>（宿主命令处理器拿真实调用主体）。' +
+      '本页没有写入口：按钮不会替任何人获得权限。</p></div>'
+  }
+
+  /* ── 交互（全部用页内表单，不用 window.prompt / confirm）─────────────
+     为什么不用原生对话框：它会**阻塞整个页面**（宿主里的 iframe 更是把主线程一起卡住），
+     自动化验收点不动、人也会误以为界面死了。改成页内表单后，取消/失败都留在页面上。 */
+
+  var SEG_META = {
+    longTerm: { title: '本岗长期目标', from: 'work' },
+    shortTasks: { title: '短期任务', from: 'work' },
+    projectGoal: { title: '项目共同目标', from: 'project' }
+  }
+
+  function editorCard(d, targets) {
+    var p = d.post
+    var editable = d.editable || {}
+    var dutyText = (state.draft[p.postId + ':duty'] !== undefined)
+      ? state.draft[p.postId + ':duty']
+      : (d.segments.duty.text || '')
+    var workTarget = targets.workFile || { kind: 'none', why: '没有现任' }
+    var projTarget = targets.projectGoals || { kind: 'none', why: '没有项目主' }
+    var html = '<div class="card"><h3>按段保存<span class="grow"></span>' +
+      '<span class="kv">只改对应来源与章节 · 携带读取时的版本</span></h3>' +
+      '<div class="act"><div class="name">岗位职责</div><div style="flex:1">' +
+      '<div class="dim">来源 posts.json#post.note · 读版本 rev ' + esc(p.revision) +
+      (editable.duty ? ' · 本窗口可提交（/duty）' : ' · 本窗口不可提交，需管理者会话') + '</div>' +
+      '<textarea id="dutyBox" ' + (editable.duty ? '' : 'disabled ') + 'spellcheck="false"></textarea>' +
+      '<div class="ops"><button class="small primary" id="btnSaveDuty"' + (editable.duty ? '' : ' disabled') + '>提交职责</button>' +
+      '<span class="kv">提交前会重新读一次；版本变了就停下并保留你写的内容</span></div></div></div>' +
+      '<div class="act"><div class="name">本岗目标 / 任务</div><div style="flex:1">' +
+      '<div class="dim">来源 ' + esc((d.segments.own && d.segments.own.relPath) || 'progress/<hex>.md') +
+      ' · 文件 ver ' + esc(sha7(d.segments.own && d.segments.own.version)) +
+      ' · 由现任维护 → ' + esc(workTarget.why || '') + '</div>' +
+      '<div class="ops"><button class="small" data-edit-seg="longTerm">编辑长期目标…</button>' +
+      '<button class="small" data-edit-seg="shortTasks">编辑短期任务…</button></div></div></div>' +
+      '<div class="act"><div class="name">项目共同目标</div><div style="flex:1">' +
+      '<div class="dim">来源 ' + esc((d.segments.project && d.segments.project.file) || 'PROJECT.md') +
+      '#项目共同目标 · 文件 ver ' + esc(sha7(d.segments.project && d.segments.project.version)) +
+      ' · 由项目管理入口维护 → ' + esc(projTarget.why || '') + '</div>' +
+      '<div class="ops"><button class="small" data-edit-seg="projectGoal">编辑项目共同目标…</button></div></div></div>' +
+      segEditorHtml(d, targets) +
+      '<p class="hint">职责走岗位事务（/duty，版本由命令绑定）；文件段由<b>该会话</b>用文件工具改，' +
+      '本页把「路径 + 章节 + 读版本」一起交给它，改前重读、只动这一节。</p></div>'
+    return html
+  }
+
+  /** 文件段的内联编辑器：打开时显示当前正文 + 提交/取消。 */
+  function segEditorHtml(d, targets) {
+    var edit = state.editing
+    if (!edit) return ''
+    var meta = SEG_META[edit.kind]
+    if (!meta) return ''
+    var d2 = d
+    var target = meta.from === 'work' ? targets.workFile : targets.projectGoals
+    var path = meta.from === 'work' ? (d2.segments.own && d2.segments.own.path) : (d2.segments.project && d2.segments.project.file)
+    var ver = meta.from === 'work' ? (d2.segments.own && d2.segments.own.version) : (d2.segments.project && d2.segments.project.version)
+    var base = edit.baseVersion || {}
+    return '<div class="act" id="segEditor"><div class="name">编辑：' + esc(meta.title) + '</div><div style="flex:1">' +
+      '<div class="dim">文件 ' + esc(path || '?') + ' · 文件版本 ' + esc(sha7({ sha256: base.fileSha })) +
+      ' · 章节版本 ' + esc(sha7({ sha256: base.sectionSha })) + ' · 操作号 ' + esc(edit.opId || '') +
+      ' · 主体 ' + esc(short(state.sessionId)) + '</div>' +
+      '<textarea id="segBox" spellcheck="false"></textarea>' +
+      '<div class="ops"><button class="small primary" id="btnSaveSeg">提交到受控写入点</button>' +
+      '<button class="small" id="btnCancelSeg">取消</button>' +
+      '<span class="kv">宿主在写入点比对你读到的文件版本与章节版本；不一致就不写、保留你的内容。同一操作号重试只落盘一次。</span></div></div></div>'
+  }
+
+  function wireCopy() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var text = btn.getAttribute('data-copy')
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { toast('已复制：' + text) }, function () { toast('复制失败：' + text) })
+        } else { toast(text) }
+      })
+    })
+  }
+
+  function wireActions() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-run]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var line = btn.getAttribute('data-line') || ''
+        var target = btn.getAttribute('data-target') || ''
+        var kind = btn.getAttribute('data-kind') || 'session'
+        var action = btn.getAttribute('data-action') || btn.getAttribute('data-run') || 'action'
+        if (!line) return
+        if (kind === 'cli') { toast('本机维护入口：在终端里执行\n' + line); return }
+        if (!target) { toast('没解析出该在哪条会话执行：' + line); return }
+        var postId = (state.detail && state.detail.post && state.detail.post.postId) || ''
+        execCommand(target, line, postId ? opKeyFor(postId, action) : '', postId)
+      })
+    })
+    Array.prototype.forEach.call(document.querySelectorAll('[data-open-session]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var sid = btn.getAttribute('data-open-session')
+        if (!bridgeAlive()) { toast('独立打开的页面切不了会话：请回桌面宿主里点「岗位」'); return }
+        callHost({ type: 'open-session', sessionId: sid }).then(function (res) {
+          toast(res.ok ? ('已切到会话 ' + short(sid)) : ('没切过去：' + res.text))
+        })
+      })
+    })
+    Array.prototype.forEach.call(document.querySelectorAll('[data-handoff]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.handoffOpen = state.handoffOpen === btn.getAttribute('data-handoff') ? '' : btn.getAttribute('data-handoff')
+        renderDetail()
+      })
+    })
+    var focus = document.querySelector('[data-focus-duty]')
+    if (focus) focus.addEventListener('click', function () {
+      var box = el('dutyBox'); if (box) { box.scrollIntoView({ block: 'center' }); box.focus() }
+    })
+    wireHandoffForm()
+  }
+
+  /** 换任的内联表单：两种目标各一条命令，落到同一个 /handoff 上。 */
+  function handoffFormHtml(d, postId) {
+    if (state.handoffOpen !== postId) return ''
+    var target = (d.targets && d.targets.handoff) || {}
+    var acts = d.actions && d.actions.handoff ? d.actions.handoff : {}
+    if (target.kind === 'cli') {
+      return '<div class="warnbox">体系主岗换任走本机维护（会话侧没有这一格）：\n' +
+        esc((d.commands && d.commands.recoverSystem) || '') + '</div>'
+    }
+    var where = target.sessionId ? ('将在会话 ' + short(target.sessionId) + ' 执行（' + (target.why || '有权管理') + '）') : '没有可用会话'
+    return '<div class="act" id="handoffForm"><div class="name">换任</div><div style="flex:1">' +
+      '<div class="dim">' + esc(where) + ' · 岗位 rev ' + esc(d.post.revision) + '</div>' +
+      '<div class="split" style="margin-top:6px">' +
+      '<label><input type="radio" name="hoMode" value="existing" checked> 交给已有会话</label>' +
+      '<input id="hoSession" placeholder="接任会话的完整 id" style="flex:1;min-width:220px;background:#121518;border:1px solid var(--line2);border-radius:6px;color:inherit;padding:3px 7px;font:12px var(--mono)">' +
+      '</div>' +
+      '<div class="split" style="margin-top:6px">' +
+      '<label><input type="radio" name="hoMode" value="new"> 新建会话接任</label>' +
+      '<input id="hoCwd" placeholder="新会话工作目录（绝对路径）" style="flex:1;min-width:220px;background:#121518;border:1px solid var(--line2);border-radius:6px;color:inherit;padding:3px 7px;font:12px var(--mono)">' +
+      '<input id="hoTitle" placeholder="标题（可空）" style="width:160px;background:#121518;border:1px solid var(--line2);border-radius:6px;color:inherit;padding:3px 7px;font:12px var(--mono)">' +
+      '</div>' +
+      '<div class="ops"><button class="small primary" id="btnHandoffGo">提交换任</button>' +
+      '<button class="small" id="btnHandoffCancel">取消</button>' +
+      '<span class="kv">建会话、任职提交、投递结果分开出现在那条会话的回执里</span></div>' +
+      '</div></div>'
+  }
+
+  function wireHandoffForm() {
+    var go = el('btnHandoffGo')
+    if (go) go.addEventListener('click', function () {
+      var d = state.detail
+      if (!d || d.ok !== true) return
+      var postId = d.post.postId
+      var target = (d.targets && d.targets.handoff) || {}
+      var sessionId = target.sessionId || state.sessionId
+      var mode = (document.querySelector('input[name=hoMode]:checked') || {}).value || 'existing'
+      /* 换任是最怕重复的动作：同一次提交的重试沿用同一个操作号（原语据此只落盘一次）。 */
+      var lock = ' --expected-revision ' + d.post.revision
+      var opKey = opKeyFor(postId, 'handoff')
+      if (mode === 'new') {
+        var cwd = (el('hoCwd') || {}).value || ''
+        var title = (el('hoTitle') || {}).value || ''
+        if (!cwd.trim()) { toast('新建会话要给绝对工作目录（否则宿主没法建）'); return }
+        var line = '/handoff ' + postId + ' --to new --cwd ' + cwd.trim() + (title.trim() ? ' --title ' + title.trim() : '') + lock
+        execCommand(sessionId, line, opKey, postId)
+        return
+      }
+      var sid = ((el('hoSession') || {}).value || '').trim()
+      if (!sid) { toast('要填接任会话的完整 id'); return }
+      execCommand(sessionId, '/handoff ' + postId + ' --to ' + sid + lock, opKey, postId)
+    })
+    var cancel = el('btnHandoffCancel')
+    if (cancel) cancel.addEventListener('click', function () { state.handoffOpen = ''; renderDetail() })
+  }
+
+  function wireEditor() {
+    var d = state.detail
+    if (!d || d.ok !== true) return
+    var p = d.post
+    var box = el('dutyBox')
+    if (box) {
+      box.value = (state.draft[p.postId + ':duty'] !== undefined) ? state.draft[p.postId + ':duty'] : (d.segments.duty.text || '')
+      box.addEventListener('input', function () { state.draft[p.postId + ':duty'] = box.value })
+    }
+    var save = el('btnSaveDuty')
+    if (save) save.addEventListener('click', function () { saveDuty(p.postId) })
+    Array.prototype.forEach.call(document.querySelectorAll('[data-edit-seg]'), function (btn) {
+      btn.addEventListener('click', function () { openSegEditor(btn.getAttribute('data-edit-seg')) })
+    })
+    var segBox = el('segBox')
+    if (segBox) {
+      var key = p.postId + ':seg:' + state.editing.kind
+      segBox.value = state.draft[key] !== undefined ? state.draft[key] : (state.editing.current || '')
+      segBox.addEventListener('input', function () { state.draft[key] = segBox.value })
+    }
+    var segSave = el('btnSaveSeg')
+    if (segSave) segSave.addEventListener('click', function () { saveSeg(p.postId) })
+    var segCancel = el('btnCancelSeg')
+    if (segCancel) segCancel.addEventListener('click', function () { state.editing = null; renderDetail() })
+  }
+
+  function openSegEditor(kind) {
+    var d = state.detail
+    if (!d || d.ok !== true) return
+    var meta = SEG_META[kind]
+    if (!meta) return
+    var current = ''
+    var fileVer = null
+    var sectionVer = null
+    if (kind === 'projectGoal') {
+      var secs = (d.segments.project && d.segments.project.sections) || {}
+      current = (secs['项目共同目标'] && secs['项目共同目标'].text) || ''
+      fileVer = d.segments.project && d.segments.project.version
+      sectionVer = secs['项目共同目标']
+    } else if (kind === 'longTerm') {
+      current = (d.segments.own && d.segments.own.longTerm && d.segments.own.longTerm.text) || ''
+      fileVer = d.segments.own && d.segments.own.version
+      sectionVer = d.segments.own && d.segments.own.longTerm
+    } else {
+      current = (d.segments.own && d.segments.own.shortTasks && d.segments.own.shortTasks.text) || ''
+      fileVer = d.segments.own && d.segments.own.version
+      sectionVer = d.segments.own && d.segments.own.shortTasks
+    }
+    /* 打开编辑器的一刻就把"读到的版本"和"这次操作号"定下来：之后每次提交都带这两个值。 */
+    state.editing = {
+      kind: kind,
+      current: current,
+      baseVersion: {
+        fileSha: (fileVer && fileVer.sha256) || '',
+        sectionSha: (sectionVer && sectionVer.sha256) || '',
+      },
+      opId: newOpKey(),
+    }
+    renderDetail()
+    var box = el('segBox')
+    if (box) { box.scrollIntoView({ block: 'center' }); box.focus() }
+  }
+
+  function execCommand(sessionId, line, opKey, postId) {
+    if (!bridgeAlive()) {
+      toast('当前是独立打开的页面，没有宿主会话可执行。\n请在会话 ' + short(sessionId) + ' 里粘贴：\n' + line)
+      return
+    }
+    /* 同一次操作的重试沿用同一个操作号：原语据此只落盘一次（`--operation-id`）。 */
+    var key = opKey || newOpKey()
+    var full = /--operation-id/.test(line) ? line : (line + ' --operation-id ' + key)
+    state.lastOp = { opKey: key, line: full }
+    /* 记下发起前的岗位快照：宿主回执 ok 只说明"命令被接收"，不能据此清号。
+       等 loadMe 看到这个岗位的 revision / 现任真的变了，才认定这次操作落了盘（见 settlePendingOp）。 */
+    var before = postSnapshot(postId)
+    if (before) state.pendingOp = { postId: postId, key: key, before: before }
+    toast('已送到会话 ' + short(sessionId) + '（操作号 ' + key + '）：\n' + full)
+    callHost({ type: 'exec-command', sessionId: sessionId, line: full }).then(function (res) {
+      if (!res.ok) toast('没有回执：' + res.text)
+      else toast('宿主已受理（' + short(sessionId) + '）\n操作号 ' + key + '：' + full + '\n回执见那条会话；本页稍后按账本刷新')
+      setTimeout(function () { loadMe() }, 1200)
+    })
+  }
+
+  function newOpKey() {
+    return 'desk-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+  }
+
+  /** 一串动作的稳定操作号：同一条岗位 + 同一个动作在成功前一直是同一个号（重试沿用）。 */
+  function opKeyFor(postId, action) {
+    var key = postId + ':' + action
+    if (!state.opKeys) state.opKeys = {}
+    if (!state.opKeys[key]) state.opKeys[key] = newOpKey()
+    return state.opKeys[key]
+  }
+  function clearOpKey(postId, action) {
+    if (state.opKeys) delete state.opKeys[postId + ':' + action]
+  }
+
+  /** 岗位的当前快照（先看概况里的列表，再退详情），用来判断"这次操作到底落没落盘"。 */
+  function postSnapshot(postId) {
+    if (!postId) return null
+    var rows = (state.me && state.me.posts) || []
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i] && rows[i].postId === postId) {
+        return { revision: rows[i].revision, ownerSessionId: rows[i].ownerSessionId || '' }
+      }
+    }
+    var p = (state.detail && state.detail.ok === true) ? state.detail.post : null
+    if (p && p.postId === postId) return { revision: p.revision, ownerSessionId: p.ownerSessionId || '' }
+    return null
+  }
+
+  /* 操作号的结算（改这个文件之前请读）：
+     原来的做法是 `res.ok === true` 就立刻清号 —— 但回执 ok 只表示"宿主收下了命令"，
+     命令可能还没跑，清了号会让重试变成不同的一次提交；而从不清理又会让同一岗位**第二次
+     独立换任**沿用旧号，被原语当成同一次重放（什么都不做）。
+     折中（本实现选的方案）：发起时记快照，账本刷新后看到 revision 或 ownerSessionId 变了，
+     才认为这次操作真的落了盘，此时作废旧号。没变就继续留着，重试仍是同一次操作。 */
+  function settlePendingOp() {
+    var pending = state.pendingOp
+    if (!pending) return
+    var now = postSnapshot(pending.postId)
+    if (!now) return
+    if (now.revision === pending.before.revision && now.ownerSessionId === pending.before.ownerSessionId) return
+    if (state.opKeys) {
+      Object.keys(state.opKeys).forEach(function (k) {
+        if (state.opKeys[k] === pending.key) delete state.opKeys[k]
+      })
+    }
+    state.pendingOp = null
+  }
+
+  function execPrompt(sessionId, text, label) {
+    if (!bridgeAlive()) {
+      toast('独立打开的页面没有宿主会话可执行。\n请在会话 ' + short(sessionId) + ' 里粘贴下面这段：\n\n' + text)
+      return Promise.resolve({ ok: false, text: 'no-bridge' })
+    }
+    return callHost({ type: 'exec-prompt', sessionId: sessionId, text: text }, 15000).then(function (res) {
+      if (!res.ok) toast('没提交成：' + res.text)
+      else toast(label + '：已交给会话 ' + short(sessionId) + '（会话里会重读后再改）')
+      return res
+    })
+  }
+
+  /* 职责：提交前重新读一次，版本变了就停（保留草稿）。 */
+  function saveDuty(postId) {
+    var box = el('dutyBox')
+    if (!box) return
+    var draft = box.value
+    state.draft[postId + ':duty'] = draft
+    var before = state.detail
+    if (!before || before.ok !== true) return
+    var beforeRev = before.post.revision
+    var beforeSha = before.segments.duty.version && before.segments.duty.version.sha256
+    getJson(PREFIX + '/desk/post?postId=' + encodeURIComponent(postId) +
+      '&sessionId=' + encodeURIComponent(state.sessionId)).then(function (now) {
+      if (now.ok !== true) { toast('重新读取失败，先不提交：' + (now.message || '')); return }
+      var afterRev = now.post.revision
+      var afterSha = now.segments.duty.version && now.segments.duty.version.sha256
+      if (afterRev !== beforeRev || afterSha !== beforeSha) {
+        state.detail = now
+        renderDetail()
+        var again = el('dutyBox')
+        if (again) again.value = draft
+        toast('版本已变（读到 rev ' + beforeRev + '，现在是 rev ' + afterRev + '）⇒ 没有提交。' +
+          '\n上面已按当前内容刷新，你写的内容保留在输入框里；确认后可以再提交一次。')
+        return
+      }
+      var oneLine = String(draft).replace(/\r?\n/g, ' ')
+      if (!oneLine.trim()) { toast('职责正文是空的：这会把职责清空，先确认再提交'); return }
+      /* 带上**页面读到的版本**：命令层会把它交给原语做乐观锁，账本已经变了就必须被拒，
+         而不是让命令"按新版本悄悄改"。 */
+      var lock = ' --expected-revision ' + now.post.revision
+      execCommand(now.targets && now.targets.duty && now.targets.duty.sessionId || state.sessionId,
+        '/duty ' + postId + ' --note ' + oneLine + lock, '', postId)
+    })
+  }
+
+  /* 文件段：重读 → 比对文件/章节摘要 → 变了就停（保留草稿）；没变才把指令交给该会话。 */
+  /* 文件段：走**受控写入点**（`POST /desk/segment`）。
+     读版本 + 操作号 + 目标段一起送到宿主，由它用一个可信主体执行 `desk_save_segment`：
+     版本不一致就不写、回当前内容（草稿留在编辑器里）；同一个操作号重试只落盘一次。 */
+  function saveSeg(postId) {
+    var d = state.detail
+    if (!d || d.ok !== true) return
+    var edit = state.editing
+    if (!edit) return
+    var meta = SEG_META[edit.kind]
+    var box = el('segBox')
+    var next = box ? box.value : ''
+    state.draft[postId + ':seg:' + edit.kind] = next
+    if (next === (edit.current || '')) { toast('内容没变，什么都没提交'); return }
+    if (!edit.opId) edit.opId = newOpKey()
+    var base = edit.baseVersion || {}
+    var payload = {
+      postId: postId,
+      segment: edit.kind,
+      text: next,
+      operationId: edit.opId,
+      expectedFileSha: base.fileSha || '',
+      expectedSectionSha: base.sectionSha || '',
+      sessionId: state.sessionId,
+      ticket: state.ticket || '',   /* 受控写入也要会话授权票：服务端不接受"没有票的写" */
+    }
+    toast('提交中（操作号 ' + edit.opId + '）…')
+    postJson(PREFIX + '/desk/segment', payload).then(function (res) {
+      if (!res) { toast('没拿到回执；这次可能已经落盘 —— 先刷新看当前内容，别直接重试'); return }
+      if (res.ok === true) {
+        clearOpKey(postId, 'seg:' + edit.kind)
+        state.editing = null
+        /* 回执里的 auth 是"这次保存的授权链"：顺带把票据到期时间对齐，页脚的剩余分钟才准。 */
+        var chain = ''
+        if (res.auth && res.auth.ticket) {
+          if (res.auth.ticket.expiresAt) { touchTicketExpiry(res.auth.ticket.expiresAt); renderAuthFoot() }
+          chain = '\n授权链：票由 ' + (res.auth.ticket.mintedBy || '/desk') + ' 签给 ' +
+            short(res.auth.ticket.sessionId || state.sessionId) +
+            (res.auth.ticket.expiresAt ? '（到期 ' + new Date(res.auth.ticket.expiresAt).toLocaleTimeString() + '）' : '')
+        }
+        toast((res.replayed ? ('这次保存之前已经写过了（同一操作号），没有重复落盘') : ('已保存「' + meta.title + '」：只改这一节')) + chain)
+        getJson(PREFIX + '/desk/post?postId=' + encodeURIComponent(postId) +
+          '&sessionId=' + encodeURIComponent(state.sessionId)).then(function (now) {
+          if (now && now.ok === true) { state.detail = now; renderDetail() } else { loadMe() }
+        })
+        return
+      }
+      if (res.code === 'VERSION_CONFLICT' || res.code === 'SECTION_CONFLICT') {
+        /* 冲突：不写、回当前内容、保留草稿；把基线换成当前版本，操作者确认后再提交（同一操作号）。 */
+        var cur = res.current || {}
+        edit.baseVersion = { fileSha: cur.fileSha256 || '', sectionSha: cur.sectionSha256 || '' }
+        if (res.code === 'VERSION_CONFLICT' && typeof cur.text === 'string') edit.currentForCompare = cur.text
+        state.draft[postId + ':seg:' + edit.kind] = next
+        renderDetail()
+        var again = el('segBox')
+        if (again) again.value = next
+        toast('来源已经变了 ⇒ 这次没有写。\n· 你现在看到的版本：' + (cur.fileSha256 || '').slice(0, 12) + '…\n' +
+          '· 你写的内容还在编辑器里；确认要基于新版本覆盖，就再点一次「提交到受控写入点」。')
+        return
+      }
+      if (res.code === 'TRUSTED_EXECUTOR_TIMEOUT' || res.code === 'CLIENT_TIMEOUT') {
+        /* 没有结果 ≠ 没有写：执行器可能还在跑，也可能已经落盘。草稿一个字不动，
+           叫人先刷新核对；真要重试，同一操作号重试不会被当成第二次保存。 */
+        toast('这次没拿到保存结果：' + (res.message || '宿主执行器没有在时限内回执') +
+          '\n你写的内容还在编辑器里，没有丢。\n先点「刷新」看当前内容；要重试就再点一次「提交到受控写入点」' +
+          '（操作号 ' + edit.opId + ' 不变，同号重试不会重复落盘）。')
+        return
+      }
+      if (isAuthCode(res.code) || /^TICKET_/.test(String(res.code || ''))) {
+        /* 授权类失败：**保持编辑器开着、草稿一个字都不动**（state.editing / state.draft 原样），
+           只在 toast 里说清怎么补票；票过期/无效就顺手清掉，页脚改回「未授权」。 */
+        if (/^TICKET_/.test(String(res.code || ''))) { clearTicket(); renderAuthFoot() }
+        toast('保存被拒（' + res.code + '）：' + (res.message || '这条会话没有岗位台授权票') +
+          '\n你写的内容还在编辑器里，没有丢失。\n在要看的会话里执行 /desk 拿票（点回执里的链接），' +
+          '或点右上角「重新取票」，然后再点一次「提交到受控写入点」。')
+        return
+      }
+      if (res.code === 'TRUSTED_CONTEXT_REQUIRED') {
+        toast('这条会话现在没有可用的执行上下文 ⇒ 不能代表它写文件。\n先切到该会话（或让它活着）再提交；' +
+          '你写的内容还在编辑器里。')
+        return
+      }
+      toast('保存被拒：' + (res.code || '') + '\n' + (res.message || ''))
+    })
+  }
+
+  /* POST 也要**按 JSON 解析、不看状态码**：403/409 的 body 里才有 code / message / auth，
+     按状态码抛错会把"为什么被拒"整块丢掉。 */
+  function postJson(url, body) {
+    try {
+      return fetchJson(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body || {}),
+        credentials: 'same-origin',
+      }, 20000)
+    } catch (e) { return Promise.resolve(null) }
+  }
+
+  /* ── 启动 ──────────────────────────────────────────────────────────── */
+  function boot() {
+    state.embedded = window.parent && window.parent !== window
+    el('chipBridge').textContent = state.embedded ? '宿主 已连接' : '宿主 独立打开'
+    el('chipBridge').className = 'chip' + (state.embedded ? ' ok' : ' bad')
+    if (state.embedded) {
+      try { window.parent.postMessage({ source: 'dsh-post-desk', type: 'ping' }, '*') } catch (e) { /* 父窗口拒绝就算了 */ }
+    }
+    /* 先收票（地址栏链接 → sessionStorage），收完把 ticket 从地址栏抹掉换成干净 URL。 */
+    restoreTicket()
+    el('btnRefresh').addEventListener('click', function () { loadMe() })
+    var reticket = el('btnReticket')
+    if (reticket) reticket.addEventListener('click', function () { retakeTicket() })
+    Array.prototype.forEach.call(document.querySelectorAll('[data-filter]'), function (btn) {
+      btn.addEventListener('click', function () {
+        state.filter = btn.getAttribute('data-filter')
+        Array.prototype.forEach.call(document.querySelectorAll('[data-filter]'), function (other) {
+          other.className = 'small' + (other === btn ? ' primary' : '')
+        })
+        renderPosts()
+      })
+    })
+    loadMe()       /* 概况先渲染：没有票也照样能看（只读概况），别让取票阻塞首屏 */
+    autoTicket()   /* 嵌入模式且没票：自己去要一张；回来后再 loadMe 刷一次 */
+    setInterval(function () { if (!document.hidden) loadMe() }, 15000)
+  }
+  boot()
+})()
+</script>
+</body>
+</html>

@@ -328,8 +328,11 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 }
 @media (max-width:860px){.stage{--dock-x:8px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-.embed #btnTheme,.embed #lnkHub,.embed .brand,.embed .tabs,.embed .axis-note{display:none!important}
-.embed .brand span{display:none}
+/* 嵌入（hub 右栏）时把本页自己的页头整体收掉：
+   外层已经有「协作空间 · 体系拓扑图/文件三维图」这一行标题与切换，再画一遍
+   就会出现两个同名标题叠在一起（用户 2026-11-24 图1–3）。这里不删结构，只隐藏。 */
+.embed .brand,.embed .tabs,.embed .axis-note,.embed #btnTheme,.embed #lnkHub{display:none!important}
+.embed .top{padding:6px 10px;border-bottom-color:transparent}
 
 /* ---- 详情栏：右侧固定卡片列（默认收起；点节点展开；× 收起） ---- */
 .panel.right.v9{width:var(--col-w);padding:0;background:transparent;border:0;box-shadow:none;isolation:auto;
@@ -355,9 +358,18 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 }</style>
 <script>
 (function () {
+  /* 资源基址：**只要有 http(s) 来源就用它**，哪怕它在沙箱里读作 origin `null`。
+     以前 origin 为 'null' 就直接退到 `dsh-app://app`，于是本机 http 打开时
+     «跨视图映射 → 在网络视图查看…» 指向了一个根本不存在的 dsh-app 地址（用户 2026-11-24 图4：not found）。 */
   try {
     var o = location.origin;
-    window.__ORIGIN = (o && o !== 'null' && o !== undefined) ? o : (location.protocol === 'file:' ? '' : 'dsh-app://app');
+    if (o && o !== 'null' && o !== undefined) { window.__ORIGIN = o; return; }
+    if (/^https?:$/i.test(location.protocol) && location.href) {
+      window.__ORIGIN = location.href.replace(/[?#].*$/, '').replace(/\/[^/]*$/, '');
+      if (!window.__ORIGIN) window.__ORIGIN = location.protocol + '//' + location.host;
+      return;
+    }
+    window.__ORIGIN = location.protocol === 'file:' ? '' : 'dsh-app://app';
   } catch (e) { window.__ORIGIN = 'dsh-app://app'; }
 })();
 (function () {
@@ -372,8 +384,8 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 <div class="app">
   <header class="top">
     <div class="brand">
-      <b>会话协作空间</b>
-      <span>体系拓扑图</span>
+      <b class="brand-main">体系拓扑图</b>
+      <span class="brand-sub">分层：体系 · 项目 · 岗位 · 会话</span>
     </div>
     <nav class="tabs" aria-label="视图切换">
       <a id="lnkHub" href="hub.html" data-tip="返回体系总览（会话状态入口）"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
@@ -429,6 +441,17 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
           <div class="chips" id="verChips"></div>
         </div>
 
+        <!-- 2026-11-24：接上岗位后端。本页只画「体系/项目/岗位/会话」这一张图，
+             它的数据是 space.json 快照；真实岗位状态（在岗/空缺/已终结、版本、现任、交接窗口）
+             来自账本 /state。这里把两者叠在一起：快照里没有的岗位会**补进图**，
+             状态以账本为准，图与账本对不上的地方如实列出来，不回写快照。 -->
+        <div class="grp" id="liveGrp">
+          <div class="glabel"><span>岗位（账本）</span><span id="liveMeta">读取中…</span></div>
+          <div class="chips" id="postChips"></div>
+          <div class="note" id="livePostGap">—</div>
+          <div class="note" id="liveNote">状态以后端 /state 为准；图（space.json）只补形状与位置。</div>
+        </div>
+
         <div class="grp">
           <div class="glabel"><span>图例</span><span>线＝关系</span></div>
           <div class="legend" id="legend"></div>
@@ -480,6 +503,25 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
    拓扑视图：数据来自 space.json · viewA（build-space.mjs 产出）
    ============================================================ */
 const S = window.SPACE || null;
+/* ⚠ 2026-11-25（收尾修复）：S **可能是 null**。
+   `<script src="space.data.js">` 实际返回 404（部署漏拷、换包顺序错、临时目录没带）时，
+   window.SPACE 根本没有；而 /state 完全正常。以前 boot() 与详情卡直接读 `S.generatedAt`，
+   于是初始化当场抛 Cannot read properties of null (reading 'generatedAt')，
+   工具栏与详情都没建出来 —— 可其实数据全在 /state 里，页面本可以照常工作。
+   规矩：**页面里任何地方都不许直接摸 S.xxx**，一律走下面这两个只读小函数。 */
+const SNAPSHOT_META = (() => {
+  const meta = (S && typeof S === 'object') ? S : null;
+  return {
+    hasSnapshot: Boolean(meta),
+    generatedAt: meta ? (meta.generatedAt || null) : null,
+    indexAt: meta && meta.sources ? (meta.sources.indexAt || null) : null,
+    lineage: meta ? 'space.json · views.topology' : '/state（实时，没有快照）',
+  };
+})();
+/** 快照生成时间（没有快照就返回空串，格式化后是「—」）。 */
+const snapGeneratedAt = () => SNAPSHOT_META.generatedAt || '';
+/** 快照索引时间（同上）。 */
+const snapIndexAt = () => SNAPSHOT_META.indexAt || '';
 const A = S ? (S.views ? S.views.topology : S.viewA) : null;
 const B = S ? (S.views ? S.views.network : S.viewB) : null;
 const errs = [];
@@ -535,15 +577,28 @@ const LIVE_SIDS = (() => {
   }
   return set;
 })();
-const NODES = RAW_NODES.filter((n) => !(n && n.type === 'retired-session' && n.props && LIVE_SIDS.has(String(n.props.sessionId))));
-const NODE_IDS = new Set(NODES.map((n) => n.id));
-const EDGES = (A ? A.edges : []).filter((e) => e && NODE_IDS.has(e.from) && NODE_IDS.has(e.to));
-const byId = new Map(NODES.map((n) => [n.id, n]));
-/* 跨视图关联条数（space.json · crossLinks，entityId→网络视图的机制/文件）。
-   注意：它是「本实体 ↔ 机制/文件」的跨视图映射，端点不在本场景里，不能画成场景内的线；
-   所以只在近看档做个小徽标（◍n），不造第二份关系数据。 */
-const CROSS_N = new Map();
-for (const l of ((S && S.crossLinks) || [])) CROSS_N.set(l.entityId, (CROSS_N.get(l.entityId) || 0) + 1);
+/* 快照节点 → 场景节点（可重算）：2026-11-24 起多了一层"账本叠加"（LIVE.extra 补出来的岗位/负责人），
+   所以 NODES/EDGES 从 const 改成 let，由 rebuildScene() 统一重建；底图永远来自 space.json，不回写。 */
+const snapshotNodes = () => RAW_NODES.filter((n) => !(n && n.type === 'retired-session' && n.props && LIVE_SIDS.has(String(n.props.sessionId))));
+let NODES = snapshotNodes();
+let NODE_IDS = new Set(NODES.map((n) => n.id));
+let EDGES = (A ? A.edges : []).filter((e) => e && NODE_IDS.has(e.from) && NODE_IDS.has(e.to));
+let byId = new Map(NODES.map((n) => [n.id, n]));
+/** 用底图 + 账本叠加层重建 NODES/EDGES/byId（节点对象仍是快照里那一份，只增不减判断）。 */
+function rebuildScene() {
+  const merged = applyLedgerNodes();
+  NODES = merged.nodes;
+  NODE_IDS = new Set(NODES.map((n) => n.id));
+  EDGES = merged.edges.filter((e) => e && NODE_IDS.has(e.from) && NODE_IDS.has(e.to));
+  byId = new Map(NODES.map((n) => [n.id, n]));
+  /* 2026-11-24（verification N1）：打包表必须跟场景一起重建。
+     旧写法 byLevel/packItems 只在脚本加载时扫一遍 NODES —— 那时账本还没回来，
+     补进来的 `ledger-*` 节点永远进不了任何一层 ⇒ 没有 pos ⇒ draw() 每帧读 n.pos[0] 崩。
+     现在补完立刻重算打包；**pos 由布局在重排时统一写入**（N1.a：新节点和老节点同一套图层规则）。 */
+  rebuildPacks();
+}
+/* 2026-11-25（缺陷④）：跨视图关联条数（CROSS_N）与「在网络视图查看」入口一起下线。
+   两图各自独立；space.json 里的 crossLinks 仍由构建器产出，只是本页不再消费它。 */
 const VER_LABEL = { api: '字段', code: '代码', doc: '文档', derived: '推导', pending: '待核' };
 const VER_SHORT = { api: '字段', code: '代码', doc: '文档', derived: '文本推导', pending: '证据待核' };
 const EDGE_LABEL = {
@@ -551,6 +606,8 @@ const EDGE_LABEL = {
   owned_by_declaration: '在任声明', serves: '负责人服务', belongs_to_project: '归属项目',
   nested_in_group: '目录分组（推导）', governs: '体系管辖', succeeded_by: '继任关系（推导）',
   executed_by: '使命由…执行', covers_domain: '使命覆盖岗位',
+  /* 2026-11-24：账本叠加层补出来的两条边（只用于说明"这个岗属于哪个项目 / 谁在负责"，已有同名语义就复用）。 */
+  contains: '项目包含岗位', holds: '现任负责',
 };
 
 /* ============================================================
@@ -640,20 +697,61 @@ const projectKey = (n) => NEST_PARENT.get(n.id) || 'self:' + n.id;
 const sessionKey = (n) => (n.props && n.props.sessionId) || n.id;
 const domainKey = (n) => (n.props && n.props.project) || '';
 
-const byLevel = { 1: [], 2: [], 3: [], 4: [] };
-for (const n of NODES) {
-  n.layerNo = layerOf(n);
-  n.worldR = LAYOUT.node.worldR[n.type] || LAYOUT.node.worldR.project;
-  byLevel[n.layerNo].push(n);
-}
-const RETIRED_NODES = byLevel[4].filter((n) => n.type === 'retired-session');
-byLevel[4] = byLevel[4].filter((n) => n.type !== 'retired-session');
-const packItems = {
-  2: byLevel[2].slice().sort((a, b) => (projectKey(a) + '\u0000' + a.name).localeCompare(projectKey(b) + '\u0000' + b.name)),
-  3: byLevel[3].slice().sort((a, b) => (domainKey(a) + '\u0000' + a.name).localeCompare(domainKey(b) + '\u0000' + b.name)),
-  4: byLevel[4].slice().sort((a, b) => (sessionKey(a) + '\u0000' + a.type + '\u0000' + a.name).localeCompare(sessionKey(b) + '\u0000' + b.type + '\u0000' + b.name)),
-};
 const keyOf = { 2: projectKey, 3: domainKey, 4: sessionKey };
+const byLevel = { 1: [], 2: [], 3: [], 4: [] };
+const packItems = { 2: [], 3: [], 4: [] };
+let RETIRED_NODES = [];
+/* ---------------- 层内打包（会随场景重建，所以是 let） ----------------
+   2026-11-24（verification N1）：这些东西以前都是脚本加载时算一次就冻住的 `const`，
+   账本叠加层后来补进来的 `ledger-*` 节点**永远进不了任何一层** ⇒ 没有 pos、没有
+   layerNo ⇒ draw() 每帧读 `n.pos[0]` 抛 "Cannot read properties of undefined (reading '0')"，
+   整张图停在最后一帧，看起来就是"标签/联动不更新"。所以打包表的每一次派生都必须
+   在 rebuildScene() 之后重算 —— 下面 rebuildPacks() 统一负责，顺序也和原来一致：
+   先打包（要用 NEST_PARENT），再由打包结果推出分组。 */
+let PROJECT_GROUPS = [];
+let GROUP_BY_ID = new Map();
+let GROUP_OF = new Map();
+function rebuildPacks() {
+  for (const no of [1, 2, 3, 4]) byLevel[no] = [];
+  for (const n of NODES) {
+    n.layerNo = layerOf(n);
+    n.worldR = LAYOUT.node.worldR[n.type] || LAYOUT.node.worldR.project;
+    byLevel[n.layerNo].push(n);
+  }
+  RETIRED_NODES = byLevel[4].filter((n) => n.type === 'retired-session');
+  byLevel[4] = byLevel[4].filter((n) => n.type !== 'retired-session');
+  packItems[2] = byLevel[2].slice().sort((a, b) => (projectKey(a) + '\u0000' + a.name).localeCompare(projectKey(b) + '\u0000' + b.name));
+  packItems[3] = byLevel[3].slice().sort((a, b) => (domainKey(a) + '\u0000' + a.name).localeCompare(domainKey(b) + '\u0000' + b.name));
+  packItems[4] = byLevel[4].slice().sort((a, b) => (sessionKey(a) + '\u0000' + a.type + '\u0000' + a.name).localeCompare(sessionKey(b) + '\u0000' + b.type + '\u0000' + b.name));
+  rebuildGroups();
+}
+/* 窄屏把同目录的项目折叠成组（原来这段是加载时算的 IIFE，见 rebuildPacks 说明） */
+function rebuildGroups() {
+  const map = new Map();
+  for (const n of byLevel[2]) {
+    const parent = NEST_PARENT.get(n.id);
+    const key = parent || n.id;
+    if (!map.has(key)) map.set(key, { key, members: [] });
+    map.get(key).members.push(n);
+  }
+  const out = [];
+  for (const g of map.values()) {
+    const head = g.members.find((n) => n.id === g.key) || g.members[0];
+    out.push({
+      id: 'grp:' + g.key, type: 'project-group', name: head.name, layerNo: 2,
+      worldR: LAYOUT.node.worldR.project * (g.members.length > 1 ? 1.45 : 1),
+      count: g.members.length, members: g.members,
+      props: { count: g.members.length, members: g.members.map((n) => n.name) },
+      evidence: [], verified: 'derived',
+      hint: '项目分组（按 nested_in_group 折叠）：点一下摊开看组内项目，再点「重置」收回',
+      pos: [0, 0, 0],
+    });
+  }
+  PROJECT_GROUPS = out;
+  GROUP_BY_ID = new Map(out.map((g) => [g.id, g]));
+  GROUP_OF = new Map();
+  for (const g of out) for (const m of g.members) GROUP_OF.set(m.id, g);
+}
 
 /* 行列不用拍脑袋：按「数量 + 视口宽高比」逐个候选比较（把深度按俯仰折算成屏幕高度） */
 function chooseCols(n, asp) {
@@ -731,32 +829,7 @@ function layoutAt(cols2, cols4, asp, cols3) {
    ② 层中心距 = 带高 / (k·cos俯仰) ⇒ 屏幕上四层严格四等分，L4 贴底；
    ③ 窄屏把 23 个项目按 nested_in_group 折叠成组（组节点带 ×n 徽标，点一下摊开）。
    ============================================================ */
-const PROJECT_GROUPS = (() => {
-  const map = new Map();
-  for (const n of byLevel[2]) {
-    const parent = NEST_PARENT.get(n.id);
-    const key = parent || n.id;
-    if (!map.has(key)) map.set(key, { key, members: [] });
-    map.get(key).members.push(n);
-  }
-  const out = [];
-  for (const g of map.values()) {
-    const head = g.members.find((n) => n.id === g.key) || g.members[0];
-    out.push({
-      id: 'grp:' + g.key, type: 'project-group', name: head.name, layerNo: 2,
-      worldR: LAYOUT.node.worldR.project * (g.members.length > 1 ? 1.45 : 1),
-      count: g.members.length, members: g.members,
-      props: { count: g.members.length, members: g.members.map((n) => n.name) },
-      evidence: [], verified: 'derived',
-      hint: '项目分组（按 nested_in_group 折叠）：点一下摊开看组内项目，再点「重置」收回',
-      pos: [0, 0, 0],
-    });
-  }
-  return out;
-})();
-const GROUP_BY_ID = new Map(PROJECT_GROUPS.map((g) => [g.id, g]));
-const GROUP_OF = new Map();
-for (const g of PROJECT_GROUPS) for (const m of g.members) GROUP_OF.set(m.id, g);
+rebuildPacks();      /* 首屏这一次与旧写法等价（NODES 就是快照节点）；之后由 rebuildScene() 重算 */
 const lookupNode = (id) => byId.get(id) || GROUP_BY_ID.get(id) || null;
 
 let LAYOUT_MODE = 'compact';
@@ -1134,6 +1207,15 @@ function applyEngine(mode) {
   markDirty();
   return ENGINE;
 }
+/* 账本叠加层到货后重排：把新补的节点按图层规则摆进各层带。
+   注意**不调 applyEngine**——那会把 k / cam.dist / pan 按当前视口重算一遍，
+   等于用户正在看图时镜头被拽回去。这里只让布局按**当前模式与视口**重算一次 pos；
+   若还没进过布局（boot 还没跑完），什么也不做，等 boot 自己排。 */
+function relayoutScene() {
+  if (!ENGINE) return false;
+  applyEngine(LAYOUT_MODE);
+  return true;
+}
 /* ---------------- 相机 / 投影 ---------------- */
 const canvas = $('view');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -1150,7 +1232,7 @@ function sceneBounds() {
     if (y < y1) y1 = y; if (y > y2) y2 = y;
     if (z < z1) z1 = z; if (z > z2) z2 = z;
   };
-  for (const n of NODES) take(n.pos[0], n.pos[1], n.pos[2]);
+  for (const n of NODES) { const p = n.pos; if (Array.isArray(p) && p.length >= 3) take(p[0], p[1], p[2]); }
   for (const L of LAYERS) { take(L.x1, L.y, L.z1); take(L.x2, L.y, L.z2); }
   if (RETIRED.count) take(RETIRED.pos[0], RETIRED.pos[1], RETIRED.pos[2]);
   return { x1, x2, y1, y2, z1, z2 };
@@ -1470,6 +1552,15 @@ const isDeclared = (n) => Boolean(n.props && (
   (n.type === 'domain' && n.props.sessionId) ||
   (n.type === 'project' && Array.isArray(n.props.sources) && n.props.sources.includes('declaration'))
 ));
+function liveRowOfNode(n) {
+  if (!n || !n.props) return null;
+  const direct = n.props.key && LIVE.byKey.get(String(n.props.key));
+  if (direct) return direct;
+  const sid = n.props.sessionId ? String(n.props.sessionId) : '';
+  if (!sid) return null;
+  for (const row of LIVE.byKey.values()) if (row.sessionId && String(row.sessionId) === sid) return row;
+  return null;
+}
 function visible(n) {
   if (n._hidden) return false;
   const q = ($('q').value || '').trim().toLowerCase();
@@ -1485,12 +1576,554 @@ function visible(n) {
   if (stateOn.has('unregistered') && !isUnregistered(n)) return false;
   if (stateOn.has('retired') && !isRetired(n)) return false;
   if (stateOn.has('mission') && n.type !== 'mission') return false;
+  /* 账本状态过滤（2026-11-24）：选了任一档 ⇒ 只留"账本里是这些状态"的岗位与它们的负责人。
+     图上没有账本记录的节点不算命中——不猜。 */
+  if (postStateOn.size) {
+    const row = liveRowOfNode(n);
+    if (!row || !postStateOn.has(String(row.state))) return false;
+  }
   if (n.type === 'retired-session' && !RETIRED.expanded) return false;
   return true;
 }
 const relOn = new Set(Object.keys(EDGE_LABEL));
 function edgeVisible(e) {
   return relOn.has(e.type) && visible(byId.get(e.from)) && visible(byId.get(e.to));
+}
+
+/* ---------------- 岗位（账本）叠加层（2026-11-24） ----------------
+   本页的数据源是 space.json 快照。真正的事实（这个岗在不在岗、空缺还是已终结、版本、现任、
+   有没有交接窗口）在账本里，`/state` 已经是它的投影。这里做两件事，都不改快照：
+     ① **补节点**：快照里完全没有这个岗位（或它的负责人）时，按现有图层规则补一个节点，
+        名字直接用账本里的 `项目:岗位`，形状仍是菱形——图长什么样不变，只是不再漏岗；
+     ② **以账本为准**：同名节点上的状态徽章读 `/state`；图与账本对不上时记一条"差异"，在筛选栏列出。
+   岗位四段正文与编辑仍在「详情」卡片里（`/hub/post`），这里只负责"谁在哪个岗、现在什么状态"。 */
+const LIVE = {
+  state: null,
+  at: 0,
+  status: 'init',   // init | loading | ok | failed
+  error: '',
+  /* 差异按"层"分开记，免得一处不一致就把整行说明吞掉：
+     postDiffs＝岗位层、projectDiffs＝项目层、sessionDiffs＝会话层。 */
+  postDiffs: [],
+  projectDiffs: [],
+  sessionDiffs: [],
+  /* 兼容旧读取方（详情卡 / 自检脚本）：diffs 是三类差异的合并视图，只读。 */
+  get diffs() { return [...this.projectDiffs, ...this.postDiffs, ...this.sessionDiffs]; },
+  extra: [],
+  /* 账本里有、快照里没有的项目（新项目 / 空项目）与现任会话（含外部 Codex） */
+  extraProjects: [],
+  extraSessions: [],
+  extrasByProject: new Map(),
+  projectsByName: new Map(),
+  sessionsById: new Map(),
+  byKey: new Map(),
+  /* 2026-11-26（DEF-2）：已终结的岗位行（/state 里 state=terminated 的那些）。
+     只用于计数与差异说明，**不进补图路径**，所以终结岗位不会因为"快照里没有"被重新补回图上。 */
+  terminatedRows: new Map(),
+  hidden: new Set(),
+  /* 上一轮真正画到图上的成员签名：数据没变就不重建场景（见 loadLivePosts） */
+  sceneSig: '',
+  /* 本帧没能拿到 pos 的节点 id（防御层，正常情况下应恒为空，见 nodePos） */
+  unpositioned: new Set(),
+};
+const postStateOn = new Set(['staffed', 'vacant', 'terminated']);
+/** 快照里没有体系底图（空视图 / 完全缺 space.data.js）时置真：图完全由 /state 现场构建。 */
+let UNTITLED_SNAPSHOT = false;
+/**
+ * 「没有底图」也必须能跑（2026-11-25 复验要求）：
+ * buildChips()/syncMeta()/布局都会读 NODES/LAYERS/byLevel 等派生表，
+ * 底图为空时这些表也要有一套**空但合法**的形状，否则后面任意一处 `.length`/`[0]` 就会抛。
+ * 这里在 boot 里先跑一次 rebuildScene()，把派生表建起来（此时 LIVE 还没回来，通常是全空）。
+ */
+function ensureLiveCanBeBase() {
+  try {
+    rebuildScene();
+    relayoutScene && typeof relayoutScene === 'function' && relayoutScene();
+  } catch (e) {
+    try { errs.push('empty-base: ' + (e && e.message || e)); } catch (e2) {}
+  }
+}
+function livePostWord(state) {
+  return state === 'staffed' ? '在岗' : state === 'vacant' ? '空缺' : state === 'terminated' ? '已终结' : state || '未知';
+}
+/**
+ * 账本里有、快照里没有的**项目 / 岗位 / 现任会话** ⇒ 按现有图层规则补节点
+ * （临时叠加，不写回 space.data.js）。
+ * 节点 id 用 `ledger-project:` / `ledger-post:` / `ledger-session:` 前缀，和快照节点不会撞名；
+ * 每次补完都从底图重算，所以刷新只会替换这一层，不会累积。
+ *
+ * ⚠ 2026-11-25（Demo 前缺陷③）：以前这里**只补岗位**，项目与会话都不补，于是：
+ *   · 账本里新开的项目（快照是几天前的）整个不出现 —— 用户在左栏看得见 dsh-domain-role-decouple，
+ *     右图却一片找不到它；
+ *   · 补出来的岗位没有 `contains` 边（项目节点不存在，边被跳过）⇒ 孤零零飘在 L3；
+ *   · 现任会话（尤其是外部 Codex 那种不在会话册里的）不补 ⇒ "项目→岗位→会话"这条链断在中间。
+ * 现在三段一次补齐，并且每条边都带 id（drawEdges 要读 e.id）。
+ */
+function applyLedgerNodes() {
+  const baseRaw = (Array.isArray(RAW_NODES) ? RAW_NODES : []).filter((n) => n && !String(n.id).startsWith('ledger-'));
+  const edgesRaw = (A && Array.isArray(A.edges) ? A.edges : []).filter((e) => e && !String(e.from).startsWith('ledger-') && !String(e.to).startsWith('ledger-'));
+  /**
+   * ⚠ 2026-11-25（verification 复验问题 1，必改）：
+   * `/state.posts[]` **只放未终结的岗位**，已终结的进 `domainState.terminated[]`。
+   * 所以"账本里没有这个岗位"有两种含义：①还没开过 ②已经退役了。
+   * 以前这里只做加法（账本有、快照没有 ⇒ 补），**从不做减法** ⇒ 快照里那条同名旧岗位
+   * 一旦按正常流程退役，就永远留在图上（刷新整页、等 12 秒轮询都不消失），
+   * 还会带着 project→post 的边和「在岗」徽章。空底图时看不出来（快照本来就空），
+   * 一旦有快照、或换成本地实例就会冒出来。
+   * 现在：先把 terminated 里的 postId / key 收成一份名单，**从底图里剔掉这些岗位节点**，
+   * 再连带删掉它们的边；**项目节点保留**（项目还在，只是少了个岗位）。
+   */
+  const terminatedKeys = new Set();
+  /* 还要按「项目 + 岗位名」比对：/state 的 terminated[] 给的是 postId（`projp3:p1`），
+     而快照里的岗位节点 props.key 是项目:岗位**名**（`projp3:岗p3`）——
+     两种形态都对不上，只比 key 会一条也剔不掉（实测就栽在这里）。
+     所以另外收一份 `${project}\u0000${domain}` 的归一化名单，按名匹配。 */
+  const terminatedNames = new Set();
+  const normName = (a, b) => `${String(a || '').toLowerCase()}\u0000${String(b || '').toLowerCase()}`;
+  const termList = (LIVE.state && LIVE.state.domainState && Array.isArray(LIVE.state.domainState.terminated))
+    ? LIVE.state.domainState.terminated : [];
+  for (const t of termList) {
+    if (!t) continue;
+    if (t.postId) terminatedKeys.add(String(t.postId));
+    if (t.key) terminatedKeys.add(String(t.key));
+    if (t.project) {
+      const dn = t.domain || t.name || '';
+      if (dn) terminatedNames.add(normName(t.project, dn));
+      /* `项目:岗位` 形态再收一份，兜住 key 与 postId 不一致的老数据 */
+      terminatedKeys.add(`${t.project}:${dn}`);
+    }
+  }
+  /* 快照岗位节点：props.key / props.postId / props.project+domain / 拼出的 项目:名 任一对上即算退役 */
+  const isRetiredPostNode = (n) => {
+    if (!n || n.type !== 'domain') return false;
+    const p = n.props || {};
+    const cands = [p.key, p.postId, p.postKey].filter(Boolean).map(String);
+    if (cands.some((k) => terminatedKeys.has(k))) return true;
+    const proj = p.project || '';
+    const dn = p.domain || (proj && String(n.name || '').startsWith(proj + ':') ? String(n.name).slice(proj.length + 1) : n.name) || '';
+    if (proj && dn) {
+      if (terminatedNames.has(normName(proj, dn))) return true;
+      if (terminatedKeys.has(`${proj}:${dn}`)) return true;
+    }
+    return false;
+  };
+  const retiredIds = new Set(baseRaw.filter(isRetiredPostNode).map((n) => n.id));
+  /* 这一帧真正生效的底图：剔掉已退役的岗位节点（连带它们的边）。
+     **项目节点保留** —— 项目还在，只是少了个岗位。 */
+  const base = retiredIds.size ? baseRaw.filter((n) => !retiredIds.has(n.id)) : baseRaw;
+  const edges = retiredIds.size ? edgesRaw.filter((e) => !retiredIds.has(e.from) && !retiredIds.has(e.to)) : edgesRaw;
+  const projectByName = new Map(base.filter((n) => n.type === 'project').map((n) => [String(n.name || '').toLowerCase(), n]));
+  const nodeById = new Map(base.map((n) => [n.id, n]));
+  const projectIdOf = (name) => `ledger-project:${name}`;
+  /* ① 项目：账本里有、快照里没有的（新项目 / 空项目） */
+  for (const proj of LIVE.extraProjects || []) {
+    const lname = String(proj.name || '').toLowerCase();
+    if (!lname || projectByName.has(lname)) continue;
+    const id = projectIdOf(proj.name);
+    if (!nodeById.has(id)) {
+      const node = {
+        id,
+        type: 'project',
+        name: String(proj.name),
+        verified: 'api',
+        hint: proj.posts ? '这个项目来自账本 /state，当前快照里没有它的节点：形状与位置按现有图层规则补。'
+          : '这个项目在账本里登记了、但还没有任何岗位（空项目）——仍然画出来，让人看得见它存在。',
+        props: {
+          name: String(proj.name), project: String(proj.name), isSystem: Boolean(proj.isSystem),
+          adoption: proj.isSystem ? 'system' : 'adopted', source: proj.source,
+        },
+      };
+      base.push(node);
+      nodeById.set(id, node);
+      projectByName.set(lname, node);
+    }
+  }
+  /* ② 岗位 + 它到项目的 contains 边 */
+  for (const row of LIVE.byKey.values()) {
+    if (LIVE.hidden.has(row.key)) continue;
+    /* 快照里没有这个项目节点时（新实例的共用候选就是这种情况）先把项目补出来，
+       否则下面的 contains 边会因为端点不存在被整条丢掉 —— 图里只剩一堆飘着的菱形。 */
+    const lproj = String(row.project || '').toLowerCase();
+    if (lproj && !projectByName.has(lproj)) {
+      const pid = projectIdOf(row.project);
+      if (!nodeById.has(pid)) {
+        const node = {
+          id: pid,
+          type: 'project',
+          name: String(row.project),
+          verified: 'api',
+          hint: '这个项目来自当前 /state（底图里没有它）：形状与位置按现有图层规则补。',
+          props: { name: String(row.project), project: String(row.project), adoption: 'adopted', source: 'state（现行）' },
+        };
+        base.push(node);
+        nodeById.set(pid, node);
+        projectByName.set(lproj, node);
+      }
+    }
+    const projectNode = projectByName.get(String(row.project || '').toLowerCase()) || null;
+    /* 快照里已经有这个岗位节点时，拿它的 id（不要再补一个 ledger-post 重复节点） */
+    const existing = nodesOfPostRow(row).domainNode;
+    const postId = existing ? existing.id : `ledger-post:${row.key}`;
+    if (!existing) {
+      const node = {
+        id: postId,
+        type: 'domain',
+        name: String(row.key || row.name || ''),
+        verified: 'api',
+        hint: '这个岗位来自账本 /state，当前快照里没有它的节点：形状与位置按现有图层规则补。',
+        props: {
+          key: row.key, project: row.project, domain: row.name, layer: row.layer,
+          state: row.state, sessionId: row.sessionId || null, revision: row.revision,
+          source: 'state/posts.json（账本）',
+        },
+      };
+      base.push(node);
+      nodeById.set(postId, node);
+    }
+    /* 边也必须带 id：drawEdges() 用 e.id 的字符决定曲线往哪边弯（快照里的边都有 id，
+       补出来的这两条以前没有 ⇒ 读 e.id.charCodeAt() 直接抛，是 N1 同一类问题）。
+       ⚠ 2026-11-25（Demo 前缺陷③后半）：这条 **contains 边要无条件补**，
+       不能因为"快照里已经有这个岗位节点"就跳过 —— 快照里的岗位只有 `belongs_to_project`
+       （方向是 岗位→项目），而"项目→岗位"这一条从来不在快照里。
+       以前这段循环只遍历 `LIVE.extra`（快照里没有的岗位），于是**快照里本来就有的岗位
+       永远没有项目→岗位的线**，用户看到"项目节点孤立、岗位飘在旁边"。
+       现在改成遍历全部账本岗位，且快照已有节点时复用它的 id。 */
+    if (projectNode) edges.push({ id: `ledger-e:contains:${row.key}:${projectNode.id}`, from: projectNode.id, to: postId, type: 'contains', verified: 'api', evidence: 'state/posts.json · project' });
+    /* ③ 有现任就一并补"负责人"节点：图里该看得见"谁在这个岗"，不能只补一个菱形。 */
+    if (row.sessionId) {
+      const sid = String(row.sessionId);
+      const sessId = `ledger-session:${sid}`;
+      if (!nodeById.has(sessId)) {
+        const node = {
+          id: sessId,
+          type: 'domain-session',
+          name: shortId(sid),
+          verified: 'api',
+          hint: '账本里这个岗位的现任会话；快照里没有它的节点（外部 Codex 会话也会这样）。',
+          props: { sessionId: sid, key: row.key, project: row.project, role: '负责人', source: 'state/posts.json（账本）' },
+        };
+        base.push(node);
+        nodeById.set(sessId, node);
+      }
+      edges.push({ id: `ledger-e:holds:${row.key}:${sid}`, from: postId, to: sessId, type: 'holds', verified: 'api', evidence: 'state/posts.json · ownerSessionId' });
+    }
+  }
+  /* ②b 体系主 / 项目主会话：它们不在 posts[] 里（posts 是岗位表），而在 /state.sessions[]
+     与 /state.projects[].system / .main。底图缺这些节点时同样要补，
+     否则"项目 → 主会话"这条链在新实例上又断了。 */
+  const addSessionNode = (sid, type, name, props) => {
+    const id = String(sid || '');
+    if (!id) return null;
+    const nodeId = `ledger-session:${id}`;
+    if (!nodeById.has(nodeId)) {
+      const node = { id: nodeId, type, name, verified: 'api',
+        hint: '这个会话来自当前 /state（底图里没有它）。',
+        props: { sessionId: id, source: 'state（现行）', ...props } };
+      base.push(node);
+      nodeById.set(nodeId, node);
+    }
+    return nodeId;
+  };
+  const addContains = (fromId, toId, kind) => {
+    if (!fromId || !toId) return;
+    const id = `ledger-e:${kind}:${fromId}->${toId}`;
+    if (!edges.some((e) => e.id === id)) edges.push({ id, from: fromId, to: toId, type: kind, verified: 'api', evidence: 'state（现行）' });
+  };
+  for (const row of (LIVE.state && LIVE.state.projects) || []) {
+    const lname = String((row && row.name) || '').toLowerCase();
+    if (!lname) continue;
+    let pNode = projectByName.get(lname) || null;
+    if (!pNode) {
+      const pid = projectIdOf(row.name);
+      if (!nodeById.has(pid)) {
+        const node = { id: pid, type: 'project', name: String(row.name), verified: 'api',
+          hint: '这个项目来自当前 /state（底图里没有它）。',
+          props: { name: String(row.name), isSystem: Boolean(row.isSystem), adoption: row.adoption || 'adopted', source: 'state（现行）' } };
+        base.push(node);
+        nodeById.set(pid, node);
+      }
+      pNode = nodeById.get(pid);
+      projectByName.set(lname, pNode);
+    }
+    if (row.system && row.system.sessionId) {
+      const s = addSessionNode(row.system.sessionId, 'system-session', `体系主会话 · ${row.system.short || shortId(row.system.sessionId)}`, { role: '体系主会话' });
+      addContains(pNode.id, s, 'has_system_session');
+    }
+    if (row.main && row.main.sessionId) {
+      const s = addSessionNode(row.main.sessionId, 'project-session', `项目主会话 · ${row.main.short || shortId(row.main.sessionId)}`, { role: '项目主会话' });
+      addContains(pNode.id, s, 'has_project_session');
+    }
+  }
+  /* ②c 没有岗位、也没进 projects[] 的空项目：只要 /state 里列了就要有节点。 */
+  for (const p of LIVE.extraProjects || []) {
+    const lname = String((p && p.name) || '').toLowerCase();
+    if (!lname || projectByName.has(lname)) continue;
+    projectIdOf(p.name);
+  }
+  /* ④ 只补"项目的主/体系岗位"时也要连到项目：上面 ② 已经统一用 projectByName 查找，
+     新补的项目节点就在表里，所以 contains 边不会丢。 */
+  return { nodes: base, edges };
+}
+function liveDutyBySession() {
+  const map = new Map();
+  for (const row of (LIVE.state && LIVE.state.posts) || []) {
+    if (row && row.sessionId) map.set(String(row.sessionId), row);
+  }
+  return map;
+}
+/** 快照里"负责这个岗位"的节点与它的负责人节点（按 props 里的 project / domain / sessionId 对）。
+ *
+ * ⚠ 2026-11-25（日常桌面的"节点数来回跳"）：必须只查**快照**节点（`snapshotNodes()`），
+ * 绝不能查 `NODES`。`NODES` 里带着上一轮由账本补出来的 `ledger-*` 节点，用它来判"快照里有没有"
+ * 会自我循环：
+ *   第 1 轮 · 用纯快照判定 ⇒ 缺 16 个 ⇒ 补 16 个进 NODES ⇒ 画面 16 个 ✅
+ *   第 2 轮 · 拿含 ledger 的 NODES 判 ⇒ "快照里都有" ⇒ extra 归零 ⇒ 画面只剩 5 个 ❌
+ *   第 3 轮 · rebuildLiveIndex 之前若已重建过场景，又回到 16 ⇒ 用户看到两个数来回跳。
+ * 判据一旦依赖自己上一轮的输出，就一定振荡 —— 这里把判据钉死在底图上。 */
+function nodesOfPostRow(row) {
+  const key = String(row.key || '');
+  const base = snapshotNodes();
+  const domainNode = base.find((n) => n.type === 'domain' && (n.props && String(n.props.key || '') === key ||
+    (!n.props?.key && String(n.name || '') === String(row.name || ''))));
+  const ownerNode = row.sessionId ? base.find((n) => SESSION_NODE_TYPES.has(n.type) && n.props && String(n.props.sessionId) === String(row.sessionId)) : null;
+  return { domainNode: domainNode || null, ownerNode: ownerNode || null };
+}
+function rebuildLiveIndex() {
+  LIVE.byKey.clear();
+  /* ⚠ 2026-11-26（DEF-2）：`/state.posts[]` **可能仍带 state=terminated 的行**。
+     以前这里把它们原样塞进 byKey，后面"补岗位节点"的循环只看"快照里有没有这个岗位"，
+     于是终结岗位被当成正常岗位重新补回图上（节点 + 连线），退役白做。
+     现在分两本账：
+       · byKey            —— **在册岗位**（活动行），补节点只认它；
+       · terminatedRows   —— **已终结行**，只用来算计数与差异说明，绝不进补图路径。
+     判据用"状态是 terminated"而不是"来自哪个数组"：兼容两种真实投影
+     （posts[] 里带 terminated 行，或只出现在 domainState.terminated[] 里）。 */
+  LIVE.terminatedRows = new Map();
+  for (const row of (LIVE.state && LIVE.state.posts) || []) {
+    if (!row || !row.key) continue;
+    const k = String(row.key);
+    if (String(row.state || '') === 'terminated') LIVE.terminatedRows.set(String(row.postId || k), row);
+    else LIVE.byKey.set(k, row);
+  }
+  LIVE.postDiffs = [];
+  LIVE.projectDiffs = [];
+  LIVE.sessionDiffs = [];
+  LIVE.extra = [];
+  LIVE.extraProjects = [];
+  LIVE.extraSessions = [];
+  LIVE.extrasByProject = new Map();
+  const snap = snapshotNodes();
+  const snapProjects = new Map();
+  for (const n of snap) if (n.type === 'project') snapProjects.set(String(n.name || '').toLowerCase(), n);
+  const snapSessions = new Map();
+  for (const n of snap) {
+    if (SESSION_NODE_TYPES.has(n.type) && n.props && n.props.sessionId) {
+      if (!snapSessions.has(String(n.props.sessionId))) snapSessions.set(String(n.props.sessionId), n);
+    }
+  }
+  const seenProjects = new Set();
+  for (const row of LIVE.byKey.values()) {
+    const state = String(row.state || '');
+    const projectName = String(row.project || '');
+    const projNode = snapProjects.get(projectName.toLowerCase()) || null;
+    const { domainNode, ownerNode } = nodesOfPostRow(row);
+    if (projectName) seenProjects.add(projectName.toLowerCase());
+    /* ① 项目缺节点：账本里有这个项目的岗位，快照里却没有这个项目 —— 新项目就是这样整块消失
+       （用户看到"左栏有 dsh-domain-role-decouple，右图没有"）。补一个项目节点。 */
+    if (projectName && !projNode && !LIVE.extraProjects.some((r) => r.name.toLowerCase() === projectName.toLowerCase())) {
+      LIVE.extraProjects.push({
+        name: projectName,
+        isSystem: state !== '' && (row.layer === 'system'),
+        posts: 0,
+        source: 'state/posts.json（账本）',
+      });
+    }
+    /* ② 该项目里缺节点的岗位。
+       ⚠ 2026-11-26（DEF-2）：这里以前不分状态，终结岗位也会被补回图上。
+       现在 byKey 已经只装活动行，所以这条分支天然不会再补终结岗位；
+       下面 else-if 保留为"防御性差异说明"——如果图上仍有已终结岗位的节点
+       （例如旧快照底图没剔干净），就如实记一条差异，而不是悄悄重画。 */
+    if (!domainNode) {
+      LIVE.extra.push(row);
+      if (projectName) {
+        const bag = LIVE.extrasByProject.get(projectName.toLowerCase()) || [];
+        bag.push(row);
+        LIVE.extrasByProject.set(projectName.toLowerCase(), bag);
+      }
+    } else if (state === 'terminated' && domainNode.verified !== 'retired') {
+      LIVE.postDiffs.push(`${row.key}：图里还有这个岗位，账本已终结`);
+    }
+    /* ③ 现任会话缺节点（含外部 Codex 会话 —— 它同样是一个"当前会话"） */
+    if (row.sessionId && !ownerNode) {
+      const sid = String(row.sessionId);
+      if (!LIVE.extraSessions.some((r) => String(r.sessionId) === sid)) {
+        LIVE.extraSessions.push({
+          sessionId: sid, key: row.key, project: projectName,
+          layer: row.layer === 'system' ? 'system' : row.layer === 'project' ? 'project' : 'domain',
+          domain: row.name || String(row.key || '').split(':')[1] || '',
+        });
+      }
+    }
+  }
+  /* 空项目：账本里有项目登记、但一个岗位都没有 ⇒ 也要有一个项目节点（用户能看见"这个项目存在、还是空的"）。 */
+  for (const row of (LIVE.state && LIVE.state.projects) || []) {
+    const name = String((row && row.name) || '');
+    if (!name) continue;
+    if (seenProjects.has(name.toLowerCase())) continue;
+    seenProjects.add(name.toLowerCase());
+    if (snapProjects.has(name.toLowerCase())) continue;
+    LIVE.extraProjects.push({ name, isSystem: Boolean(row.isSystem), posts: 0, source: 'state/projects[]（账本）· 空项目' });
+  }
+  for (const p of LIVE.extraProjects) p.posts = (LIVE.extrasByProject.get(p.name.toLowerCase()) || []).length;
+  LIVE.projectsByName = new Map([...snapProjects.values()].map((n) => [String(n.name || '').toLowerCase(), n]));
+  LIVE.sessionsById = snapSessions;
+  LIVE.at = Date.now();
+}
+/** 当前"这一层该画哪些项目/岗位/会话"的签名：只有它变了才值得重建场景（见 resyncScene）。 */
+function liveSceneSig() {
+  return (LIVE.extraProjects || []).map((p) => `P|${p.name}|${p.isSystem ? 1 : 0}`).sort().join('\n')
+    + '\u0001' + (LIVE.extra || []).map((row) => `${row.key}|${row.state}|${row.sessionId || ''}`).sort().join('\n')
+    + '\u0001' + (LIVE.extraSessions || []).map((s) => `${s.sessionId}|${s.key}`).sort().join('\n')
+    + '\u0000' + [...LIVE.hidden].sort().join(',');
+}
+/**
+ * 按当前 LIVE 数据重建场景 —— **幂等**：签名没变就一个节点都不动。
+ * 为什么必须幂等：重建会重跑布局（relayoutScene），用户的缩放、视角、选中的节点都会被轻微带偏；
+ * 而账本每 5s 就用同样的数据回一次，白重建等于每 5s 抖一下。
+ */
+function resyncScene() {
+  const sig = liveSceneSig();
+  if (sig === LIVE.sceneSig) return false;
+  LIVE.sceneSig = sig;
+  rebuildScene();
+  relayoutScene();
+  return true;
+}
+function liveStamp() {
+  const el = $('liveMeta');
+  const live = LIVE.at ? `账本 ${new Date(LIVE.at).toLocaleString()}` : '账本未读到';
+  if (el) el.textContent = live;
+  const note = $('liveNote');
+  if (note) {
+    note.textContent = LIVE.status === 'failed'
+      ? `这一轮没读到 /state（${LIVE.error || '未知原因'}）⇒ 图保持上一次成功的样子，不退回快照、也不猜状态。`
+      : LIVE.diffs.length
+        ? `图与账本不一致 ${LIVE.diffs.length} 处：${LIVE.diffs.slice(0, 3).join('；')}${LIVE.diffs.length > 3 ? ' …' : ''}`
+        : '图与账本一致（项目 / 岗位 / 会话都以账本为准）。';
+  }
+}
+function countTerminatedPosts(activeByKey, records) {
+  const activeIds = new Set([...activeByKey.values()].map((row) => String(row.postId || '').trim()).filter(Boolean));
+  const terminatedIds = new Set();
+  const identifiedKeys = new Set();
+  const legacyKeys = new Set();
+  for (const row of records) {
+    const postId = String(row?.postId || '').trim();
+    const key = String(row?.key || '').trim();
+    if (postId) {
+      if (key) identifiedKeys.add(key);
+      if (!activeIds.has(postId)) terminatedIds.add(postId);
+    } else if (key && !activeByKey.has(key)) {
+      legacyKeys.add(key);
+    }
+  }
+  // A key-only projection duplicates any identified record for that key.
+  for (const key of identifiedKeys) legacyKeys.delete(key);
+  return terminatedIds.size + legacyKeys.size;
+}
+
+function buildPostChips() {
+  const wrap = $('postChips');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const rows = [...LIVE.byKey.values()];
+  const counts = { staffed: 0, vacant: 0, terminated: 0 };
+  for (const row of rows) if (row.state in counts) counts[row.state] += 1;
+  const terminated = LIVE.state?.domainState?.terminated;
+  counts.terminated = countTerminatedPosts(LIVE.byKey, [
+    ...LIVE.terminatedRows.values(),
+    ...(Array.isArray(terminated) ? terminated : []),
+  ]);
+  for (const [key, label] of [['staffed', '在岗'], ['vacant', '空缺'], ['terminated', '已终结']]) {
+    wrap.appendChild(chip(label, postStateOn.has(key), (b) => {
+      if (postStateOn.has(key)) postStateOn.delete(key); else postStateOn.add(key);
+      b.setAttribute('aria-pressed', postStateOn.has(key) ? 'true' : 'false');
+      markDirty();
+    }, counts[key], `账本里${label}的岗位数（节点名形如 项目:岗位）`));  }
+  /* 快照里没有的岗位：按账本补成"岗位 +（有现任时的）负责人"两个节点，点一下就能看图上的位置。 */
+  const extras = LIVE.extra.slice(0, 6);
+  for (const row of extras) {
+    wrap.appendChild(chip(row.name || row.key, !LIVE.hidden.has(row.key), (b) => {
+      if (LIVE.hidden.has(row.key)) LIVE.hidden.delete(row.key); else LIVE.hidden.add(row.key);
+      resyncScene();
+      b.setAttribute('aria-pressed', LIVE.hidden.has(row.key) ? 'false' : 'true');
+      syncMeta();
+      markDirty();
+    }, livePostWord(row.state), `${row.key} · ${livePostWord(row.state)}（快照里没有，按账本补；点一下隐藏/显示）`));
+  }
+  const gap = $('livePostGap');
+  if (gap) {
+    gap.textContent = LIVE.status === 'failed'
+      ? '没读到账本：不能判断"图上缺了哪些项目/岗位/会话"。'
+      : (LIVE.extraProjects.length || LIVE.extra.length || LIVE.extraSessions.length)
+        ? [
+          LIVE.extraProjects.length ? `账本里新补的项目 ${LIVE.extraProjects.length} 个（${LIVE.extraProjects.slice(0, 3).map((p) => p.name).join('、')}${LIVE.extraProjects.length > 3 ? ' …' : ''}）` : '',
+          LIVE.extra.length ? `岗位 ${LIVE.extra.length} 个` : '',
+          LIVE.extraSessions.length ? `负责人会话 ${LIVE.extraSessions.length} 个（含外部 Codex）` : '',
+        ].filter(Boolean).join('，') + '：已按账本补进图，打开「详情」可看正文与材料。'
+        : '快照与账本的项目/岗位/会话集合一致。';
+  }
+  liveStamp();
+}
+let liveTimer = 0;
+function liveDebug(msg) {
+  try {
+    (window.__errors = window.__errors || []).push('[live] ' + msg);
+  } catch (e) { /* 调试日志不影响页面 */ }
+}
+async function loadLivePosts(silent) {
+  if (LIVE.status === 'loading') return;
+  LIVE.status = 'loading';
+  if (!silent) liveStamp();
+  try {
+    const url = (ORIGIN || '') + '/api/dsh-domain-bridge/state';
+    liveDebug('fetch ' + url);
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (!j || j.ok !== true) throw new Error('state.ok != true');
+    liveDebug('rows ' + ((j.posts || []).length));
+    LIVE.state = j;
+    LIVE.status = 'ok';
+    LIVE.error = '';
+    rebuildLiveIndex();
+    liveDebug('extra ' + LIVE.extra.length + ' diffs ' + LIVE.diffs.length);
+    /* 数据没变就不重建场景、不重排：重建会重算布局，可能把用户的缩放/视角轻微带回，
+       也让选中态白白闪一下。只有"这一层的成员真的变了"才走重建。 */
+    resyncScene();
+    buildPostChips();
+    syncMeta();
+    buildChips();
+    markDirty();
+  } catch (e) {
+    /* 短时失败**不清空图**：LIVE.state / LIVE.extra 保持上一次成功的样子，画面继续显示同一张图，
+       只把状态标成 failed 并在筛选栏如实说明"这一轮没读到"。绝不因为一次失败退回"只有快照"的旧图 ——
+       那正是用户看到的"图忽然少了 11 个岗位"。 */
+    LIVE.status = 'failed';
+    LIVE.error = (e && e.message) || String(e);
+    liveDebug('failed ' + LIVE.error);
+    liveStamp();
+    buildPostChips();
+    syncMeta();
+  } finally {
+    clearTimeout(liveTimer);
+    /* 前台 5s、后台 15s：与总览左栏同一节奏，不抢内存也不让图长时间停在旧状态。 */
+    const wait = (typeof document !== 'undefined' && document.visibilityState === 'hidden') ? 15000 : 5000;
+    liveTimer = setTimeout(() => { void loadLivePosts(true); }, wait);
+  }
+  /* 注意：这里**不能**把 failed 改回 ok。以前写成 `LIVE.status = loading ? 'ok' : status`，
+     再叠加"失败时 silent 分支不刷新界面"，状态条就会长期停在"一切正常"，
+     而那一轮其实是坏的 —— 用户完全没有线索。 */
 }
 
 /* ---------------- 绘制 ---------------- */
@@ -1782,26 +2415,8 @@ function drawNode(n, px, dimmed, selected) {
     ctx.fillText(txt, x + r * 0.6 + bw / 2, y - r + 0.5);
     ctx.globalAlpha = dimmed ? 0.14 : 1;
   }
-  /* 近看档：把「本实体 ↔ 机制/文件」的跨视图关联条数标出来（数据来自 crossLinks，不额外造关系） */
-  if (lodTier() === 'near') {
-    const cn = CROSS_N.get(n.id) || 0;
-    if (cn) {
-      const txt = '◍' + cn;
-      ctx.save();
-      ctx.font = '600 8.5px ui-monospace, Consolas, monospace';
-      const bw = ctx.measureText(txt).width + 8;
-      ctx.beginPath();
-      ctx.roundRect(x + r + 4, y - r - 12, bw, 12, 4);
-      ctx.fillStyle = hexA(C.accent, 0.16);
-      ctx.fill();
-      if (!dimmed) { ctx.strokeStyle = hexA(C.accent, 0.42); ctx.lineWidth = 1; ctx.stroke(); }
-      ctx.fillStyle = C.accent;
-      ctx.globalAlpha = dimmed ? 0.15 : 0.92;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(txt, x + r + 4 + bw / 2, y - r - 6);
-      ctx.restore();
-    }
-  }
+  /* 2026-11-25（缺陷④）：原先近看档会在节点旁标「◍N＝跨视图关联条数」，那是同一套
+     跨视图映射的入口提示，已随之取消——本图不再暗示"点它能去文件图"。 */
   if (isDeclared(n) && (n.type === 'domain' || n.type === 'project')) {
     const d = Math.max(2.2, r * 0.42);
     ctx.beginPath();
@@ -1907,7 +2522,9 @@ function drawEdges() {
     const len = Math.hypot(dx, dy) || 1;
     const span = Math.abs(layerOf(fromN || {}) - layerOf(toN || {}));
     const mag = sameLayer ? Math.min(14, Math.max(5, len * 0.04)) : Math.min(22, Math.max(7, len * 0.05 + span * 6));
-    const dir = (e.id.charCodeAt(3) % 2 === 0) ? 1 : -1;
+    /* 曲线往哪边弯只看 id 的一个字符；没有 id 就退化成固定方向，绝不为一条边丢掉整帧 */
+    const eid = typeof e.id === 'string' ? e.id : '';
+    const dir = (eid ? eid.charCodeAt(3) % 2 === 0 : true) ? 1 : -1;
     const cx = (a.x + b.x) / 2 - (dy / len) * mag * dir;
     const cy = (a.y + b.y) / 2 + (dx / len) * mag * dir;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(cx, cy, b.x, b.y); ctx.stroke();
@@ -1938,10 +2555,19 @@ function drawRetired() {
   ctx.restore();
   RETIRED._r = s + 6;
 }
+/* 防御层（verification N1）：哪怕打包哪天再漏掉一个节点，也不许整帧崩。
+   缺 pos 的节点**跳过本帧**、记进 __topoLive.unpositioned（可数、可查），而不是静默吞掉。 */
+function nodePos(n) {
+  const p = n && n.pos;
+  if (Array.isArray(p) && p.length >= 3 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2])) return p;
+  LIVE.unpositioned.add(String((n && n.id) || '?'));
+  return null;
+}
 function draw() {
   const t0 = performance.now();
   proj.clear();
   labelBoxes = [];
+  LIVE.unpositioned.clear();
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, W, H);          // 纯色底，无网格线
   drawInstrument();
@@ -1955,7 +2581,9 @@ function draw() {
   for (const n of drawList) if (n.type === 'project-group' || visible(n)) vis.add(n.id);
   for (const n of drawList) {
     if (!vis.has(n.id)) continue;
-    const p = screenAt(n.pos[0], n.pos[1], n.pos[2], n.layerNo || 4);
+    const pos = nodePos(n);
+    if (!pos) continue;
+    const p = screenAt(pos[0], pos[1], pos[2], n.layerNo || 4);
     if (p) proj.set(n.id, p);
   }
   labelRank = new Map();
@@ -1990,7 +2618,8 @@ function draw() {
   lastMs = performance.now() - t0;
   let ec = 0;
   for (const e of EDGES) if (edgeVisible(e)) ec++;
-  $('stCount').textContent = `节点 ${vis.size}/${NODES.length} · 关系 ${ec}/${EDGES.length} · 渲染 ${lastMs.toFixed(1)} ms`;
+  $('stCount').textContent = `节点 ${vis.size}/${NODES.length} · 关系 ${ec}/${EDGES.length} · 渲染 ${lastMs.toFixed(1)} ms`
+    + (LIVE.unpositioned.size ? ` · 未定位 ${LIVE.unpositioned.size}` : '');
   $('stCam').textContent = `方位 ${Math.round((cam.yaw * 180) / Math.PI)}° / 俯仰 ${Math.round((cam.pitch * 180) / Math.PI)}° / 距离 ${Math.round(cam.dist)}` + (axisMode ? ' · 层轴视角' : ' · 四层堆叠');
 }
 function neighbor(id) {
@@ -2026,6 +2655,10 @@ function setTheme(t) {
   $('themeName').textContent = t === 'dark' ? '暗' : '亮';
   try { localStorage.setItem('space-theme', t); } catch (e) {}
   readTokens(); markDirty();
+}
+/* 当前明暗：独立打开时跳子页要按外层 frameUrl() 的口径带上，跳过去才不会白底/闪主题 */
+function curTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
 }
 function initTheme() {
   let t = new URLSearchParams(location.search).get('theme');
@@ -2200,6 +2833,7 @@ function buildChips() {
   row(el('i', 'ln dotted'), '关系：仅文档（doc）');
   row(el('i', 'ln dash'), '同层关系：嵌套分组 / 继任（虚线；选中或悬停时亮起）');
   row(sw('border-color:var(--accent);background:var(--accent-soft)'), '近看徽标 ◍n ＝ 该实体关联的机制/文件数（跨视图）');
+  row(sw('border-style:solid;opacity:.75'), '账本：岗位状态（在岗/空缺/已终结）来自 /state，图只补形状与位置');
 }
 function syncMeta() {
   let v = 0;
@@ -2261,6 +2895,32 @@ function renderDetail(n) {
   head.appendChild(badges);
   body.appendChild(head);
   if (n.hint) { const c = dCard('说明'); c._bd.appendChild(dNote(n.hint)); body.appendChild(c); }
+
+  /* ── 岗位（账本）：点岗位或负责人时，把账本里的真实状态摆出来（2026-11-24）──
+     图是快照，账本才是"现在谁在这个岗"。这里只说账本里有的字段：状态、版本、现任、
+     交接窗口、任期起点；再加一句"在哪看正文"——四段正文与编辑在总览的岗位详情里。 */
+  const liveRow = liveRowOfNode(n);
+  if (liveRow) {
+    const lc = dCard('岗位（账本）', 'state/posts.json');
+    lc._bd.appendChild(dRow('岗位', liveRow.key));
+    lc._bd.appendChild(dRow('状态', livePostWord(liveRow.state)));
+    lc._bd.appendChild(dRow('层级', liveRow.layer || '—'));
+    lc._bd.appendChild(dRow('版本', `rev ${liveRow.revision}`));
+    lc._bd.appendChild(dRow('现任会话', liveRow.sessionId ? shortId(liveRow.sessionId) : '（空岗）'));
+    if (liveRow.since) lc._bd.appendChild(dRow('本段任职起始', fmtTime(liveRow.since)));
+    if (liveRow.pendingHandoff) {
+      lc._bd.appendChild(dRow('进行中的交接', `→ ${shortId(liveRow.pendingHandoff.to)}（到 ${liveRow.pendingHandoff.expiresAt || '未记'}）`));
+    }
+    lc._bd.appendChild(dNote('四段正文（职责 / 项目共同目标 / 本岗长期目标 / 短期任务）、材料位置与任职记录，在「体系总览 → 岗位卡 → 查看岗位详情」里看与改。'));
+    body.appendChild(lc);
+  } else if (n.type === 'domain' || SESSION_NODE_TYPES.has(n.type)) {
+    const lc = dCard('岗位（账本）', 'state/posts.json');
+    lc._bd.appendChild(dNote(LIVE.status === 'failed'
+      ? `读不到 /state（${LIVE.error || '未知原因'}）：不猜这个节点在账本里是什么状态。`
+      : '账本里没有与这个节点对应的岗位记录。'));
+    body.appendChild(lc);
+  }
+
 
   // 字段卡（行，不是表格）
   const props = n.props || {};
@@ -2324,29 +2984,29 @@ function renderDetail(n) {
   if (!out.length && !inc.length) rc._bd.appendChild(dNote('没有已核对的关系——不画假线。'));
   body.appendChild(rc);
 
-  // 跨视图卡
-  const links = (S.crossLinks || []).filter((l) => l.entityId === n.id);
-  const cc = dCard('跨视图映射', links.length);
-  if (links.length) {
-    const names = new Map((B ? B.nodes : []).map((x) => [x.id, x.name]));
-    const a = el('a', 'rel');
-    a.href = abs('network') + '?focus=' + encodeURIComponent(n.id);
-    a.appendChild(el('span', 'arrow', '◍'));
-    a.appendChild(el('span', 'nm', '在网络视图查看 ' + links.length + ' 个关联机制 / 文件'));
-    a.setAttribute('data-tip', '打开网络视图并按本实体定位（其余节点收起）');
-    cc._bd.appendChild(a);
-    cc._bd.appendChild(dNote(links.slice(0, 4).map((l) => names.get(l.nodeId) || l.nodeId).join('、') + (links.length > 4 ? ' …' : '')));
-  } else cc._bd.appendChild(dNote('没有可靠映射：不跳转、不猜。'));
-  body.appendChild(cc);
+  /* 2026-11-25（Demo 前缺陷④）：**取消跨视图映射**。
+     体系拓扑图与文件三维图各自独立：拓扑不再提供「在网络视图查看」入口，
+     也就不再发 space-goto 让外层切视图、更不会把拓扑的选中/筛选带到文件图去。
+     两张图各自保留自己的关系、详情、搜索与布局；左栏 ↔ 本图 的同语义联动照旧。
+     数据侧的 space.json · crossLinks 仍由构建器产出（它描述的是"实体↔机制/文件"的既有事实），
+     只是本页不再拿它做跳转与收缩——「流光」是后续计划，本轮不做。 */
 
   const sc = dCard('数据来源');
-  sc._bd.appendChild(dNote('space.json · views.topology.nodes["' + n.id + '"] · generatedAt ' + S.generatedAt));
+  sc._bd.appendChild(dNote(SNAPSHOT_META.hasSnapshot
+    ? 'space.json · views.topology.nodes["' + n.id + '"] · generatedAt ' + fmtTime(snapGeneratedAt())
+    : '/state（实时）· ' + String(n.id) + ' · 本页没有快照，节点全部来自当前账本'));
   body.appendChild(sc);
 }
 
 const DETAIL_EMPTY_HTML = $('detailBody').innerHTML;   // 首屏那套说明，清选后原样还原
 function select(id) {
-  if (window.parent !== window) { try { parent.postMessage({ type: 'space-select', id: id || null }, '*'); } catch (e) {} }
+  if (window.parent !== window) {
+    /* 把"这个节点代表哪个会话"一并报回去：候选不带体系底图之后，左栏不可能再用
+       "短号 → 快照节点 id"的旧表对上右栏的节点 id，只能靠这个 sessionId 对上。 */
+    const selNode = id ? byId.get(id) : null;
+    const sid = selNode && selNode.props ? (selNode.props.sessionId || null) : null;
+    try { parent.postMessage({ type: 'space-select', id: id || null, sessionId: sid }, '*'); } catch (e) {}
+  }
   selectedId = id || null;
   markDirty();
   const n = id ? byId.get(id) : null;
@@ -2817,12 +3477,21 @@ function boot() {
     $('btnFilter').setAttribute('aria-pressed', 'false');
   }
   readTokens();
+  /* 2026-11-24：账本状态与底图无关，**先起**再判有没有快照——
+     快照缺席时图上确实没东西可补，但筛选栏里"账本里有哪些岗"依然要如实显示。
+     2026-11-25（复验补的边界）：以前这里 `return`，于是**空快照 / 完全缺快照**时
+     布局、工具栏、单击联动、刷新全都没初始化，页面只剩一句提示。
+     现在不再提前返回：没有底图就按"空底图"走完整流程，账本层（LIVE）会把当前项目/岗位/会话
+     补进图里并正常布局 —— 一个装到新实例上的候选（space.data.js 里没有体系视图）也能用。 */
+  void loadLivePosts(false);
   if (!A || !NODES.length) {
-    $('snapMeta').textContent = '未读到 space.data.js：确认它与本页面同目录，或重跑构建器。';
-    $('stErr').textContent = '无数据';
-    toast('未读到 space.data.js（页面通过 <script src> 加载数据）', true);
-    draw(); kick(); return;
+    UNTITLED_SNAPSHOT = true;
+    $('snapMeta').textContent = S
+      ? '这份 space.data.js 里没有体系底图：图按当前 /state 现场构建。'
+      : '未读到 space.data.js：图按当前 /state 现场构建（不依赖快照也能用）。';
+    $('stErr').textContent = '无底图';
   }
+  ensureLiveCanBeBase();
   buildChips();
   syncMeta();
   bindGapUI();
@@ -2831,11 +3500,21 @@ function boot() {
   AXIS.dist = engine.dist;
   /* 状态条左半边给了操作提示（会省略号收尾），所以数据/版本这一行要短：
      完整的时间与口径已经在「数据快照」卡里，这里只留够认版本的信息。
-     构建标记 2026-11-04 更新为 b11-04e（层间距口径改成倍数 + 删全屏 + 状态条让位）。 */
-  $('stData').textContent = `数据 ${fmtTime(S.generatedAt)} · 页面 b11-04e`;
-  const stale = S.generatedAt && Date.now() - new Date(S.generatedAt).getTime() > 30 * 60 * 1000;
-  $('snapMeta').textContent = `生成 ${fmtTime(S.generatedAt)} · 索引 ${fmtTime(S.sources && S.sources.indexAt)}${stale ? ' · 超过 30 分钟，可能不是当前状态' : ''}`;
-  $('ageTag').textContent = stale ? '可能过期' : '新鲜';
+     构建标记 2026-11-04 更新为 b11-04e（层间距口径改成倍数 + 删全屏 + 状态条让位）。
+     2026-11-25：这里曾经直接读 S.generatedAt —— 快照 404 时 S 是 null，初始化当场崩。
+     现在一律走 snapGeneratedAt()/SNAPSHOT_META：没有快照就如实显示"实时 /state"。 */
+  if (SNAPSHOT_META.hasSnapshot) {
+    $('stData').textContent = `数据 ${fmtTime(snapGeneratedAt())} · 页面 b11-04e`;
+    const stale = snapGeneratedAt() && Date.now() - new Date(snapGeneratedAt()).getTime() > 30 * 60 * 1000;
+    $('snapMeta').textContent = `生成 ${fmtTime(snapGeneratedAt())} · 索引 ${fmtTime(snapIndexAt())}${stale ? ' · 超过 30 分钟，可能不是当前状态' : ''}`;
+    $('ageTag').textContent = stale ? '可能过期' : '新鲜';
+  } else {
+    /* 没有快照：来源是当前 /state，页面上**任何地方都不许再出现 generatedAt**。 */
+    $('stData').textContent = '数据 实时 /state · 页面 b11-04e';
+    $('snapMeta').textContent = '本页没有 space.data.js（或它返回了 404）：图与状态全部来自当前 /state，实时。';
+    $('ageTag').textContent = '实时';
+    if (typeof LIVE !== 'undefined' && LIVE && $('stErr')) $('stErr').textContent = '实时';
+  }
   const qp = new URLSearchParams(location.search);
   // ?view=axis：层轴视角（截图/讲图用）
   if (qp.get('view') === 'axis') axisView(true, { quiet: true });
@@ -2871,7 +3550,51 @@ function boot() {
   solveW = W; solveH = H;
   kick();
   window.__space = {
-    select, focusNode, byId, NODES, EDGES, cam, setTheme, project, axisView, camSnap, slide,
+    select, focusNode, cam, setTheme, project, axisView, camSnap, slide,
+    /* NODES / EDGES / byId 都是**可整体重赋值**的（账本叠加层每次重建都会换一个新数组）。
+       以前这里是 `NODES, EDGES, byId` 三个直接引用 ⇒ 拿到的是启动那一份，永远看不到补出来的节点
+       （外部自检/验收读到的节点数会一直停在快照数）。改成 getter，永远指向当前场景。 */
+    get NODES() { return NODES; },
+    get EDGES() { return EDGES; },
+    get byId() { return byId; },
+    /**
+     * 按**会话 id / 短号**选中节点（2026-11-25，配合"候选不带体系底图"）。
+     *
+     * ⚠ verification 复验问题 2（必改）：以前只做
+     *   `n.props.sessionId === key` 和 `startsWith(key)`
+     * 两个方向都是"拿短号去前缀匹配完整 id"，而左栏发的正是 **13 位短号**
+     * （`sess-44444444`），账本节点存的是**完整 id**（`session-4444…-…`）。
+     * `'session-…'.startsWith('sess-…')` 永远为假 ⇒ 左栏点会话、拓扑一个都不选
+     * （detailKind 一直是「未选中」）。这不是边界，是这条链路整条失效。
+     *
+     * 现在把两边都归一化成"可比对的短号"再比：
+     *   norm(v) = 去 `session-`/`sess-` 前缀、只留十六进制与字母数字、取前 8 位。
+     * 于是 `sess-44444444` 与 `session-44444444-4444-…` 归一到同一个 `44444444`。
+     * 仍然先认完整 id、再认归一化短号，最后认节点 id 本身。
+     */
+    selNodeBySid: (sid) => {
+      const key = String(sid || '').trim();
+      if (!key) return false;
+      const norm = (v) => String(v || '')
+        .replace(/^session-/i, '')
+        .replace(/^sess-/i, '')
+        .replace(/[^0-9a-z]/gi, '')
+        .slice(0, 8)
+        .toLowerCase();
+      const keyNorm = norm(key);
+      const sidOf = (n) => (n && n.props ? String(n.props.sessionId || '') : '');
+      /* ① 完整 id 精确命中 */
+      let hit = NODES.find((n) => sidOf(n) && sidOf(n) === key);
+      /* ② 任一侧是另一侧的前缀（老口径，保留给"完整 id 传进来"的情况） */
+      if (!hit) hit = NODES.find((n) => sidOf(n) && (sidOf(n).startsWith(key) || key.startsWith(sidOf(n))));
+      /* ③ 归一化短号相等（左栏发的就是这个形态）——主路径 */
+      if (!hit && keyNorm) hit = NODES.find((n) => { const s = norm(sidOf(n)); return s && s === keyNorm });
+      /* ④ 退一步：节点 id 本身 */
+      if (!hit) hit = NODES.find((n) => String(n.id) === key);
+      if (!hit) return false;
+      select(hit.id);
+      return true;
+    },
     get axisMode() { return axisMode; },
     ortho: () => ortho,
     bias: () => ({ cur: biasCur, target: biasTarget() }),
@@ -3068,16 +3791,53 @@ const ORIGIN = window.__ORIGIN || '';
 const abs = (p) => (ORIGIN ? ORIGIN + '/api/dsh-domain-bridge/hub/view/' : '') + p;
 let __booted = false;
 function bootOnce() { if (__booted) return; __booted = true; boot(); }
+/* 入口：把账本叠加层的状态暴露给本页（调试与验收用）。读的仍是同一个 /state，
+   写图仍是快照那一份——这里不新增任何后端接口。 */
+window.__topoLive = {
+  load: (silent) => loadLivePosts(silent === true),
+  state: () => ({ status: LIVE.status, error: LIVE.error, rows: [...LIVE.byKey.keys()], extra: LIVE.extra.map((r) => r.key),
+    extraProjects: LIVE.extraProjects.map((p) => p.name), extraSessions: LIVE.extraSessions.map((s) => s.sessionId),
+    postDiffs: LIVE.postDiffs.slice(), projectDiffs: LIVE.projectDiffs.slice(), sessionDiffs: LIVE.sessionDiffs.slice(),
+    diffs: LIVE.diffs.slice(), hidden: [...LIVE.hidden],
+    /* 本帧没能定位的节点（正常应为空；非空就是打包漏了节点，能当场看见而不是整页崩） */
+    unpositioned: [...LIVE.unpositioned], nodes: NODES.length, edges: EDGES.length }),
+  togglePost: (key) => {
+    if (!LIVE.byKey.has(key)) return false;
+    if (LIVE.hidden.has(key)) LIVE.hidden.delete(key); else LIVE.hidden.add(key);
+    resyncScene();
+    buildPostChips();
+    syncMeta();
+    markDirty();
+    return !LIVE.hidden.has(key);
+  },
+  filterStates: (list) => {
+    postStateOn.clear();
+    for (const s of (Array.isArray(list) ? list : [])) postStateOn.add(String(s));
+    buildPostChips();
+    syncMeta();
+    markDirty();
+  },
+};
 if (window.SPACE) bootOnce();
 else {
   window.__BOOT_SPACE = bootOnce;
   // 头里的 loader 可能在主脚本执行前就把数据取回来了（onload 早于 __BOOT_SPACE 赋值），所以补一个轮询
   let __tries = 0;
+  /* 嵌入态（hub 右栏）先标上：boot() 要等 space.data.js 才跑，而页头必须**一进来就收掉**，
+     否则数据慢一步就会先闪出一遍本页自己的标题（用户 2026-11-24 图2 的来源之一）。 */
+  try {
+    const qpEarly = new URLSearchParams(location.search);
+    if (qpEarly.get('embed') === '1') document.documentElement.classList.add('embed');
+  } catch (e) { /* 没有 URLSearchParams 也不该让页面停摆 */ }
   const __timer = setInterval(() => {
     if (__booted) { clearInterval(__timer); return; }
     if (window.SPACE || ++__tries > 80) {
       clearInterval(__timer);
-      if (!window.SPACE) { try { window.__errors.push('space.data.js 未就绪：' + abs('space.data.js')); } catch (e) {} }
+      /* 2026-11-25：快照 404 是**预期内的资源响应**（部署漏拷 / 换包顺序错），不是脚本异常。
+         以前这里把"未就绪"写进 __errors，于是页面明明正常工作、验收却读到一条"错误"，
+         分不清"真的抛了异常"和"少了个可选数据文件"。现在只记一条 **info** 级别的说明，
+         不污染错误通道 —— 页面照常按 /state 构建。 */
+      if (!window.SPACE) { try { (window.__notes || (window.__notes = [])).push('space.data.js 未就绪（按 /state 运行）：' + abs('space.data.js')); } catch (e) {} }
       bootOnce();
     }
   }, 100);

@@ -107,6 +107,9 @@ function expandEntry(root, entry, out) {
 /**
  * npm 一定有、`files` 管不到的那几个；加上 `files` 白名单本身。
  * （`files` 里写了但不存在的条目直接跳过——npm 也是这个行为，但我们会提示。）
+ *
+ * `!` 开头的条目是**排除**项（npm 语义）：先按白名单展开、再把命中的路径剔掉。
+ * 例：`"lib/"` + `"!lib/client.js"` ⇒ client.js 不进包、也就不该被扫。
  */
 function publishFiles(root) {
   const pkg = readJson(path.join(root, 'package.json'))
@@ -114,7 +117,13 @@ function publishFiles(root) {
   for (const name of ['README.md', 'LICENSE', 'LICENCE', 'CHANGELOG.md']) {
     if (fs.existsSync(path.join(root, name))) set.add(name)
   }
+  const excludes = []
   for (const entry of Array.isArray(pkg.files) ? pkg.files : []) {
+    const pattern = String(entry)
+    if (pattern.startsWith('!')) {
+      excludes.push(pattern.slice(1).replace(/\\/g, '/'))
+      continue
+    }
     const before = set.size
     const bucket = []
     expandEntry(root, entry, bucket)
@@ -123,7 +132,11 @@ function publishFiles(root) {
     }
     for (const f of bucket) set.add(f)
   }
-  return [...set].sort()
+  const excludedOf = (rel) => {
+    const norm = rel.replace(/\\/g, '/')
+    return excludes.some((pattern) => norm === pattern || norm.startsWith(pattern.endsWith('/') ? pattern : `${pattern}/`))
+  }
+  return [...set].filter((rel) => !excludedOf(rel)).sort()
 }
 
 function scanFile(root, rel) {

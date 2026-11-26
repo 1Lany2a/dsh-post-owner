@@ -31,6 +31,9 @@
   --ease:cubic-bezier(.2,.7,.3,1);
   --dur:200ms;
   --w:360px;
+  /* 顶部栏高度：草稿层铺满整栏时要按视口反推栏高，这是链条里的第一环。
+     顶部栏内容会换行（实测 75px），所以这里给的是**估值**，草稿层另外用 JS 按真实高度校正一次。 */
+  --topbar-h:75px;
 }
 
 /* ---------- 暗：冷黑 + 微网格 ---------- */
@@ -39,7 +42,12 @@ html[data-theme="dark"]{
   --panel:#08080a;
   --card:rgba(26,26,29,.97);
   /* 三层：面板底板 → 卡片托盘 → 会话片（最亮、带影，浮在托盘上） */
-  --shadow-card:0 1px 1px rgba(0,0,0,.6), 0 3px 6px -2px rgba(0,0,0,.55), 0 22px 44px -24px rgba(0,0,0,1);
+  /* 2026-11-25（项2）：外层体系/项目卡的阴影**降 25%**（用户觉得外层压得太重，和内层会话片抢分层）。
+     只改这一档：--shadow-slot / --shadow-slot-main 是内层会话片与凹槽的，一个字节都不动。
+     口径＝三层各自的 alpha 与模糊/偏移按 0.75 缩放（视觉强度等比下降 25%，不是只调某一层）。
+     改前：0 1px 1px rgba(0,0,0,.6), 0 3px 6px -2px rgba(0,0,0,.55), 0 22px 44px -24px rgba(0,0,0,1)
+     改后：0 1px 1px rgba(0,0,0,.45), 0 2px 5px -2px rgba(0,0,0,.41), 0 17px 33px -18px rgba(0,0,0,.75) */
+  --shadow-card:0 1px 1px rgba(0,0,0,.45), 0 2px 5px -2px rgba(0,0,0,.41), 0 17px 33px -18px rgba(0,0,0,.75);
   --shadow-btn:0 1px 1px rgba(0,0,0,.5), 0 6px 14px -11px rgba(0,0,0,.95);
   --shadow-btn-hover:0 1px 1px rgba(0,0,0,.55), 0 10px 20px -12px rgba(0,0,0,1);
   --shadow-panel:0 34px 80px -46px rgba(0,0,0,.98), 0 0 0 1px rgba(255,255,255,.015) inset;
@@ -56,8 +64,27 @@ html[data-theme="dark"]{
   --slot-lip:rgba(255,255,255,.10);
   --ico:rgba(228,228,231,.64);
   --dash:rgba(226,226,229,.26);
+  /* 内层会话片 / 凹槽的阴影：**本次不动**（项2 只削外层卡）。
+     2026-11-25 记录：我一度把这两行改成了更弱的一组数值，那是误改 —— 工作树里这一版
+     （三段式、带远景扩散）是之前收敛好的"内层更立体"的成果，必须原样保留。 */
   --shadow-slot:0 1px 1px rgba(0,0,0,.4), 0 3px 6px -2px rgba(0,0,0,.5), 0 12px 20px -14px rgba(0,0,0,.75);
   --shadow-slot-main:0 1px 1px rgba(0,0,0,.45), 0 4px 9px -3px rgba(0,0,0,.55), 0 16px 26px -16px rgba(0,0,0,.8);
+  /* 2026-11-25（项3，暗色）：在岗会话片的"厚度"。
+     shadow-slot-up 比 shadow-slot 多一段远景扩散（片子离托盘更高）；
+     glow/shade 是顶面高光与底面暗边，模拟片子的物理厚度。 */
+  /* 2026-11-25 二次调（暗色）：用户看的是**亮色**抢眼，但暗色同样"上沿亮线"明显。
+     暗底上 0.10 的白色内高光与 0.16 的顶边在深色卡片上对比很强，这里一起收到几乎不可见，
+     并把近身影再压一档。保留 .02 的极淡高光只为保住"上表面"的方向感，不加厚。 */
+  --shadow-slot-up:0 1px 1px rgba(0,0,0,.22), 0 2px 4px -1px rgba(0,0,0,.18);
+  --shadow-slot-up-main:0 1px 1px rgba(0,0,0,.24), 0 2px 5px -1px rgba(0,0,0,.20);
+  --slot-glow:rgba(255,255,255,.02);
+  --slot-shade:rgba(0,0,0,.12);
+  --slot-lip-strong:var(--slot-lip);
+  /* 在岗卡顶边（2026-11-25 用户明确）：**只改亮色**——亮色用低对比度暗线。
+     暗色保持原来的亮线（深底上亮线才有"上边缘"的方向感），所以这里取回 --slot-lip，不设暗色。 */
+  --slot-top-line:var(--slot-lip);
+  /* 空槽内凹：适度加深（用户说"空槽显浅"），让同一列表里在岗卡与空槽的过渡协调 */
+  --slot-inset-deep:inset 0 1px 3px rgba(0,0,0,.26), inset 0 0 0 1px rgba(0,0,0,.06);
   --hair:rgba(226,226,229,.11);
   --hair2:rgba(226,226,229,.075);
   --line:#1e1e21;
@@ -99,7 +126,10 @@ html[data-theme="light"]{
   --bg:#f6f6f7;
   --panel:#eeeeef;
   --card:rgba(255,255,255,.99);
-  --shadow-card:0 1px 1px rgba(60,60,70,.10), 0 3px 6px -2px rgba(60,60,70,.12), 0 22px 40px -20px rgba(60,60,70,.5);
+  /* 2026-11-25（项2，亮色）：同样降 25%，保证两个主题分层口径一致。
+     改前：0 1px 1px rgba(60,60,70,.10), 0 3px 6px -2px rgba(60,60,70,.12), 0 22px 40px -20px rgba(60,60,70,.5)
+     改后：0 1px 1px rgba(60,60,70,.075), 0 2px 5px -2px rgba(60,60,70,.09), 0 17px 30px -15px rgba(60,60,70,.375) */
+  --shadow-card:0 1px 1px rgba(60,60,70,.075), 0 2px 5px -2px rgba(60,60,70,.09), 0 17px 30px -15px rgba(60,60,70,.375);
   --shadow-btn:0 1px 1px rgba(60,60,70,.12), 0 6px 14px -11px rgba(60,60,70,.4);
   --shadow-btn-hover:0 1px 1px rgba(60,60,70,.14), 0 10px 20px -12px rgba(60,60,70,.5);
   --shadow-panel:0 34px 74px -46px rgba(60,60,70,.5), 0 0 0 1px rgba(255,255,255,.55) inset;
@@ -115,8 +145,23 @@ html[data-theme="light"]{
   --slot-lip:rgba(255,255,255,.95);
   --ico:rgba(40,40,46,.58);
   --dash:rgba(70,70,78,.24);
+  /* 内层会话片 / 凹槽（亮色）：本次不动，保留工作树里已收敛的三段式立体版本。 */
   --shadow-slot:0 1px 2px rgba(60,60,70,.16), 0 6px 14px -5px rgba(60,60,70,.26), 0 18px 28px -18px rgba(60,60,70,.42);
   --shadow-slot-main:0 1px 2px rgba(60,60,70,.18), 0 7px 16px -5px rgba(60,60,70,.28), 0 22px 32px -20px rgba(60,60,70,.46);
+  /* 2026-11-25（项3，亮色）：亮色底本来吃不住阴影，所以在岗片的厚度靠"更实的投影 + 明显顶面高光"，
+     数值比暗色更强一点才看得出来；顶面高光用纯白，底面暗边用中性灰（不是纯黑，免得发脏）。 */
+  /* 2026-11-25 二次调（亮色）：用户点名"亮色上沿高亮抢眼"——
+     高光从纯白降到很淡的 .45，近身影与下沿投影同步减弱；
+     亮色的"浮起"更多靠底色差与细边，而不是靠亮描边。 */
+  --shadow-slot-up:0 1px 2px rgba(60,60,70,.09), 0 3px 7px -3px rgba(60,60,70,.12);
+  --shadow-slot-up-main:0 1px 2px rgba(60,60,70,.10), 0 4px 8px -3px rgba(60,60,70,.14);
+  --slot-glow:rgba(255,255,255,.45);
+  --slot-shade:rgba(60,60,70,.07);
+  --slot-lip-strong:var(--slot-lip);
+  /* 在岗卡顶边（亮色）：白底上要"看得见但很淡"，所以用中性灰而不是黑，避免发脏。 */
+  --slot-top-line:rgba(70,70,78,.26);
+  /* 空槽内凹（亮色）：同样适度加深，虚线槽看起来才是"凹进去"的 */
+  --slot-inset-deep:inset 0 1px 3px rgba(60,60,70,.16), inset 0 0 0 1px rgba(60,60,70,.05);
   --hair:rgba(70,70,78,.13);
   --hair2:rgba(70,70,78,.09);
   --line:#e2e2e5;
@@ -220,6 +265,42 @@ body::-webkit-scrollbar-thumb{background:var(--line2);border-radius:10px;border:
   transition:color 140ms,border-color 140ms,background 140ms,box-shadow 140ms;
 }
 .blk-all:hover{color:var(--fg);border-color:var(--line2);box-shadow:var(--shadow-btn-hover)}
+/* 「新建项目」＝与项目卡同层的一张卡，中间只有一个 ＋（用户 2026-11-24 图13）。
+   底板用 .card 的同款托盘色与圆角，尺寸只占一行高，免得抢走第一张真卡的位置。
+   卡上**不写可见文案**：＋ 自己居中（`plus` 是这张卡唯一的子元素，flex 居中即对称）；
+   "这是什么"由 aria-label 与 data-tip 承担——收掉文案是为了让 ＋ 真正落在几何中心。
+   2026-11-25（Demo 前缺陷①）：以前它 margin:0、圆角 calc(--r-card + 4px)，于是
+   ① 和最后一张项目卡**贴合**（上边距 0，卡与卡之间那条测量线也不出现）；
+   ② 圆角比项目卡大 4px，一排看下来就是"最后多出来一张不一样的东西"。
+   现在三件事一次对齐：间距走 .card+.card 那一档（13px + 同一条测量线），
+   圆角走 .card 的 --r-card，投影继续 --shadow-card（外层卡那一档，不另造值）。
+   ＋ 本身仍是 button，可点、可聚焦、可键盘触发。 */
+.card-new{
+  display:flex;align-items:center;justify-content:center;width:100%;
+  margin:0;padding:9px;border:1px dashed var(--dash);border-radius:var(--r-card);
+  background:var(--card);color:var(--ico);cursor:pointer;
+  font:inherit;line-height:1;
+  box-shadow:var(--shadow-card);
+  transition:color 140ms,border-color 140ms,background 140ms;
+}
+/* 与 .card+.card 完全同一条缝：13px 上边距 + 那条两端界标的测量线。
+   ⚠ 它是 #cards 的**兄弟**（不在卡片容器里），所以选择器只能用兄弟组合子
+   `#cards + .card-new`，写 `.card + .card-new` 一条都命中不了（已实测：间距仍是 0）。 */
+#cards + .card-new{margin-top:13px;position:relative}
+#cards + .card-new::before{
+  content:"";position:absolute;left:16px;right:16px;top:-7px;height:6px;
+  pointer-events:none;opacity:.85;
+  background:
+    linear-gradient(var(--conn),var(--conn)) 0 100%/100% 1px no-repeat,
+    linear-gradient(var(--conn),var(--conn)) 0 100%/1px 4px no-repeat,
+    linear-gradient(var(--conn),var(--conn)) 100% 100%/1px 4px no-repeat;
+}
+.card-new:hover,.card-new:focus-visible{color:var(--fg);border-color:var(--accent-line);background:var(--well-hover)}
+.card-new .plus{
+  display:flex;align-items:center;justify-content:center;
+  width:26px;height:20px;border-radius:calc(var(--r-well) + 1px);font-size:13px;
+  background:var(--slot);border:1px solid var(--slot-line);border-top-color:var(--slot-lip);
+}
 /* 顶栏图标按钮（刷新 / 明暗）：沿用 .blk-all 的底板与悬停，只把文字换成 14px 图标，
    尺寸与 .act（22×20）同档，不另造一套尺寸体系。 */
 .blk-all.blk-ico{display:inline-flex;align-items:center;justify-content:center;width:28px;height:23px;padding:0;margin-left:0}
@@ -285,7 +366,21 @@ html[data-pref="auto"] #btnTheme::after{
   color:var(--dim2);padding:2px 5px;border:1px solid var(--hair);border-radius:3px;
 }
 
-/* ---------- 会话片：浮在卡片托盘上的一层白/亮片 ---------- */
+/* A post keeps its recessed slot when its incumbent changes.
+   2026-11-24（用户图5–8）：在任卡要**完全盖住**下沉槽，形成"凸"出来的质感。
+   做法：托盘只留 1px 侧边，卡片本身用负外边距把四边撑到托盘边上（再各多 0.5px 压住描边），
+   于是肉眼看到的就是"一张卡浮在一块浅凹槽上"，而不是"槽里塞了一张小卡"。
+   圆角全套锁成托盘那一档（--post-r），不再出现上圆下尖两种弧度。 */
+.post-slot{
+  --post-r:calc(var(--r-well) + 5px);
+  min-width:0;padding:1px;border:1px solid var(--hair2);container-type:inline-size;
+  border-radius:var(--post-r);background:var(--well);
+  /* 2026-11-25：托盘的内凹改走 --slot-inset-deep（适度加深，空槽与在岗卡过渡协调） */
+  box-shadow:var(--slot-inset-deep,inset 0 1px 2px rgba(0,0,0,.10));
+}
+.post-slot.is-empty{border-color:var(--line2)}
+.post-slot > .slot{margin:-2px;border-radius:var(--post-r)}
+.post-slot .slot{box-shadow:var(--shadow-slot)}
 .slot{
   margin-top:0;padding:7px 8px 6px;
   background:var(--slot);
@@ -293,6 +388,53 @@ html[data-pref="auto"] #btnTheme::after{
   border-radius:calc(var(--r-well) + 1px);
   box-shadow:var(--shadow-slot);
   transition:background 150ms,border-color 150ms,box-shadow 150ms;
+}
+/* ---------- 在岗会话片：加"厚度"（2026-11-25 项3） ----------
+   用户的诉求是**分层要看得出来**：外层体系/项目卡变轻（项2），内层在岗会话片要有浮起来的厚度感，
+   亮色主题尤其明显（亮色底本来就吃不住阴影，以前和托盘糊成一片）。
+   做法是"投影 + 顶面高光 + 底面暗边"三件套，而不是单纯把阴影调黑：
+     · 投影：三段（近身细影 + 中景 + 远景扩散），比空槽/未认领更实在；
+     · inset 顶部高光：模拟光从上方来，片子有'上表面'；
+     · inset 底部暗边：片子边缘有厚度，不是一张贴纸。
+   ⚠ 口径（2026-11-25 实测纠正）：`data-state` 表达的是**会话窗口状态** on/off，
+   不是"在岗/空缺"——「在岗但窗口未开」正是 `off`。所以这里必须按 data-sid 判定
+   "这一格有负责人在任"，绝不能写 data-state="staffed"（那个值根本不存在，写了等于没生效）。
+   空槽（.is-vacant / .slot-empty）与终结槽（.is-terminated）一律排除，凹陷感不动。 */
+/* 在岗卡顶边：2026-11-25（用户要求）改成**很低对比度的暗色线**，用来和外层面板卡区分开。
+   只改颜色，边宽仍是 1px、阴影/内高光/空槽一律不碰。每主题单独取值（见 --slot-top-line）。
+   2026-11-25 追加（用户："负责人卡比主岗卡暗，提亮到主岗那一档"）：
+   **只把底色换成主岗那一档** var(--slot-main)，投影继续用 --shadow-slot-up（用户明确"不用"更厚那档）。
+   卡头（.is-main / .is-sys-main）不动 —— 主岗卡是标准，不是被改的对象。 */
+.slot[data-sid]:not(.is-vacant):not(.is-terminated){
+  background:var(--slot-main);
+  border-top-color:var(--slot-top-line,var(--slot-lip));
+  box-shadow:
+    var(--shadow-slot-up),
+    inset 0 1px 0 var(--slot-glow),
+    inset 0 -1px 0 var(--slot-shade);
+}
+/* 主会话 / 体系主：更厚一档（原本就有分层，这里保持一致地再加一层顶面光） */
+.slot[data-sid].is-main:not(.is-vacant),
+.slot[data-sid].is-sys-main:not(.is-vacant){
+  box-shadow:
+    var(--shadow-slot-up-main),
+    inset 0 1px 0 var(--slot-glow),
+    inset 0 -1px 0 var(--slot-shade);
+}
+/* 托盘里那一层选择器 `.post-slot .slot` 的权重比上面高（0,2,0 > 0,1,0），会把厚度盖掉。
+   这里用同权重 + 更高特异性补回来，保证"在岗片浮起来"在托盘内也成立。 */
+.post-slot .slot[data-sid]:not(.is-vacant):not(.is-terminated){
+  box-shadow:
+    var(--shadow-slot-up),
+    inset 0 1px 0 var(--slot-glow),
+    inset 0 -1px 0 var(--slot-shade);
+}
+.post-slot .slot[data-sid].is-main:not(.is-vacant),
+.post-slot .slot[data-sid].is-sys-main:not(.is-vacant){
+  box-shadow:
+    var(--shadow-slot-up-main),
+    inset 0 1px 0 var(--slot-glow),
+    inset 0 -1px 0 var(--slot-shade);
 }
 /* 卡头＝主会话槽（2026-11-11 用户收回上一轮"把主会话删掉"的做法）：
    **一张卡只有一个主会话** —— 体系卡取体系主、项目卡取项目主。
@@ -306,6 +448,9 @@ html[data-pref="auto"] #btnTheme::after{
   border-color:var(--accent-line);
   padding-top:9px;padding-bottom:8px;
 }
+/* 卡头那张卡没有 .post-slot 托盘：它自己的圆角就是顶端圆角（2026-11-24 图8：上下两处要一致）。 */
+.card > .hd > .post-slot > .slot.is-sys-main,
+.card > .hd > .post-slot > .slot.is-main{border-radius:calc(var(--r-well) + 5px)}
 .slot.is-sys-main .nm{font-size:21px;letter-spacing:-.02em}
 .slot.is-sys-main .kind{color:var(--accent);font-weight:600}
 /* 岗位行上的层级小标签：体系卡的 `main`（体系自己的项目主）、项目卡的 `system` 这类
@@ -321,6 +466,11 @@ html[data-pref="auto"] #btnTheme::after{
   text-shadow:var(--emboss);
   white-space:normal;word-break:break-word;min-width:0;
 }
+.post-slot .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container (max-width:300px){
+  .tnode .post-slot .kind{display:none}
+  .post-slot .slot-top{flex-wrap:wrap}
+}
 /* 体系卡与项目卡同构，区别只在卡名这一处：体系卡的【体系】用强调色。 */
 .card.is-sys .hd .kind{color:var(--accent);font-weight:600}
 
@@ -330,15 +480,17 @@ html[data-pref="auto"] #btnTheme::after{
 .dot.paused{background:var(--paused)}
 .dot.retired{background:var(--retired)}
 
-.acts{margin-left:auto;display:flex;align-items:center;gap:1px;flex:none}
+.acts{margin-left:auto;display:flex;align-items:center;flex:none}
 .act{
   display:inline-flex;align-items:center;justify-content:center;
   width:22px;height:20px;padding:0;border:0;border-radius:4px;
   background:none;color:var(--ico);opacity:.9;cursor:pointer;
   transition:opacity 140ms,color 140ms,background 140ms,box-shadow 140ms;
 }
+.acts .act,.post-details-close{width:40px;height:40px;flex:none}
 .act svg{width:14px;height:14px;display:block;stroke:currentColor;fill:none;
   stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.acts .act svg,.post-details-close svg{width:17px;height:17px}
 .act:hover,.act:focus-visible{opacity:1;color:var(--fg);background:var(--well-hover);outline:none}
 .act.is-resume{color:var(--paused);opacity:1;background:var(--paused-soft)}
 /* 空岗上的「终结岗位」图标（2026-11-04）：危险动作用 --paused 一系弱化色，悬停才点亮；
@@ -346,6 +498,87 @@ html[data-pref="auto"] #btnTheme::after{
 .act.act-danger{color:var(--paused)}
 .act.act-danger:hover,.act.act-danger:focus-visible{color:var(--paused);background:var(--paused-soft)}
 .act[disabled],.act[disabled]:hover{opacity:.35;cursor:not-allowed;background:none;color:var(--ico)}
+/* 岗位详情弹窗（2026-11-25 项1）：
+   以前整个 dialog 是 overflow:auto —— 正文一长，头部的关闭按钮跟着一起滚走，滚到底就点不到了。
+   现在改成三段布局：头部固定、正文自己滚、整体不再滚。
+   · 弹窗本身 overflow:hidden，只负责边框与圆角；
+   · 头部 flex:none + 吸顶底色，关到哪都在；
+   · 正文（#post-details-info + #post-details-sections）是唯一的滚动容器，
+     但**隐藏它的可见滚动条**（scrollbar-width:none / ::-webkit-scrollbar{display:none}）：
+     滚轮、触控板、触摸、键盘（Tab 聚焦后上下键 / PageDown）全都照常，
+     只是不再画那条灰条。 */
+.post-details{
+  box-sizing:border-box;width:min(32rem,calc(100% - 1.5rem));max-height:calc(100% - 1.5rem);
+  padding:0;border:1px solid var(--line2);border-radius:var(--r-card);
+  background:var(--c-card);color:var(--fg);box-shadow:var(--shadow-panel);overflow:hidden;
+  display:flex;flex-direction:column;
+}
+/* ⚠ 关着的时候必须**完全离开正常流**（2026-11-25 Demo 前缺陷①）。
+   宿主里没有 UA 的 `dialog:not([open]){display:none}`：已实测关着的弹窗
+   display:flex / position:relative / 高 93px，就排在「新建项目」下面，
+   于是左栏末尾多出一个"未触发的岗位详情框"，还白占一截滚动高度。
+   这里显式钉死：#post-details 没有 open ⇒ display:none（整个盒子树不参与布局，也不画）。
+   - 用 ID 选择器：它的特异性高于本文件里任何 `.post-details` / 主题映射规则，
+     不会被后面的 `display:flex` 之类盖回去（曾经就是被盖回去的那一种）。
+   - 带 [open] 时由上面的 .post-details 接管，仍是"头部固定 + 正文自己滚"的三段布局。
+   - 打开仍然走 showModal()：居中、遮罩、Esc 关闭、焦点囚禁都由浏览器给，不自己实现。 */
+#post-details:not([open]){display:none}
+#post-details::backdrop{background:rgba(0,0,0,.38)}
+/* 头部固定：不参与滚动，永远在弹窗顶部 */
+.post-details-head{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:12px;
+  flex:none;padding:16px 16px 10px;border-bottom:1px solid var(--hair2);
+  background:var(--c-card);border-radius:var(--r-card) var(--r-card) 0 0;
+}
+.post-details-close{margin:-8px -8px 0 0}
+/* 正文：唯一滚动区，滚条隐藏但滚动照常 */
+.post-details-body{
+  flex:1 1 auto;min-height:0;overflow:auto;padding:10px 16px 16px;
+  overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none;
+}
+.post-details-body::-webkit-scrollbar{width:0;height:0;display:none}
+/* 聚焦时的可见提示：滚条没了，但键盘用户必须看得见焦点在哪 */
+.post-details-body:focus-visible{outline:2px solid var(--accent-line);outline-offset:-2px}
+.post-details-head h3,.post-detail-section h4{margin:0;font-size:13px}
+.post-details-meta,.post-details-status{margin:6px 0 0;color:var(--dim);font-size:11.5px;overflow-wrap:anywhere}
+.post-details-status{padding:0 16px}
+.post-detail-section{margin-top:12px;padding:10px;background:var(--well);border:1px solid var(--hair2);border-radius:var(--r-well)}
+.post-detail-section p{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+/* 详情弹窗里的按段编辑（2026-11-24）：折叠在正文下方，点「编辑」才展开；
+   保存中禁点、冲突就地说明——不改弹窗的高度节奏，也不弹原生对话框。 */
+.post-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.post-detail-head h4{min-width:0;overflow-wrap:anywhere}
+.pd-edit{
+  flex:none;font:inherit;font-size:11px;line-height:1;color:var(--accent);background:none;
+  border:1px solid var(--accent-line);border-radius:5px;padding:5px 8px;cursor:pointer;
+  transition:background 140ms,color 140ms;
+}
+.pd-edit:hover{background:var(--well-hover)}
+.pd-note{margin:6px 0 0;color:var(--dim);font-size:11px;line-height:1.6;overflow-wrap:anywhere}
+.pd-editor{margin-top:8px;display:grid;gap:6px}
+.pd-editor textarea{
+  box-sizing:border-box;width:100%;min-height:96px;resize:vertical;
+  font:inherit;font-size:12px;line-height:1.65;color:var(--fg);
+  background:var(--slot);border:1px solid var(--line2);border-radius:var(--r-well);padding:8px;
+}
+.pd-editor textarea:focus-visible{outline:2px solid var(--accent-line);outline-offset:-2px}
+.pd-ops{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pd-ops .pd-msg{margin-right:auto;min-width:0;color:var(--dim);font-size:11px;line-height:1.6;overflow-wrap:anywhere}
+.pd-btn{
+  flex:none;font:inherit;font-size:11.5px;line-height:1;border-radius:5px;padding:6px 10px;cursor:pointer;
+  border:1px solid var(--line2);background:var(--slot);color:var(--fg);transition:background 140ms,color 140ms;
+}
+.pd-btn:hover:not([disabled]){background:var(--well-hover)}
+.pd-btn.pd-primary{color:var(--accent);border-color:var(--accent-line)}
+.pd-btn[disabled]{opacity:.5;cursor:not-allowed}
+/* 详情里的「更多信息」：定义列表 + 缺项 + 任职留痕，只读展示，不与四段编辑器抢结构。 */
+.pd-info h4{font-size:12px}
+.pd-info .pd-rows{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:6px 0 0;font-size:11.5px}
+.pd-info .pd-rows dt{color:var(--dim);white-space:nowrap}
+.pd-info .pd-rows dd{margin:0;min-width:0;overflow-wrap:anywhere;color:var(--fg)}
+.pd-note.pd-warn{color:var(--paused)}
+.pd-gaps,.pd-history{margin:6px 0 0;padding-left:16px;font-size:11.5px;line-height:1.7}
+.pd-gaps li,.pd-history li{overflow-wrap:anywhere}
 
 .slot-meta{
   display:flex;align-items:center;gap:6px;margin-top:4px;min-height:16px;
@@ -386,17 +619,38 @@ html[data-pref="auto"] #btnTheme::after{
 .cfm-ok:hover{background:var(--paused-soft)}
 .cfm-no:hover{color:var(--fg);border-color:var(--dim)}
 
-/* ---------- 空槽（虚线占位） ---------- */
+/* The add button sits in the center of a recessed slot.
+   2026-11-24（用户图6–7）：以前是个很小的方块加号，看起来突兀。现在按钮本体是
+   "横宽、扁、圆角"的一条，宽度撑满凹槽的大部分，垂直居中；+ 只是这条按钮里的字。
+   高度、圆角、上下边距都与在任卡的托盘同一套（--post-r），所以上下两处弧度一致。 */
 .slot-empty{
-  width:100%;margin-top:5px;height:24px;display:flex;align-items:center;justify-content:center;
-  padding:0;border:1px dashed var(--dash);border-radius:var(--r-well);
-  background:none;color:var(--dim2);font:inherit;font-size:12px;
-  cursor:pointer;
-  transition:border-color 150ms,color 150ms,background 150ms;
+  width:100%;margin-top:5px;height:30px;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--hair2);border-radius:calc(var(--r-well) + 5px);
+  background:var(--well);
+  box-shadow:var(--slot-inset-deep,inset 0 1px 2px rgba(0,0,0,.10));
 }
-.slot-empty:hover{border-color:var(--accent-line);color:var(--fg);background:var(--accent-soft)}
-.slot-empty > span:not(.plus){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.plus{flex:none;font-size:12px;line-height:1;color:var(--dim2)}
+.slot-empty-action{
+  width:calc(100% - 8px);height:22px;display:flex;align-items:center;justify-content:center;
+  padding:0;border:0;border-radius:calc(var(--r-well) + 2px);background:none;color:var(--ico);
+  font:inherit;cursor:pointer;
+}
+.slot-empty-action:focus-visible{
+  outline:2px solid var(--accent-line);outline-offset:-2px;
+}
+/* 视觉主体：一条横宽的浅凹条；+ 字号略大、行高 1 保证垂直居中 */
+.slot-empty-action .plus{
+  display:flex;align-items:center;justify-content:center;
+  width:100%;height:100%;border-radius:inherit;font-size:13px;line-height:1;
+  background:var(--slot);
+  border:1px solid var(--slot-line);border-top-color:var(--slot-lip);
+  box-shadow:0 1px 1px rgba(0,0,0,.16);
+  transition:color 140ms,background 140ms,border-color 140ms,box-shadow 140ms;
+}
+.slot-empty-action:hover .plus,.slot-empty-action:focus-visible .plus{
+  color:var(--fg);border-color:var(--accent-line);
+  box-shadow:0 1px 2px rgba(0,0,0,.18);
+}
 
 /* 主会话空缺：卡片头里的虚线槽（两行，跟实心槽同形） */
 .slot.is-vacant{background:none;border-style:dashed;border-color:var(--dash);box-shadow:none}
@@ -519,7 +773,11 @@ html[data-theme="light"] .blk-hd{padding-bottom:9px;border-bottom:1px solid var(
   *{transition-duration:1ms !important;animation-duration:1ms !important}
 }
 
-/* 映射：把 --c-* 落到页面真正使用的变量上（放在 <style> 末尾，才压得住上面的值） */
+/* 映射：把 --c-* 落到页面真正使用的变量上（放在本样式块末尾，才压得住上面的值）
+   ⚠ 2026-11-24 N3：这条注释以前写出了 style 元素的开始标签字样。样式元素的内容是**原始文本**
+   （raw text），里面出现结束标签字样就会当场结束该样式块，于是它后面的规则
+   （.pane-bd / .draft / 槽模型…）全部变成页面上的纯文字、一条都不生效。
+   所以注释里**不要写出 style 标签字样**，要提就写成"样式元素"。 */
 html[data-theme="dark"],html[data-theme="light"]{
   --bg:var(--c-canvas);
   --card:var(--c-card);
@@ -626,6 +884,17 @@ html[data-theme="light"] .stat-i b{color:var(--accent)}
 .tnode.is-empty::after{background:none;border-top:2px dashed var(--conn);height:0}
 .tnode .slot-empty{margin-top:0}
 .tnode .slot + .slot{margin-top:6px}
+  .hub-controls { display: grid; gap: 7px; margin: 10px 0; }
+  .hub-controls output { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .post-inbox { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--hair2); border-radius: 6px; }
+  .post-inbox summary { cursor: pointer; color: var(--dim); }
+  .post-inbox ol { margin: 8px 0 0; padding: 0; list-style: none; }
+  .post-inbox li + li { border-top: 1px solid var(--hair2); margin-top: 8px; padding-top: 8px; }
+  .post-inbox p { margin: 4px 0; }
+  .post-inbox time, .post-inbox .receipt-thread { color: var(--dim); }
+  .post-inbox pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  html[data-hub-view="sessions"] :is(.topbar, #paneRight) { display: none; }
+  html[data-hub-view="sessions"] .panes { grid-template-columns: minmax(0, 1fr); }
 </style>
 <style>
 
@@ -695,9 +964,25 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .pane-bd::-webkit-scrollbar-thumb{background:var(--line2);border-radius:4px}
 .pane-bd::-webkit-scrollbar-track{background:transparent}
 .pane-bd-flush{padding:0;overflow:hidden;display:flex}
-.pane-bd .draft{position:absolute;inset:0;z-index:0;color:var(--trace);pointer-events:none;overflow:hidden;border-radius:inherit}
-.pane-bd .draft svg{width:100%;height:100%;display:block}
+/* 草稿层铺满**整栏**。尺寸不跟随内容层：内容层由它自己的内容定高（草稿层绝对定位、不参与），
+   百分比和 top/bottom 钉边都会塌成 40px 一条。这里改用**视口**反推，链条与布局规则一一对应：
+     .pane-bd 高 = 视口 − 顶部栏 − .panes 的 14/14 边距 − 面板 1px 边框 − 面板头 44px
+   左右仍用"外扩 14px 抵掉栏内边距"，所以纸就正好落在 .pane-bd 的内边距盒上；
+   滚动与裁切交给 .pane-bd 自己的 overflow。改 .topbar/.panes/.pane-hd 的高度时记得同步这里。
+   2026-11-24 N3：以前这里写成 `.pane-bd .draft`（命中任何后代、包含块却是内容层），
+   而且它上面的注释里写出了 style 元素的开始标签字样 ⇒ 样式块当场断开，这条规则连同后面的
+   槽模型整段失效，草稿层根本没被绝对定位，SVG 按固有比例撑到 1807px，把岗位卡全顶到视口外。
+   用 100dvh 而不是 100vh：移动端地址栏收起/展开时 100vh 会算大，纸会溢出到面板外。 */
+.pane-bd-in > .draft{position:absolute;top:-14px;left:-14px;right:-14px;
+  height:calc(100dvh - var(--topbar-h, 48px) - 14px - 14px - 2px - 44px);
+  z-index:0;color:var(--trace);pointer-events:none;overflow:hidden;border-radius:inherit}
+.pane-bd-in > .draft svg{width:100%;height:100%;display:block}
 .pane-bd>*{position:relative;z-index:1}
+/* 内容层：只装"垫底纸"（草稿图 + 比例尺），真正的岗位内容都排在 .pane-bd 这一层里正常流。
+   它**不能**用 `min-height:100%`：.pane-bd 是 auto 高度的滚动容器，百分比最小高度会被当真
+   （浏览器先按 0 回退 → 内容层退回自动高度 → 百分比又成立），于是它把自己撑到约 2 倍内容高
+   （实测 804px），真正的岗位卡被顶到视口外。 */
+.pane-bd-in{position:relative;z-index:1}
 /* ===== 右栏双 iframe 交叉淡入（2026-10-26）：切视图不再闪一下 =====
    原来只有一个 iframe，切视图＝直接换 src ⇒ 当前文档卸载、新文档重载 HTML+脚本+抓 /state，
    中间那几百毫秒就是用户截到的空白帧。现在两层常驻、同位置叠放：
@@ -759,9 +1044,7 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 <style>
 /* ===== 岗位槽模型（2026-10-26）：空缺槽 / 未挂岗位行 / 墓碑折叠 / 填入表单 ===== */
 
-/* 空缺岗位槽：虚线占位 + 「填入」。复用主会话空缺的虚线语言，但保留 .slot 的卡片样式轮廓 */
-.slot.is-vacant{background:none;border-style:dashed;border-color:var(--dash);box-shadow:none}
-.tnode .slot.is-vacant{margin-top:0}
+.post-slot .slot.is-vacant{background:none;border-color:transparent;box-shadow:none}
 .slot.is-vacant .kind{color:var(--dim2)}
 .slot.is-vacant .nm{color:var(--dim);font-weight:500}
 .vacant-meta{display:flex;align-items:center;gap:6px;margin-top:4px;min-height:16px;font-size:10.5px;color:var(--dim)}
@@ -773,10 +1056,6 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 }
 .fill:hover{background:var(--accent);color:var(--bg)}
 
-/* 空岗三按钮（2026-10-29）：找会话认领 / 新建会话认领 / 终结岗位 */
-.vacant-acts{margin-left:auto;display:flex;align-items:center;gap:5px;flex:none;flex-wrap:wrap;justify-content:flex-end}
-/* 空岗上的两个动作已改为 .act 图标按钮（2026-11-04），原来的文字按钮 .vact 无引用，规则一并清掉，
-   免留一套没人用的文字按钮样式误导后来人。 */
 /* 认领二级面板（v1.1） */
 .claimform{margin-top:4px}
 .claim-hd{font-size:12px;color:var(--fg);margin:0 0 6px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
@@ -881,6 +1160,7 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
   <b>体系总览</b>
   <span class="sp"></span>
   <span class="src" id="srcState">正在读 /api/dsh-domain-bridge/state …</span>
+  <span class="src" id="writeMode">正在检查操作身份…</span>
   <!-- 阶段 2（2026-11-07）：项目身份来源徽标。data-k 三态：binding / cwd / conflict。
        只在 /state 里有 identity 段时显示；老插件（没有这一段）整块自动隐藏，不报错。 -->
   <span class="idbadge" id="idBadge" data-k="none" data-tip="项目身份来源"><i></i><span id="idBadgeText"></span></span>
@@ -917,6 +1197,7 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
       <button type="button" class="blk-all" id="hdAll">全部展开</button>
     </header>
     <div class="pane-bd">
+    <div class="pane-bd-in">
       <div class="draft" aria-hidden="true">
 <svg viewBox="0 0 360 980" preserveAspectRatio="xMidYMid slice">
   <defs>
@@ -985,15 +1266,46 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 </svg>
 </div>
 <div class="scale" aria-hidden="true"></div>
+      </div>
       <p class="topo-line"><b>体系 <i>—</i> 项目 <i>—</i> 岗位</b></p>
       <div class="stat" aria-live="polite" aria-label="状态概览">
-        <span class="stat-i" data-tip="在岗：窗口已开且未被暂停的会话（按 sessionId 去重）"><i class="sd sd-on"></i><span>在岗</span><b id="c-on">—</b></span>
+        <span class="stat-i" data-tip="任职来自岗位账本。窗口是否打开在各会话卡片上显示。"><i class="sd sd-on"></i><span>已任职</span><b id="c-on">—</b></span>
         <span class="stat-i" data-tip="暂停能力已于 1.0 下线（paused 字段恒 false，仅保留历史记录）"><i class="sd sd-pause"></i><span>已暂停</span><b id="c-pause">—</b></span>
-        <span class="stat-i" data-tip="空缺：岗位槽没有在任会话的数量（墓碑派生＋预留空岗），只数岗位不数项目"><i class="sd sd-empty"></i><span>空缺</span><b id="c-empty">—</b></span>
+        <span class="stat-i" data-tip="空缺：尚可认领的岗位，无当前任职者"><i class="sd sd-empty"></i><span>空缺</span><b id="c-empty">—</b></span>
         <span class="stat-i" data-tip="未接入：adoption=unregistered 的项目（目录里还没登记），不显示岗位槽；与「空缺」不是一回事"><i class="sd sd-unreg"></i><span>未接入</span><b id="c-unreg">—</b></span>
         <span class="stat-i" data-tip="退役：history 里会话已不在 sessions 的留痕（注册已撤、岗位已释放），同一会话只算一次"><i class="sd sd-ret"></i><span>退役</span><b id="c-ret">—</b></span>
       </div>
+      <div class="hub-controls">
+        <output id="hub-action-result" role="status" hidden></output>
+        <details id="hub-collaboration" hidden>
+          <summary>隔离协作记录</summary>
+          <ol id="hub-collaboration-events"></ol>
+          <button type="button" class="blk-all" id="hub-test-delivery" hidden>把本轮任务送进当前 DSH 会话</button>
+          <output id="hub-test-delivery-result" aria-live="polite"></output>
+        </details>
+      </div>
       <div id="cards"></div>
+      <button type="button" class="card-new" data-hub-action="create-project"
+              data-tip="新建项目（与项目卡同层的一张空卡）" aria-label="新建项目">
+        <span class="plus" aria-hidden="true">＋</span>
+      </button>
+      <dialog id="post-details" class="post-details" aria-labelledby="post-details-title">
+        <div class="post-details-head">
+          <div>
+            <h3 id="post-details-title" tabindex="-1" autofocus>岗位详情</h3>
+            <p id="post-details-meta" class="post-details-meta"></p>
+          </div>
+          <form method="dialog"><button class="act post-details-close" aria-label="关闭岗位详情" data-tip="关闭岗位详情">
+            <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M4 4l6 6m0-6-6 6"/></svg>
+          </button></form>
+        </div>
+        <p id="post-details-status" class="post-details-status" role="status" aria-live="polite"></p>
+        <div class="post-details-body" id="post-details-body" tabindex="0">
+          <div id="post-details-info"></div>
+          <div id="post-details-sections"></div>
+          <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
+        </div>
+      </dialog>
     </div>
   </section>
 
@@ -1001,7 +1313,7 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 
   <section class="pane" id="paneRight">
     <header class="pane-hd">
-      <h2 class="pane-title">会话协作空间</h2>
+      <h2 class="pane-title">协作空间</h2>
       <div class="seg" role="group" aria-label="空间视图">
         <button type="button" data-view="topology" aria-pressed="true" data-tip="体系拓扑图：体系·项目·岗位·会话，分层堆叠">体系拓扑图</button>
         <button type="button" data-view="network" aria-pressed="false" data-tip="文件三维图：机制、功能、文件三层堆叠（点簇展开）">文件三维图</button>
@@ -1029,6 +1341,14 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 <script>
 /* ===== 左栏：v9「会话管理入口」原样（数据改成 /state 映射，动作只读） ===== */
 let DATA = [];
+const openReceiptLists = new Set();
+document.addEventListener('toggle', (event) => {
+  const receiptList = event.target;
+  const key = receiptList.dataset?.inboxPost;
+  if (!key || !receiptList.isConnected) return;
+  if (receiptList.open) openReceiptLists.add(key);
+  else openReceiptLists.delete(key);
+}, true);
 /* ------------------------------------------------------------------
    停用台账（唯一口径）：由第二段胶水里的 mapState 算好，卡片渲染与顶部四个
    数字都只读它。顶部计数**不再从卡片上做加法**——同一会话被多卡计入会让
@@ -1059,6 +1379,8 @@ const ICON = {
   claim:'<path d="M4.6 2.6H2.6v8.8h2"/><path d="M12.2 7H6.4"/><path d="M8.4 5.2 6 7l2.4 1.8"/>',
   /* 终结岗位 = x（作废这个空岗） */
   x:'<path d="M4.4 4.4 9.6 9.6"/><path d="M9.6 4.4 4.4 9.6"/>',
+  info:'<circle cx="7" cy="7" r="5.3"/><path d="M7 6.5v3M7 4.5h.01"/>',
+  chat:'<path d="M4 10.5H3a1.3 1.3 0 0 1-1.3-1.3V3.8A1.3 1.3 0 0 1 3 2.5h8a1.3 1.3 0 0 1 1.3 1.3v5.4a1.3 1.3 0 0 1-1.3 1.3H7.4L4 12.7Z"/>',
   copy:'<rect x="5" y="2.6" width="6" height="6.6" rx="1.2"/><path d="M3.2 5.4v5a1.4 1.4 0 0 0 1.4 1.4h4.6"/>'
 };
 
@@ -1068,9 +1390,6 @@ const ICON = {
 const $  = (s, r=document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pad2 = n => String(n).padStart(2,'0');
-function nowHM(){ const d = new Date(); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
-function todayMD(){ const d = new Date(); return pad2(d.getMonth()+1) + '-' + pad2(d.getDate()); }
-
 /* ============================================================
    模板
    ============================================================ */
@@ -1078,22 +1397,31 @@ function labHtml(kind, name, extraClass){
   return `<span class="lab ${extraClass || ''}"><span class="kind">【${esc(kind)}】</span><b class="nm">${esc(name)}</b></span>`;
 }
 
-function actsHtml(c, s){
-  const sid = s.sessionId || s.sid;
-  /* 三个动作：交接(换届) / 退役(整段任职，需内联确认) / 暂停·恢复。
-     「释放」按钮已移除（用户 2026-10-29 拍板）：退役＝永久释放岗位；暂停＝暂时出体系、不释放岗位。
-     故在任卡片上不需要「释放」；空岗的终结改在空槽上做（/unpost）。 */
+function postDetailsButton(s){
+  if (!s.postId || !Number.isSafeInteger(s.revision)) return '';
+  return `<button type="button" class="act" data-hub-detail="${esc(s.postId)}" data-revision="${s.revision}"
+    data-label="${esc(s.domain || s.name || s.postId)}" aria-haspopup="dialog" aria-controls="post-details"
+    data-tip="查看岗位详情" aria-label="查看岗位详情">
+      <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.info}</svg>
+    </button>`;
+}
+
+function actsHtml(s){
+  if (!s.domain) return '';
+  const open = !s.externalHost && /^session-[a-z0-9-]+$/i.test(s.sessionId || '')
+    ? `<button type="button" class="act" data-open-incumbent="${esc(s.sessionId)}" data-tip="打开现任会话" aria-label="打开现任会话">
+        <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.chat}</svg>
+      </button>` : '';
+  if (!s.postId || !Number.isSafeInteger(s.revision)) return open ? `<span class="acts">${open}</span>` : '';
   return `<span class="acts">
-      <button type="button" class="act" data-act="handoff"
-              data-tip="交接给新会话（呼出换届面板；右键只复制命令）" data-cmd="${esc('/handoff ' + s.domain)}"
-              data-key="${esc(s.domain)}" data-sid="${esc(sid)}"
-              aria-label="交接给新会话（呼出换届面板）">
+      ${postDetailsButton(s)}
+      ${open}
+      <button type="button" class="act" data-hub-action="handoff" data-post="${esc(s.postId || '')}" data-revision="${s.revision ?? ''}" data-label="${esc(s.domain)}"
+              data-tip="换任" aria-label="换任">
         <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.handoff}</svg>
       </button>
-      <button type="button" class="act" data-act="retire-confirm"
-              data-tip="退役（整段任职）：交出这个会话担任的岗位" data-cmd="/retire"
-              data-key="${esc(s.domain)}" data-sid="${esc(sid)}"
-              aria-label="退役（整段任职）">
+      <button type="button" class="act" data-hub-action="exit" data-post="${esc(s.postId || '')}" data-revision="${s.revision ?? ''}" data-label="${esc(s.domain)}"
+              data-tip="退出任职" aria-label="退出任职">
         <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.retire}</svg>
       </button>
     </span>`;
@@ -1105,6 +1433,7 @@ function actsHtml(c, s){
    只在本文件的用户可见文案里映射。 */
 function stateOf(s){
   if (!s) return { k:'empty', t:'空缺' };
+  if (s.externalHost)       return { k:'off',    t:'外部会话 · 已任职' };
   if (s.state === 'on')     return { k:'on',     t:'窗口已开·活动' };
   if (s.state === 'paused') return { k:'paused', t:'已暂停' };
   if (s.state === 'vacant') return { k:'empty',  t:'空缺' };
@@ -1116,20 +1445,7 @@ function extraOf(s){
   return (s && Array.isArray(s.extraDomains) && s.extraDomains.length) ? s.extraDomains : null;
 }
 
-function retireConfirmHtml(c, s){
-  /* 公理二：一个会话最多占一个未终结岗位。所以这里说的是「它担任的那个岗位」，
-     不再写「全部 N 个岗位」——那是把所有会话都当成多岗的错误说法。 */
-  return `<div class="slot-meta cfm">
-        <span class="cfm-t">退役＝结束这个会话的整段任职：交出它担任的岗位＋标「已退役」。会话本身不消失，会落到「未挂岗位」行。</span>
-        <button type="button" class="cfm-ok" data-act="retire-ok" data-sid="${esc(s.sessionId || s.sid)}">确认退役</button>
-        <button type="button" class="cfm-no" data-act="retire-no" data-sid="${esc(s.sessionId || s.sid)}">取消</button>
-      </div>`;
-}
-
 function metaHtml(c, s){
-  if (c._confirmSid && s.sessionId && c._confirmSid === s.sessionId){
-    return retireConfirmHtml(c, s);
-  }
   const st = stateOf(s);
   /* 口径（2026-11-04 用户定）：有信息才占位。
      「—·—」的来历：模型名取不到渲染成「—」，最后活动时间也取不到又渲染成「—」，
@@ -1139,7 +1455,9 @@ function metaHtml(c, s){
      原本给「模型名行」预留的 min-height，不留一条 16px 的空行。 */
   const hasModel = s.model != null && String(s.model).trim() !== '' && String(s.model).trim() !== '—';
   const hasTime  = s.last  != null && String(s.last).trim()  !== '' && String(s.last).trim()  !== '—';
-  const modelHtml = hasModel ? `<span class="m-model" data-tip="模型：${esc(s.model)}">${esc(s.model)}</span>` : '';
+  const modelHtml = s.externalHost
+    ? `<span class="m-model">${esc(s.externalHost)}</span>`
+    : hasModel ? `<span class="m-model" data-tip="模型：${esc(s.model)}">${esc(s.model)}</span>` : '';
   const timeHtml  = hasTime  ? `<span class="m-time">${esc(s.last)}</span>` : '';
     /* 分隔点只属于「模型名 · 时间」这条中间栏：任一侧缺了它就没有存在意义 */
   const sepHtml   = (hasModel && hasTime) ? '<i class="dotsep"></i>' : '';
@@ -1175,149 +1493,45 @@ function slotHtml(c, s){
         <i class="dot ${s.state}"></i>
         ${labHtml(s.kind, s.name)}${subTag}${handoffTag}
         ${extra}
-        ${actsHtml(c, s)}
+        ${actsHtml(s)}
       </div>
       ${metaHtml(c, s)}
     </div>`;
 }
 
-/* 空缺岗位槽：虚线占位 + 「认领」图标 + 「终结岗位」（2026-10-29 v1.1 合并为单个认领入口） */
-function vacantSlotHtml(c, s){
-  const note = '岗位空着 · 还没有在任会话';
-  const callerSid = c.callerSid || '';
-  const key = s.domain || '';
-  /* 2026-11-12（用户口径）：这两个动作是**人对体系的操作**，不借会话身份 ⇒
-     不再因为"这张卡没有主会话"就 disabled。空体系正是它们要用起来的地方。
-     `data-sid` 保留（老属性、别的分支还在读），但已经不参与这两个动作的判定。 */
-  return `<div class="slot is-vacant" data-domain="${esc(key)}" data-state="vacant">
+function vacantSlotHtml(s){
+  const canTarget = s.postId && Number.isSafeInteger(s.revision);
+  const target = canTarget ? `data-post="${esc(s.postId)}" data-revision="${s.revision}" data-label="${esc(s.domain)}"` : '';
+  const subTag = s.subKind ? `<span class="tag-sub">${esc(s.subKind)}</span>` : '';
+  return `<div class="slot is-vacant" data-domain="${esc(s.domain || '')}" data-state="vacant">
       <div class="slot-top">
+        ${s.main ? '<i class="caret" aria-hidden="true"></i>' : ''}
         <i class="dot" style="background:transparent;border:1px dashed var(--dash)" aria-hidden="true"></i>
-        ${labHtml('岗位', s.name)}
-        <span class="vacant-acts">
-          <!-- 认领 / 终结改成图标按钮（2026-11-04 用户定）：照抄 .act 范式，悬浮用 data-tip 出中文功能名。
-               data-act / data-domain / data-sid 全部保留 —— 点击分发靠它们。 -->
-          <button type="button" class="act" data-act="claim-open" data-domain="${esc(key)}" data-sid="${esc(callerSid)}"
-                  data-tip="认领岗位：选一个现有会话，或新建会话，来担任这个空岗" aria-label="认领岗位">
+        ${labHtml(s.kind, s.name)}${subTag}
+        <span class="acts">
+          ${postDetailsButton(s)}
+          ${canTarget ? `<button type="button" class="act" data-hub-action="claim" ${target}
+                  data-tip="让会话认领空岗" aria-label="认领岗位">
             <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.claim}</svg>
-          </button>
-          <button type="button" class="act act-danger" data-act="unpost" data-domain="${esc(key)}" data-sid="${esc(callerSid)}"
-                  data-tip="终结岗位：永久移除这个空岗（写墓碑，移到「已终结」）；由你（人）直接执行" aria-label="终结岗位">
+          </button>` : ''}
+          ${canTarget && !s.main && s.layer !== 'system' ? `<button type="button" class="act act-danger" data-hub-action="terminate" ${target}
+                  data-tip="终结空岗" aria-label="终结空岗">
             <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.x}</svg>
-          </button>
+          </button>` : ''}
         </span>
       </div>
       <div class="vacant-meta">
         <span class="st st-empty">空缺</span>
-        <span class="m-time">${note}</span>
       </div>
     </div>`;
 }
 
-/* ===== 认领二级面板（v1.1，2026-10-29）=====
-   点空槽上的「认领」→ 面板二选一：现有会话认领 / 新建会话认领。
-   现有：列出「工作区内未归档会话」，最下方「显示所有会话」可展开全部；已认领其他岗位的会话置灰不可选。
-   会话列表来自父窗口（客户端）的 list-sessions 消息；hub 拿不到就如实说列不出。 */
-
-/* ⚠️ 2026-11-09 修（隔离实例实测抓到的第三个真缺陷）：`HUB_MSG_SOURCE` 原来是**第三个 `<script>` 块里**
-   IIFE 内部的 `const`（`hub.html:2494`），而这段代码在**第二个 `<script>` 块**的顶层。
-   两个块共享全局词法环境，但 **IIFE 内部的 const 不对外可见** ⇒ 这里引用它抛
-   `ReferenceError: HUB_MSG_SOURCE is not defined`，而整段发送被 `try {} catch {}` 吞掉
-   ⇒ **「list-sessions」这条消息从来没发出去过**（单击「现有会话认领」永远只看到"会话列表还没拿到"）。
-   为什么以前没暴露：这个面板只在"空岗 + 点认领"时可达，而没人真跑过那条 UI 路径。
-   修法（最小、不动第三块）：把常量提到**本块顶层**（全局词法环境 ⇒ 第三块也能看到）。
-   第三块 IIFE 内部**还留着自己那份同值 const**（函数作用域，只是无害遮蔽，不是重复声明）。
-   两处字面量**必须一致**，由 `test/hub.test.mjs` 钉住（以前没人钉，所以挪动时可能只改一处）。 */
-const HUB_MSG_SOURCE = 'dsh-domain-bridge-hub';
-let CLAIM_SESSIONS = null;
-let claimReqSeq = 0;
-const claimPending = new Map();
-
-function heldSessionIds(){
-  const set = new Set();
-  const st = (typeof STATE !== 'undefined' && STATE) ? STATE : {};
-  for (const p of (st.projects || [])) {
-    for (const d of (p.domains || [])) if (d && d.sessionId) set.add(String(d.sessionId));
-  }
-  return set;
-}
-function baseNameOf(p){ return String(p || '').replace(/[\\/]+$/,'').split(/[\\/]/).pop() || ''; }
-
-function requestClaimSessions(c){
-  const reqId = 'cl' + Date.now().toString(36) + (++claimReqSeq);
-  claimPending.set(reqId, c.id);
-  try {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ source: HUB_MSG_SOURCE, type: 'list-sessions', reqId }, '*');
-    }
-  } catch (e) { /* 忽略：面板会显示列不出 */ }
+function postSlotHtml(c, s){
+  return `<div class="post-slot${s.vacant ? ' is-empty' : ''}" data-post-slot="${esc(s.postId || s.domain)}">
+    ${s.vacant ? vacantSlotHtml(s) : slotHtml(c, s)}
+  </div>`;
 }
 
-function openClaim(c, key){
-  c.claim = { key: String(key || ''), mode: 'choose', showAll: false };
-  c.open = true;
-  CLAIM_SESSIONS = null;
-  requestClaimSessions(c);
-  refreshCard(c.id);
-}
-
-function claimPanelHtml(c, s){
-  const cl = c.claim;
-  if (!cl) return '';
-  const key = cl.key || (s && s.domain) || '';
-  const short = String(key).replace(/^.*:/, '');
-  const callerSid = c.callerSid || '';
-  const head = `<div class="claim-hd"><b>认领 ${esc(short)}</b> <span class="claim-sub">空岗 · 还没有在任会话</span></div>`;
-  const cancel = `<button type="button" class="ff-no" data-act="claim-cancel">取消</button>`;
-  if (cl.mode === 'choose') {
-    return `<div class="fillform claimform">
-        ${head}
-        <div class="claim-choices">
-          <button type="button" class="ff-ok" data-act="claim-mode" data-mode="existing">现有会话认领</button>
-          <button type="button" class="ff-ok" data-act="claim-mode" data-mode="new">新建会话认领</button>
-        </div>
-        <div class="ff-actions">${cancel}</div>
-        <p class="ff-note">现有会话认领：挑一个**尚未担任岗位**的会话来担任这个空岗；新建会话认领：开一个新会话担任它。两个动作都由你（人）直接执行，不借别的会话的身份。</p>
-      </div>`;
-  }
-  if (cl.mode === 'new') {
-    return `<div class="fillform claimform">
-        ${head}
-        <p class="ff-note">将新建一个会话，并让它担任 <b>${esc(key)}</b>。由你（人）直接执行。</p>
-        <div class="ff-actions">${cancel}<button type="button" class="ff-ok" data-act="claim-do-new" data-domain="${esc(key)}" data-sid="${esc(callerSid)}">新建并认领</button></div>
-      </div>`;
-  }
-  const held = heldSessionIds();
-  const project = c.name;
-  let rows = Array.isArray(CLAIM_SESSIONS) ? CLAIM_SESSIONS.filter(x => x && x.id && !x.archived) : null;
-  let noteLine = '';
-  if (rows === null) {
-    noteLine = '<p class="ff-note">会话列表还没拿到（等宿主返回…）。若一直空白，说明当前宿主没把会话列表给面板。</p>';
-    rows = [];
-  } else if (!cl.showAll) {
-    rows = rows.filter(x => baseNameOf(x.cwd).toLowerCase() === String(project).toLowerCase());
-  }
-  const opts = rows.length
-    ? rows.map(x => {
-        const isHeld = held.has(String(x.id));
-        const label = (x.title || String(x.id).replace(/^session-/, 'sess-').slice(0, 13)) + (isHeld ? '（已认领其他岗位）' : '');
-        return `<option value="${esc(x.id)}"${isHeld ? ' disabled' : ''}>${esc(label)}</option>`;
-      }).join('')
-    : '<option value="">（此范围内没有可认领的未归档会话）</option>';
-  return `<div class="fillform claimform">
-      ${head}
-      <div class="ff-row"><select data-claim-sid aria-label="选择会话">${opts}</select></div>
-      <label class="claim-all"><input type="checkbox" data-act="claim-toggle-all"${cl.showAll ? ' checked' : ''}/> 显示所有会话</label>
-      ${noteLine}
-      <div class="ff-actions">${cancel}<button type="button" class="ff-ok" data-act="claim-do-existing" data-domain="${esc(key)}">认领</button></div>
-      <p class="ff-note">只有未担任岗位的会话可选；已认领其他岗位的显示为「已认领其他岗位」、不可选。</p>
-    </div>`;
-}
-
-/* 2026-11-11：`vacantHtml()` 已删除。它渲染的是「卡头里的主会话空缺槽」，
-   而卡头现在只剩标题 —— 空卡的接入入口由 .tree 里的「＋新岗位」与未接入提示承担。
-   删掉它同时消掉了一个错误暗示：一张卡"必须有一个主会话"。 */
-
-/* 墓碑派生空缺：默认折叠成一行「曾有空缺 N 个」，点开才展开 */
 /* 已终结（墓碑）：只读、不可填入；与「空缺（可填入）」分两组显示 */
 function terminatedSlotHtml(t){
   const last = t.last ? ` · 终结于 ${esc(t.last)}` : '';
@@ -1332,7 +1546,7 @@ function terminatedSlotHtml(t){
       </div>
     </div>`;
 }
-function tombsHtml(c, formFor){
+function tombsHtml(c){
   const tombs = c.tombs || [];
   const vacant = (c.domains || []).filter(d => d && d.vacant);
   if (!tombs.length && !vacant.length) return '';
@@ -1352,8 +1566,6 @@ function tombsHtml(c, formFor){
 /* 未挂岗位行：在线会话卸掉最后一岗位后落在这里（人不能凭空消失） */
 function unmooredHtml(c){
   if (!c.unmoored || !c.unmoored.length) return '';
-  /* 卡内还有空缺岗位时，未挂岗位的人可以一键填回某个空岗（Q1 推荐的落点） */
-  const vacantKeys = (c.domains || []).filter(d => d.vacant).map(d => d.domain);
   return c.unmoored.map(u => {
     /* 第二个 bug（L~1197 旧址，2026-11-04）：原来写死 `u.state === 'paused' ? '已暂停' : '离线'`，
        只要不是 paused 就印「离线」，窗口已开的会话也被标成离线，和左边绿点自相矛盾。
@@ -1361,17 +1573,12 @@ function unmooredHtml(c){
     const ust = stateOf(u);
     const uExtraList = extraOf(u);
     const extra = uExtraList ? `<span class="extra" data-tip="这一个会话被多个岗位挂住了（账本异常）">兼任 · 另挂 ${esc(uExtraList.join('、'))}</span>` : '';
-    const fillBtn = vacantKeys.length
-      ? `<button type="button" class="fill" data-act="fill-open" data-domain="${esc(vacantKeys[0])}" data-bearer="${esc(u.sessionId || '')}"
-                 data-tip="把这个人填进这个卡的空缺岗位" aria-label="填入空缺">填入空缺</button>`
-      : '';
     return `<div class="tnode is-empty is-unmoored">
         <div class="slot is-vacant" data-sid="${u.sid}" data-state="${u.state}">
           <div class="slot-top">
             <i class="dot ${u.state}" aria-hidden="true"></i>
             ${labHtml('会话', u.name)}
             ${extra}
-            ${fillBtn}
           </div>
           <div class="unmoored-hint">未挂岗位 · 会话还开着，只是没担任任何岗位<span class="st st-${ust.k}">${esc(ust.t)}</span></div>
         </div>
@@ -1379,76 +1586,30 @@ function unmooredHtml(c){
   }).join('');
 }
 
-/* 填入 / 新岗位：内联表单
-   - targetIsNew=true（＋新岗位）：只填岗位名 → 开**空岗**（/post），不选会话（开好再在空槽上挑人）；
-   - targetIsNew=false（找会话认领）：岗位名 + 挑一个已有会话 → `/register domain <岗位名> target=<会话>`（卡片主会话代认领）。 */
-function fillFormHtml(c, targetDomain, targetIsNew){
-  const carryCandidates = [];
-  /* 2026-11-11：卡内岗位平权后，能承载的会话就是「这张卡里所有在任的岗位行」。
-     以前这里给 c.main 一个优先位（标「体系主 / 项目主」），那个位置已随卡头改造消失。 */
-  for (const d of c.domains) if (d.sessionId && !carryCandidates.some(x => x.sid === d.sessionId)) carryCandidates.push({ sid: d.sessionId, name: d.name, note: '岗位·' + d.name });
-  for (const u of (c.unmoored || [])) if (u.sessionId && !carryCandidates.some(x => x.sid === u.sessionId)) carryCandidates.push({ sid: u.sessionId, name: u.name, note: '未挂岗位' });
-  const prefer = c.fill && c.fill.bearer ? String(c.fill.bearer) : '';
-  const opts = carryCandidates.length
-    ? carryCandidates.map(x => `<option value="${esc(x.sid)}"${x.sid === prefer ? ' selected' : ''}>${esc(x.name)}（${esc(x.note)}）</option>`).join('')
-    : `<option value="">（当前卡内没有可承载的会话）</option>`;
-  const disabled = carryCandidates.length ? '' : ' disabled';
-  /* 表单里只显示岗位名段（岗位键是「项目:岗位」，项目部分由这张卡决定，不让用户改） */
-  const nameOnly = String(targetDomain || '').replace(/^.*:/, '');
-  const placeholder = targetIsNew ? '输入新岗位名，如：asr' : nameOnly;
-  const label = targetIsNew ? '新建空岗 · 输入岗位名（开好后再在空槽上挑人认领）' : '找会话认领 · 把这个空岗交给一个已有会话';
-  const okText = targetIsNew ? '开空岗' : '认领';
-  const note = targetIsNew
-    ? '开岗＝只建一个空岗（<b>/post</b>），不指定负责人；开好后空槽上会出现「找会话认领 / 新建会话认领 / 终结岗位」。'
-    : '认领＝由卡片的主会话代你执行 <b>/register domain &lt;岗位名&gt; target=&lt;所选会话&gt;</b>（底层是 claim 原语的代认领）。所选会话**离线也能接身份**。';
-  const selectRow = targetIsNew ? '' : `<div class="ff-row"><select data-fill-sid aria-label="承载会话">${opts}</select></div>`;
-  return `<div class="fillform" data-domain="${esc(targetDomain || '')}" data-isnew="${targetIsNew ? '1' : ''}">
-      <p class="ff-label">${label}</p>
-      <textarea data-fill-domain rows="1" placeholder="${esc(placeholder)}" aria-label="岗位名">${esc(nameOnly)}</textarea>
-      ${selectRow}
-      <div class="ff-actions">
-        <button type="button" class="ff-no" data-act="fill-cancel">取消</button>
-        <button type="button" class="ff-ok" data-act="fill-submit"${targetIsNew ? '' : disabled}>${okText}</button>
-      </div>
-      <p class="ff-note">${note}</p>
-    </div>`;
-}
-
-/* 岗位区：在任岗位 / 预留空岗 / 墓碑折叠 / 未挂岗位 / ＋新岗位
-   （2026-11-11：「岗位槽」这个说法随卡头改造一起退役——卡里已经没有"槽位"了，
-     每一行就是一个岗位；`.slot` 只是沿用的内部类名，不对用户露出。）
-   填入表单就地插在被点的那一行下面（墓碑里的也插在它自己那行下面） */
 function domainsSection(c){
-  const formFor = (dom) => {
-    if (!c.fill || c.fill.isNew) return '';
-    if (String(c.fill.domain || '') !== String(dom || '')) return '';
-    return `<div class="tnode">${fillFormHtml(c, c.fill.domain, false)}</div>`;
-  };
   /* 卡头已经占掉一个主会话行，岗位区不再重复它 —— 只在这一层过滤渲染，**不动 c.domains**
      （sid 映射、兼任统计、heldSids 都还在用整份 domains）。 */
   const rows = (c.domains || []).filter((d) => d && !d.main);
   const kids = [];
   for (const s of rows) {
-    kids.push(`<div class="tnode ${s.vacant ? 'is-empty' : ''}">${s.vacant ? vacantSlotHtml(c, s) : slotHtml(c, s)}</div>`);
-    if (s.vacant) {
-      if (c.claim && String(c.claim.key || '') === String(s.domain || '')) kids.push(`<div class="tnode">${claimPanelHtml(c, s)}</div>`);
-      else kids.push(formFor(s.domain));
-    }
+    kids.push(`<div class="tnode ${s.vacant ? 'is-empty' : ''}">${postSlotHtml(c, s)}${collaborationInboxHtml(s)}</div>`);
   }
-  const tomb = tombsHtml(c, (dom) => formFor(dom));
-  if (tomb) kids.push(tomb);
   const unmoored = unmooredHtml(c);
   if (unmoored) kids.push(unmoored);
-  if (c.fill && c.fill.isNew) kids.push(`<div class="tnode">${fillFormHtml(c, '', true)}</div>`);
+  /* 「＋新岗位」固定是岗位区最后一条：已终结（墓碑）从 2026-11-24 起挪到它**下面**
+     （用户图10：终结区不该压在加号上面，那会让人以为"加号属于终结区"）。 */
   kids.push(`<div class="tnode is-empty">
-        <button type="button" class="slot-empty" data-act="new-domain"
-                data-cmd="${esc(c.joinHint)}" data-text="需先给岗位名"
-                data-tip="新增一个岗位：输入岗位名后交给一个承载会话认领" aria-label="新增一个岗位">
-          <span class="plus">＋</span><span>新岗位（输入岗位名）</span>
-        </button>
+        <div class="slot-empty">
+          <button type="button" class="slot-empty-action" data-hub-action="post" data-project="${esc(c.name)}"
+                  data-tip="为此项目开一个空岗" aria-label="新增一个岗位">
+            <span class="plus" aria-hidden="true">＋</span>
+          </button>
+        </div>
       </div>`);
+  const tomb = tombsHtml(c);
+  if (tomb) kids.push(tomb);
   return `<div class="tree">
-      <div class="sect"><span>岗位</span><span class="n">${rows.length + (c.tombs ? c.tombs.length : 0)}</span><i class="rule"></i></div>
+      <div class="sect"><span>岗位</span><span class="n">${rows.length}</span><i class="rule"></i></div>
       ${kids.join('')}
     </div>`;
 }
@@ -1471,8 +1632,7 @@ function detailHtml(c){
         </div>`).join('')
     : `<div class="empty-line">暂无记录</div>`;
   return `<div class="det">
-      <button type="button" class="det-btn" aria-expanded="${c.detailOpen ? 'true' : 'false'}">
-        <span>详情</span>
+      <button type="button" class="det-btn" aria-expanded="${c.detailOpen ? 'true' : 'false'}" data-tip="查看历史会话与记录" aria-label="历史会话与记录">
         <span class="det-hint">历史 ${c.retired.length} · 记录 ${c.records.length}</span>
         <i class="caret2"></i>
       </button>
@@ -1485,32 +1645,30 @@ function detailHtml(c){
     </div>`;
 }
 
-function receiptsHtml(c){
-  if (!c.receipts.length) return '<div class="rcs"></div>';
-  return `<div class="rcs">${c.receipts.map(r => `
-      <div class="rc">
-        <span class="ok ${r.kind === 'warn' ? 'warn' : ''}">${r.kind === 'warn' ? '⚠' : '✓'}</span>
-        <span class="rt">${esc(r.time)}</span>
-        <span class="txt">${esc(r.text)}</span>
-        <button type="button" class="cp" data-cmd="${esc(r.cmd)}" data-tip="复制命令" aria-label="复制命令">
-          <svg viewBox="0 0 14 14" aria-hidden="true">${ICON.copy}</svg>
-        </button>
-      </div>`).join('')}</div>`;
+function collaborationInboxHtml(slot) {
+  const receipts = slot?.collaborationReceipts;
+  if (!receipts?.length) return '';
+  const key = [slot.postId, slot.sessionId, slot.revision].join('|');
+  return `<details class="post-inbox" data-inbox-post="${esc(key)}"${openReceiptLists.has(key) ? ' open' : ''}>
+    <summary>收件 ${receipts.length}</summary>
+    <ol>${receipts.map((receipt) => `
+      <li>
+        <p>来自 ${esc(receipt.senderPost)} · ${esc(receipt.status)}</p>
+        <time>${esc(receipt.receivedAt)}</time>
+        <pre>${esc(receipt.message)}</pre>
+        <p class="receipt-thread">Codex 会话 ${esc(receipt.threadName)}</p>
+      </li>`).join('')}</ol>
+  </details>`;
 }
 
 function cardHtml(c){
-  /* 卡头＝主会话槽（2026-11-11 用户定案，收回"把主会话删掉"那一轮）：
-     **一张卡只有一个主会话** —— 体系卡是体系主、项目卡是项目主。
-     `projMain`（第二个主槽）不恢复，那才是用户否掉的错。
-     没有主会话时（岗位空着 / 未接入）退回纯标题行：**不硬造一个空槽**；
-     那个空着的主岗仍在 .tree 里当普通空岗行，照样可以认领。 */
-  const n = (c.domains || []).length + (c.tombs || []).length;
+  // A recorded main post keeps its slot in the header even when vacant.
   const head = c.main
-    ? slotHtml(c, c.main)
+    ? postSlotHtml(c, c.main)
     : `<div class="card-title">
       <i class="caret" aria-hidden="true"></i>
       ${labHtml(c.kind, c.name)}
-      <span class="card-n" data-tip="${c.kind === '体系' ? '这张体系卡下的岗位数（含已终结）' : '这个项目下的岗位数（含已终结）'}">${n}</span>
+      <span class="card-n" data-tip="${c.kind === '体系' ? '这张体系卡下的岗位数（不含已终结）' : '这个项目下的岗位数（不含已终结）'}">${(c.domains || []).length}</span>
     </div>`;
   const hasDetail = c.retired.length || c.records.length;
   /* 未接入项目：只留「接入」与一句说明，**不画岗位槽区、不画＋新岗位**。
@@ -1518,11 +1676,9 @@ function cardHtml(c){
      「岗位槽 0」＋「＋新岗位」两行纯噪声。
      注意：回执区必须保留 —— 否则点「接入」的如实失败信息没有地方显示（那会退化成"点了没反应"）。 */
   const body = c.unregistered
-    ? `<div class="unreg-note" data-tip="目录里还没登记（或没有 PROJECT.md）。先点上方「接入」，再谈岗位槽；未接入项目不显示岗位槽，也不提供「＋新岗位」">未接入 · 先接入再建岗位槽</div>
-       ${receiptsHtml(c)}`
-    : `${domainsSection(c)}
-       ${hasDetail ? detailHtml(c) : ''}
-       ${receiptsHtml(c)}`;
+    ? `<div class="unreg-note"><button type="button" class="blk-all" data-hub-action="create-project" data-project="${esc(c.name)}">接入项目</button></div>`
+    : `${collaborationInboxHtml(c.main)}${domainsSection(c)}
+       ${hasDetail ? detailHtml(c) : ''}`;
   return `<section class="card ${c.kind === '体系' ? 'is-sys' : ''} ${c.open ? 'open' : ''}" data-id="${esc(c.id)}">
       <div class="hd" role="button" tabindex="0" aria-expanded="${c.open ? 'true' : 'false'}">
         ${head}
@@ -1545,15 +1701,18 @@ function cardHtml(c){
      · 未接入 = adoption=unregistered 的项目数，是**项目**层面的，不是岗位。
    以前「空缺」数的是"没有主会话的卡片"，20 个未接入项目就被算成 20 个空缺 —— 口径串了。 */
 function statCounts(){
+  const appointed = new Set();
   let empty = 0;
   let unreg = 0;
   for (const c of DATA){
     if (c.unregistered) { unreg += 1; continue; }   /* 未接入项目没有岗位槽，不参与空缺计数 */
-    empty += (c.domains || []).filter((d) => d && d.vacant).length;
-    empty += (c.tombs || []).length;
+    for (const slot of c.domains || []) {
+      if (slot.sessionId) appointed.add(slot.sessionId);
+      else if (slot.vacant) empty += 1;
+    }
   }
   return {
-    on: LEDGER.counts.on,
+    on: appointed.size,
     paused: LEDGER.counts.paused,
     empty,
     unreg,
@@ -1581,7 +1740,7 @@ function paintAll(){
       cards.innerHTML =
         '<div class="empty-line" style="padding:14px 4px;line-height:1.8">' +
         '账本里还没有任何岗位。<br>' +
-        '· 想接入一个已有项目：在它的目录里打开一个会话，跑 <code>/register</code>；<br>' +
+        '· 确认已有项目的材料位置请使用 <code>/project link</code>；<br>' +
         '· 想从零开一个岗位：用输入栏左下角的「体系」按钮，选「开一个新岗位」。' +
         '</div>';
     } else {
@@ -1610,23 +1769,6 @@ function syncAllLabel(){
   $('#hdAll').textContent = allOpen ? '全部折叠' : '全部展开';
 }
 
-function pushReceipt(c, kind, text, cmd, reqId){
-  c.receipts.push({ kind, text, time: nowHM(), cmd, reqId: reqId || '' });
-  while (c.receipts.length > 2) c.receipts.shift();
-}
-
-/* 回执定稿：客户端 ack 回来时，把「已发送…」那条原地改成真实结果。
-   找不到（被轮询挤掉）就算了——绝不再补一条假成功。 */
-function patchReceipt(c, reqId, kind, text){
-  if (!c || !reqId) return false;
-  const row = (c.receipts || []).find((r) => r && r.reqId === reqId);
-  if (!row) return false;
-  row.kind = kind;
-  row.text = text;
-  row.time = nowHM();
-  return true;
-}
-
 function findSession(c, sid){
   /* 卡内所有岗位行（含 system / main）—— 平权后不再有「主槽」这一特殊位置。 */
   return (c.domains || []).filter(Boolean).find(x => x.sid === sid);
@@ -1636,11 +1778,13 @@ function findSession(c, sid){
 /* ============================================================
    悬浮提示（固定层）
    ============================================================ */
-const tipEl = $('#tip');
+const tips = [$('#tip'), $('#post-details .tipbox')];
 function showTip(src){
   const label = src.dataset.tip;
   const cmd = src.dataset.cmd || src.dataset.cmd2;
   if (!label) return;
+  hideTip();
+  const tipEl = src.closest('#post-details') ? tips[1] : tips[0];
   tipEl.querySelector('b').textContent = label;
   tipEl.querySelector('code').textContent = cmd || '';
   tipEl.hidden = false;
@@ -1659,29 +1803,22 @@ function showTip(src){
   tipEl.style.left = left + 'px';
   tipEl.style.top = top + 'px';
 }
-function hideTip(){ tipEl.hidden = true; }
+function hideTip(){ for (const tip of tips) tip.hidden = true; }
 
 /* ============================================================
    事件
    ============================================================ */
-/* 右键动作按钮 = 只复制命令（次要点；用户拍过的 G17 允许这类不写盘动作） */
-$('#cards').addEventListener('contextmenu', e => {
-  const actEl = e.target.closest('[data-act][data-cmd]');
-  if (!actEl) return;
-  e.preventDefault();
-  const cardEl = actEl.closest('.card');
-  const c = cardEl ? DATA.find(x => x.id === cardEl.dataset.id) : null;
-  if (!c) return;
-  const cmd = actEl.dataset.cmd;
-  copyText(cmd).then(ok => { pushReceipt(c, ok ? 'ok' : 'warn', ok ? '只读：命令已复制，未执行' : '复制失败', cmd); refreshCard(c.id); });
-});
-
 $('#cards').addEventListener('click', e => {
-  const cp = e.target.closest('.cp');
-  if (cp){ copyText(cp.dataset.cmd).then(ok => { if (ok) cp.style.color = 'var(--accent)'; }); return; }
-
-  const actEl = e.target.closest('[data-act]');
-  if (actEl){ doAction(actEl); return; }
+  const tomb = e.target.closest('[data-act="tombs-toggle"]');
+  if (tomb) {
+    const card = tomb.closest('.card');
+    const model = DATA.find(item => item.id === card?.dataset.id);
+    if (model) {
+      model.tombOpen = !model.tombOpen;
+      refreshCard(model.id);
+    }
+    return;
+  }
 
   const rec = e.target.closest('.rec');
   if (rec){
@@ -1710,8 +1847,6 @@ $('#cards').addEventListener('click', e => {
     const cardEl = hd.closest('.card');
     const c = DATA.find(x => x.id === cardEl.dataset.id);
     c.open = !c.open;
-    /* 折叠时把没提交的表单 / 退役确认收掉：否则卡片收着、表单状态还挂着，轮询就一直不重绘 */
-    if (!c.open) { c.fill = null; c._confirmSid = null; }
     cardEl.classList.toggle('open', c.open);
     hd.setAttribute('aria-expanded', String(c.open));
     syncAllLabel();
@@ -1723,6 +1858,7 @@ $('#cards').addEventListener('keydown', e => {
   const t = e.target;
   if (t.classList.contains('hd')){ e.preventDefault(); t.click(); }
   else if (t.classList.contains('rec')){ e.preventDefault(); t.click(); }
+  else if (t.closest?.('[data-hub-detail]')){ e.preventDefault(); t.closest('[data-hub-detail]').click(); }
 });
 
 /* ══ 悬浮提示：**全局 [data-tip] 委托**（2026-11-05 统一）══════════════════════════════
@@ -1747,7 +1883,7 @@ document.addEventListener('pointerout', (e) => {
 });
 document.addEventListener('focusin', (e) => {
   const src = tipSourceOf(e.target);
-  if (src) showTip(src);
+  if (src?.matches(':focus-visible')) showTip(src);
 });
 document.addEventListener('focusout', hideTip);
 /* 标题上的悬浮说明：光标用 help，其余交给上面的委托 */
@@ -1780,20 +1916,9 @@ async function copyText(t){
 /* ============================================================
    草图参数
    ============================================================ */
-function setWidth(w){
-  document.documentElement.style.setProperty('--w', w + 'px');
-  document.querySelectorAll('[data-w]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.w === String(w))));
-}
 function setTheme(t){
   document.documentElement.dataset.theme = t;
-  document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
 }
-document.querySelector('[data-w="360"]').parentElement.addEventListener('click', e => {
-  const b = e.target.closest('button'); if (b) setWidth(b.dataset.w);
-});
-document.querySelector('[data-t="dark"]').parentElement.addEventListener('click', e => {
-  const b = e.target.closest('button'); if (b) setTheme(b.dataset.t);
-});
 </script>
 <script>
 /* hub 胶水：全局主题/刷新 + 右侧「会话协作空间」iframe + 左栏 v9 卡片 ↔ 右栏节点联动
@@ -1820,17 +1945,62 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     try { const o = location.origin; return o && o !== 'null' ? o : 'dsh-app://app'; } catch (e) { return 'dsh-app://app'; }
   })();
   const STATE_URL = ORIGIN + '/api/dsh-domain-bridge/state';
+  const POST_DETAILS_URL = ORIGIN + '/api/dsh-domain-bridge/hub/post';
+  const hubView = new URLSearchParams(location.search).get('view');
+  const sessionsView = hubView === 'sessions';
+  if (sessionsView) document.documentElement.dataset.hubView = 'sessions';
   const VIEW = {
     topology: ORIGIN + '/api/dsh-domain-bridge/hub/view/topology',
     network: ORIGIN + '/api/dsh-domain-bridge/hub/view/network',
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   let STATE = null, lastOk = 0, loading = false, selNodeId = null, pollTimer = null;
-  let sidMap = new Map();          // 短号 → 节点 id（只认这个，猜不到就不联）
-  /* 填入表单开着的时候不要整页重绘：轮询每 5 秒来一次，重绘会把正在输入的岗位名冲掉。
-     用「有没有卡开着 fill」来判，表单关掉就自动恢复重绘（不需要额外开关变量）。 */
-  function fillOpen() { return (DATA || []).some((c) => c && c.fill); }
+  let collaboration = null;
+  let collaborationReady = false;
+  const receiveButton = document.getElementById('hub-test-delivery');
+  const receiveOutput = document.getElementById('hub-test-delivery-result');
+  async function loadCollaboration() {
+    if (collaborationReady) return;
+    const response = await fetch(ORIGIN + '/api/dsh-domain-bridge/hub/view/space.json', { cache: 'no-store' }).catch(() => null);
+    if (!response || !response.ok) return;
+    const envelope = await response.json().catch(() => null);
+    collaboration = envelope?.collaboration || null;
+    collaborationReady = true;
+    const events = Array.isArray(collaboration?.events) ? collaboration.events : [];
+    const block = document.getElementById('hub-collaboration');
+    block.hidden = events.length === 0;
+    document.getElementById('hub-collaboration-events').replaceChildren(...events.map((event) => {
+      const item = document.createElement('li');
+      item.textContent = String(event);
+      return item;
+    }));
+    receiveButton.hidden = !collaboration?.pending;
+  }
 
+  receiveButton.addEventListener('click', async (event) => {
+    const action = event.currentTarget;
+    const result = receiveOutput;
+    const host = window.__dshPostDeskHost;
+    const pending = collaboration?.pending;
+    const actor = currentHostSession();
+    if (!pending || typeof host?.execPrompt !== 'function' || actor !== pending.sessionId) {
+      result.textContent = '请在收到任务的 DSH 测试会话里打开体系快捷菜单。';
+      return;
+    }
+    if (!STATE?.posts?.some((post) => post.postId === pending.postId && post.sessionId === actor && post.state === 'staffed')) {
+      result.textContent = '岗位现任已变，请刷新后核对。';
+      return;
+    }
+    action.disabled = true;
+    try {
+      const ack = await host.execPrompt(actor, pending.prompt);
+      result.textContent = ack?.ok ? '宿主已受理，等当前 DSH 会话回复。' : (ack?.text || '宿主未返回回执。');
+      if (!ack?.ok) action.disabled = false;
+    } catch (error) {
+      result.textContent = '宿主未能返回回执，请在该会话核对。';
+    }
+  });
+  let sidMap = new Map();          // 短号 → 节点 id（只认这个，猜不到就不联）
   /* ---------- 主题（全局 · 三态） ----------
      2026-11-05 用户要求：明/暗两档之外再加「跟随系统」，且三档各有图标。
      两本账分开：
@@ -1924,6 +2094,13 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
   });
 
   function frameUrl(view) {
+    return frameUrlFor(view);
+  }
+  /**
+   * 这一层的地址。**不再带 focus**（2026-11-25 缺陷④）：跨视图映射取消后，
+   * 文件图与拓扑图各自独立，任何一层都不该被"某个实体的映射"收窄。
+   */
+  function frameUrlFor(view) {
     const t = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     return `${VIEW[view]}?embed=1&panels=none&theme=${t}`;
   }
@@ -2061,7 +2238,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       /* 监听要在改 src 之前挂上，否则可能漏掉 load（快文档） */
       f.addEventListener('load', onLoad, { once: true });
       frameSeq += 1;
-      f.src = frameUrl(view) + '&_r=' + frameSeq;
+      f.src = frameUrlFor(view) + '&_r=' + frameSeq;
       /* 兜底：连 load 都没来（网络死 / 协议不支持，例如本地没有 dsh-app:// 的服务端）。
          冷启动没有旧层可看，不能让人干等 9 秒 ⇒ 3 秒就露；有旧层时等 9 秒是免费的。
          无论哪种，都把"为什么"记进 spaceMode，别让状态无从解释。 */
@@ -2117,6 +2294,21 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
   }
   /** 兼容旧名字：以前 setFrameSrc 直接换 src，现在走就绪后再露。 */
   function setFrameSrc(view) { void setView(view); }
+  /**
+   * 切视图 +（网络视图）按实体定位。给拓扑子页的「在网络视图查看」用。
+   * 关键：**不要**用 `loadFrame` 之外的任何方式改 iframe 地址——直接设 location
+   * 会绕过 embed/panels/theme 这一层外壳参数，右栏就会塞进一张带自己页头的完整子页。
+   * 已就绪且已在放：不再重载，直接调子页 `__space`（同源时可用；跨源时退化为只切不定位）。
+   */
+  /**
+   * 切视图（**2026-11-25 缺陷④后只剩这一件事**：切右栏显示哪一层）。
+   * 以前还带 `focus` 参数，用于"从拓扑跳到文件图并按该实体收缩"——那是跨视图映射，
+   * 已按要求取消：两图各自独立，文件图不会跟着拓扑的选中走，也不会收窄到某个实体的映射。
+   * 保留第二参数只是为了兼容旧调用点，**不再使用**（传了也忽略）。
+   */
+  async function gotoView(view) {
+    return setView(view);
+  }
   function currentView() {
     if (viewNow) return viewNow;
     const f = document.getElementById('spaceFrame');
@@ -2172,6 +2364,23 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
    *   conflict  绑定的结论与目录名不一致（真差异，要人看一眼）——阶段 3 删兜底前必须清零
    *   none      老插件 / 读不到 / 解析不出项目（整块隐藏，不占位）
    */
+  // Workspace management and the selected session have separate identities.
+  function paintWriteMode(){
+    const el = document.getElementById('writeMode');
+    if (!el) return;
+    if (!bridgeAlive()) {
+      el.dataset.k = 'manual';
+      el.textContent = '岗位管理请从 DSH 侧栏打开';
+      return;
+    }
+    const actor = currentHostSession();
+    el.dataset.k = 'session';
+    el.textContent = '岗位管理 · 宿主用户';
+    const session = actor ? (actor.length > 14 ? actor.slice(0, 14) + '…' : actor) : '未选会话';
+    el.setAttribute('data-tip',
+      `开岗等管理操作使用宿主用户权限。本人认领等操作使用当前会话（${session}）。`);
+  }
+
   function paintIdentityBadge(st){
     const el = document.getElementById('idBadge');
     const txt = document.getElementById('idBadgeText');
@@ -2286,9 +2495,18 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         const sid = row.sessionId ? String(row.sessionId) : '';
         const name = row.name || row.domain || fallbackName || key.split(':').slice(1).join(':');
         const slot = so('岗位', name, key, liveOf(sid, row));
+        const external = Array.isArray(collaboration?.sessions)
+          ? collaboration.sessions.find((item) => item?.sessionId === sid && item?.postId === row.postId)
+          : null;
+        if (external?.label) slot.externalHost = String(external.label);
+        else if (row.host === 'codex') slot.externalHost = 'Codex';
         slot.layer = row.layer || 'domain';
         if (row.postId) slot.postId = row.postId;
         if (row.revision != null) slot.revision = row.revision;
+        if (external && Array.isArray(collaboration?.receipts)) {
+          slot.collaborationReceipts = collaboration.receipts.filter((receipt) => receipt?.targetPost === slot.postId &&
+            receipt.targetSession === sid && receipt.targetRevision === row.revision);
+        }
         if (row.pendingHandoff) slot.pendingHandoff = row.pendingHandoff;
         if (!sid) {
           /* 空岗：账本里有这个岗位、只是没人担任。不能因为没有会话就不画 ——
@@ -2312,7 +2530,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
 
       /* ① 主来源：st.posts[]（**真值岗位表**）。每行都带 project + layer，归卡不靠猜、
          也不靠「谁是主会话」这种位置假设。空岗 / 交接窗口 / 墓碑全在这一份里。 */
-      const postsOfProject = (st.posts || []).filter((row) => row && row.project === p.name);
+      const postsOfProject = (st.posts || []).filter((row) => row && String(row.project).toLowerCase() === p.name.toLowerCase());
       const slotByKey = new Map();
       for (const row of postsOfProject) {
         const key = String(row.key || '');
@@ -2352,19 +2570,13 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       const caller = domains.find((d) => d.sessionId && d.state === 'on')
         || domains.find((d) => d.sessionId) || null;
 
-      /* ⑥ 卡头主会话（2026-11-11 恢复，收回上一轮"把主会话删掉"的做法）：
-            一张卡只有**一个**主会话 —— 体系卡取 `layer='system'`（体系主），
-            项目卡取 `layer='project'`（项目主）。**必须真有人担任**才占卡头；
-            空着的主岗留在岗位区当普通空岗（可以认领），不硬造一个空头。
-            `projMain`（第二个主槽）**不恢复**：那才是用户否掉的错。
-            体系卡里那个 `main`（体系自己的项目主）不是卡头主会话，
-            留在岗位区并标一层「项目主」小标签 —— 不丢身份，也不抢卡头。 */
+      // Use the same header slot for both states of the recorded main post.
       const mainLayer = p.isSystem ? 'system' : 'project';
-      const mainSlot = domains.find((d) => d.layer === mainLayer && d.sessionId) || null;
+      const mainSlot = domains.find((d) => d.layer === mainLayer) || null;
       if (mainSlot) {
         mainSlot.main = true;
         mainSlot.kind = kinds;        /* 卡头显示【体系】/【项目】，不是【岗位】 */
-        mainSlot.name = p.name;       /* 显示卡名，不是岗位名（岗位名在 data-domain 里） */
+        if (mainSlot.name === 'main' || mainSlot.name === 'system') mainSlot.name = p.name;
       }
       for (const d of domains) {
         if (d.main) continue;
@@ -2397,18 +2609,12 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         isSystem: Boolean(p.isSystem),
         /* 卡头槽（**唯一**）。null ⇒ 卡头退回纯标题行（见 cardHtml）；不存在 projMain。 */
         main: mainSlot,
-        /* callerSid ＝ 这张卡的主会话 id。**2026-11-12 起它不再当操作人**：
-           开岗 / 终结空岗 / 建会话认领 / 认领四个动作已经改为「人」直接执行
-           （见 invokeCommand 的 actor:'human'），它只剩一个用途 —— 渲染 `data-sid`
-           这个历史属性（老客户端 / 别的分支可能还在读）。别再拿它当"谁在操作"。 */
-        callerSid: caller ? caller.sessionId : '',
         domains, tombs: tomb, unmoored,
         /* 未接入项目：连 PROJECT.md 都还没登记，给它"建岗位"没有意义 —— 卡里不画岗位槽区（见 cardHtml） */
         unregistered: p.adoption === 'unregistered',
-        joinHint: `/register ${p.name}:<岗位名>`,
         /* J6：/adopt 从未注册过 ⇒ 数据也不再生成（按钮已摘掉，改指 /register）。 */
         adopt: null,
-        retired: [], records, open: Boolean(p.isSystem), tombOpen: false, fill: null, detailOpen: false, receipts: [],
+        retired: [], records, open: Boolean(p.isSystem), tombOpen: false, detailOpen: false,
       };
     });
 
@@ -2475,12 +2681,9 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     for (const c of cards) {
       const old = prev.get(c.id);
       if (old) {
-        c.open = old.open; c.detailOpen = old.detailOpen; c.receipts = old.receipts || [];
+        c.open = old.open; c.detailOpen = old.detailOpen;
         /* 槽模型里的交互态要跨轮询保留：墓碑折叠 / 退役内联确认 / 填入表单 */
         c.tombOpen = Boolean(old.tombOpen);
-        c._confirmSid = old._confirmSid || null;
-        c.fill = old.fill || null;
-        c.claim = old.claim || null;
       }
     }
     return cards;
@@ -2504,7 +2707,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
   /* 左栏重绘指纹：只取「**来自服务端、且会改变画面**」的字段。
      刻意排除三类：
        ① generatedAt / usage / reads 等每轮都变的统计 —— 只影响顶部状态行（已单独更新）；
-       ② open / detailOpen / tombOpen / fill / claim / _confirmSid / receipts 等**本地 UI 状态** ——
+       ② open / detailOpen / tombOpen 等**本地 UI 状态** ——
           它们由 refreshCard 就地改好、轮询时又是从 prev 拷回来的，不算「数据变了」；
           若把它们算进指纹，用户展开一张卡就会让下一次轮询整栏重建（重建会丢 hover、重置滚动），
           等于把省下来的开销又花回去；
@@ -2517,7 +2720,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     try {
       return DATA.map((c) => [
         c.id, c.kind, c.unregistered ? 1 : 0,
-        (c.domains || []).map((d) => [d.sid, d.domain, d.state, d.last, d.unread, d.vacant ? 1 : 0,
+        (c.domains || []).map((d) => [d.sid, d.domain, d.state, d.last, d.unread, d.vacant ? 1 : 0, d.postId, d.revision, d.externalHost || '',
           (d.extraDomains || []).join('+')].join('~')).join('|'),
         (c.unmoored || []).map((u) => u.sid || u.name || '').join('~'),
         (c.tombs || []).map((t) => t.sid || t.name || '').join('~'),
@@ -2534,6 +2737,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
       if (!j || j.ok !== true) throw new Error('state.ok != true');
+      await loadCollaboration();
       STATE = j; lastOk = Date.now();
       const src = document.getElementById('srcState');
       if (src) {
@@ -2543,6 +2747,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
         src.textContent = 'state ' + (isNaN(d) ? '—' : p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds())) + '（本地） · 插件 ' + String(j.plugin || '—').slice(0, 18);
       }
       paintIdentityBadge(j);
+      paintWriteMode();
       DATA = mapState(j);
       /* 数据没变就不重建左栏 DOM（2026-11-04 第六修：用户反馈「GUI 很重」）。
          实测左栏 727 个节点 / 38KB innerHTML，全量重建一次约 6.8ms（其中 0.9ms 是解析、
@@ -2553,7 +2758,7 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
       const fp = stateFingerprint(DATA);
       if (fp !== lastDataFp) {
         lastDataFp = fp;
-        if (!fillOpen()) paintAll();     /* 填入表单开着时不重绘（否则会冲掉正在输入的岗位名） */
+        paintAll();
       }
       rebuildSidMap();
       markSelected();
@@ -2570,276 +2775,568 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     } finally { loading = false; }
   }
 
-  /* ---------- 动作：能呼出才算成功 ----------
-     hub 在 iframe 里，不直接调宿主：向父窗口发一条固定协议，由 client.js 校验来源后用同一套
-     面板（换届面板 / 命令菜单）打开。
-     ⚠️ 旧行为是「postMessage 没抛错 = 成功」——而客户端在 sessionId 为空时是静默 return 的，
-        于是界面回「已呼出」而实际什么都没发生（三处假成功）。现在三层把关：
-          ① 本地先判这条动作到底有没有可呼出的面板（命令白名单 + 会话 id + 父窗）；
-          ② 发出去后等客户端 ack，按真实结果把回执定稿；
-          ③ 等不到 ack 就如实说「没收到回执」，绝不再回假成功。 */
-  const HUB_MSG_SOURCE = 'dsh-domain-bridge-hub';
-  const CLIENT_MSG_SOURCE = 'dsh-domain-bridge-client';
-  /* 客户端真的有 UI 可开的那几条（与 client.js 的 HUB_INVOKE 对齐）。
-     不在这个集合里的（例如 /adopt）点了没有面板，必须如实报失败。 */
-  // T12：暂停能力已下线 ⇒ /pause /resume /pause-all 从可呼出集合移除（点了会如实报「没有面板」）。
-  const HUB_UI = new Set(['/handoff', '/retire', '/register', '/post', '/newpost', '/unpost']);
-  let reqSeq = 0;
-  const pendingReq = new Map();     // reqId -> { cardId, cmd, key, timer }
+  function bridgeAlive() {
+    return typeof window.__dshPostDeskHost?.openPostAction === 'function';
+  }
+  function currentHostSession() {
+    return String(window.__dshPostDeskHost?.currentSession?.() || '');
+  }
+  const detailDialog = document.getElementById('post-details');
+  const detailStatus = document.getElementById('post-details-status');
+  const detailSections = document.getElementById('post-details-sections');
+  let detailRequest = null;
+  /* 详情弹窗的本地状态：读到的四段（各带读版本）、哪一段正在编辑、草稿与操作号。
+     操作号在**打开编辑器的一刻**定下来：保存失败后重试沿用同一个号（写入点据此只落盘一次）。 */
+  let detailOpen = null;      // {postId, revision, sections, info}
+  let detailEditing = null;   // {key, draft, opId, message, saving}
+  const detailInfo = document.getElementById('post-details-info');
+  const detailBody = document.getElementById('post-details-body');
+  function newEditOpId() {
+    return 'ui-owner-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+  function clearPostDetails() {
+    detailRequest?.abort();
+    detailRequest = null;
+    detailOpen = null;
+    detailEditing = null;
+    hideTip();
+    detailStatus.textContent = '';
+    detailSections.replaceChildren();
+    if (detailInfo) detailInfo.replaceChildren();
+  }
+  detailDialog.addEventListener('cancel', clearPostDetails);
+  detailDialog.addEventListener('close', () => { if (!detailDialog.open) clearPostDetails(); });
 
-  function newReqId() { reqSeq += 1; return 'hq' + Date.now().toString(36) + reqSeq; }
-
-  /**
-   * 发一条呼出请求。返回 {ok:true, reqId, name} 或 {ok:false, reason}。
-   * `opts.input` 非空 ⇒ 客户端**直接执行** `/cmd <input>`（用于「直接认领」岗位名），不弹菜单。
-   *
-   * `opts.actor === 'human'`（2026-11-12 用户口径）⇒ 这条动作是**用户本人在操作**，
-   * 不借任何会话的身份：允许 sessionId 为空，并把 `actor:'human'` 一起发给客户端。
-   * 为什么必须这么改：以前四个「对体系」的动作拿卡片的 `callerSid` 当代操作人，
-   * 于是**空体系（一条在岗会话都没有）界面上四个按钮全部点不动**。
-   *
-   * ⚠️ 本文件有**四份副本**（仓库 `plugins/dsh-domain-bridge/space/`、`D:\xiangmu\space\`、
-   * `%USERPROFILE%\.dsh\dsh-domain-bridge\space\`、隔离实例 `bridge-home\space\`），
-   * `dsh-lab sync` **不镜像** `space/`。改了这一段，四份都要同步，否则界面上会出现两套行为。
-   */
-  function invokeCommand(cmd, key, sessionId, opts) {
-    const o = opts || {};
-    const human = o.actor === 'human';
-    const name = String(cmd || '').split(/\s+/)[0];
-    if (!name || name.charAt(0) !== '/') return { ok: false, reason: '这不是一条斜杠命令' };
-    if (!HUB_UI.has(name)) return { ok: false, reason: '「' + name + '」没有可呼出的面板' };
-    if (!window.parent || window.parent === window) return { ok: false, reason: '单独打开 hub 时没有宿主窗口可以呼出面板' };
-    if (!sessionId && !human) return { ok: false, reason: '缺少目标会话（这条动作必须指定一个会话）' };
-    const reqId = newReqId();
-    try {
-      window.parent.postMessage({
-        source: HUB_MSG_SOURCE,
-        type: 'invoke-command',
-        cmd: name,
-        key: String(key || ''),
-        sessionId: String(sessionId || ''),
-        reqId,
-        input: o.input ? String(o.input) : '',
-        /* 只在确实是「人」时才带这个字段：非人路径的消息形状**逐字不变**（老客户端不用改）。 */
-        ...(human ? { actor: 'human' } : {}),
-      }, '*');
-    } catch (e) {
-      return { ok: false, reason: '发不出去：' + ((e && e.message) || String(e)) };
-    }
-    return { ok: true, reqId, name };
+  function detailUnavailable(result) {
+    detailStatus.textContent = result?.code === 'HOST_OWNER_REQUIRED'
+      ? '请通过已登录的 DSH 宿主打开体系总览。'
+      : result?.code === 'POST_CHANGED' ? '岗位状态已更新，请刷新总览后重新打开。' : '岗位详情暂不可用，请稍后重试。';
   }
 
-  /* 客户端 ack：{source:'dsh-domain-bridge-client', type:'invoke-result', reqId, ok, text} */
-  window.addEventListener('message', (ev) => {
-    const d = ev && ev.data;
-    if (!d || d.source !== CLIENT_MSG_SOURCE) return;
-    /* 只认父窗口（客户端就挂在父文档里）；没有父窗时不放行任何来源冒充 */
-    if (!window.parent || window.parent === window || ev.source !== window.parent) return;
-    /* v1.1：认领面板要的完整会话列表回来了 */
-    if (d.type === 'sessions-result') {
-      CLAIM_SESSIONS = Array.isArray(d.sessions) ? d.sessions : [];
-      const cardId = claimPending.get(String(d.reqId || ''));
-      if (cardId) {
-        claimPending.delete(String(d.reqId || ''));
-        const cc = DATA.find((x) => x.id === cardId);
-        if (cc) refreshCard(cc.id);
+  /** 只读详情：`GET /hub/post?postId=&revision=`。版本必须与页面读到的一致。 */
+  async function fetchPostDetail(postId, revision) {
+    const query = new URLSearchParams({ postId, revision: String(revision) });
+    const response = await fetch(`${POST_DETAILS_URL}?${query}`, { cache: 'no-store', credentials: 'same-origin' });
+    if (response.status === 401 || response.status === 403) return { code: 'HOST_OWNER_REQUIRED' };
+    try {
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async function showPostDetails(button) {
+    clearPostDetails();
+    const { hubDetail: postId, revision, label } = button.dataset;
+    document.getElementById('post-details-meta').textContent = label === postId ? postId : `${label} · ${postId}`;
+    detailStatus.textContent = '正在读取岗位详情…';
+    if (!detailDialog.open) detailDialog.showModal();
+    /* 每次打开都从正文顶部开始看（滚动容器换成了 .post-details-body，滚动位置要显式归零） */
+    if (detailBody) detailBody.scrollTop = 0;
+
+    const request = new AbortController();
+    detailRequest = request;
+    let result;
+    try {
+      const query = new URLSearchParams({ postId, revision });
+      const response = await fetch(`${POST_DETAILS_URL}?${query}`, {
+        cache: 'no-store', credentials: 'same-origin', signal: request.signal,
+      });
+      if (response.status === 401 || response.status === 403) result = { ok: false, code: 'HOST_OWNER_REQUIRED' };
+      else result = await response.json();
+    } catch {
+      result = null;
+    }
+    if (detailRequest !== request || !detailDialog.open) return;
+    if (result?.ok !== true || result.postId !== postId || result.revision !== Number(revision) || !Array.isArray(result.sections)) {
+      detailUnavailable(result);
+      return;
+    }
+    detailStatus.textContent = '';
+    detailOpen = { postId: result.postId, revision: result.revision, sections: result.sections, info: result.info || null };
+    renderDetailSections();
+  }
+
+  /* ── 详情里的「更多信息」（岗位台收敛进来的那部分）─────────────────
+     内容全部来自同一次 `GET /hub/post` 的 `info`：层/状态/现任/版本、材料位置与状态、
+     缺项原因、任职与交接留痕。这里只排版，不推断任何字段；缺失就如实显示"没有记录"。 */
+  const HANDOFF_REASON = {
+    claim: '认领上岗', handoff: '换任', release: '退出任职', terminate: '终结空岗',
+    'handoff-withdrawn': '撤回交接窗口',
+  };
+  function shortSession(id) {
+    const s = String(id || '');
+    return s.length > 16 ? s.slice(0, 16) + '…' : s;
+  }
+  function infoCard(title) {
+    const card = document.createElement('section');
+    card.className = 'post-detail-section pd-info';
+    const head = document.createElement('div');
+    head.className = 'post-detail-head';
+    const h = document.createElement('h4');
+    h.textContent = title;
+    head.append(h);
+    card.append(head);
+    return card;
+  }
+  function infoRows(card, rows) {
+    const list = document.createElement('dl');
+    list.className = 'pd-rows';
+    for (const [k, v] of rows) {
+      if (v === null || v === undefined || v === '') continue;
+      const dt = document.createElement('dt');
+      dt.textContent = k;
+      const dd = document.createElement('dd');
+      dd.textContent = String(v);
+      list.append(dt, dd);
+    }
+    if (!list.children.length) {
+      const p = document.createElement('p');
+      p.className = 'pd-note';
+      p.textContent = '没有记录。';
+      card.append(p);
+      return;
+    }
+    card.append(list);
+  }
+  function infoNote(card, text, cls) {
+    const p = document.createElement('p');
+    p.className = 'pd-note' + (cls ? ' ' + cls : '');
+    p.textContent = text;
+    card.append(p);
+  }
+  function renderDetailInfo() {
+    if (!detailInfo) return;
+    detailInfo.replaceChildren();
+    const info = detailOpen && detailOpen.info;
+    if (!info) return;
+    /* 1. 基本状态 */
+    const stateWord = info.state === 'staffed' ? '在岗' : '空缺';
+    const base = infoCard('岗位状态');
+    infoRows(base, [
+      ['层级', info.layerWord ? `${info.layerWord}（${info.layer || '—'}）` : null],
+      ['项目', info.project],
+      ['状态', stateWord],
+      ['现任会话', info.ownerSessionId ? shortSession(info.ownerSessionId) : '（空岗：没有现任）'],
+      ['版本', `rev ${info.revision}`],
+      ['本段任职起始', info.since ? new Date(info.since).toLocaleString() : null],
+      ['进行中的交接', info.pendingHandoff ? `→ ${shortSession(info.pendingHandoff.to)}（到 ${info.pendingHandoff.expiresAt || '未记'}）` : null],
+    ]);
+    detailInfo.append(base);
+
+    /* 2. 材料：三处来源 + 工作文件状态（缺文件要说明原因，而不是只说"暂无"） */
+    const files = info.files || {};
+    const work = files.work || {};
+    const mats = info.materials || {};
+    const material = infoCard('材料');
+    infoRows(material, [
+      ['职责（账本）', mats.duty],
+      ['项目共同目标', mats.projectGoal],
+      ['本岗长期目标', mats.longTerm],
+      ['短期任务', mats.shortTasks],
+      ['岗位工作文件', work.relPath || '（项目根未确认，定位不到）'],
+    ]);
+    if (work.status === 'missing') {
+      infoNote(material, work.canCreate
+        ? '岗位工作文件还没建立。这不是"暂无任务"：保存上面任意一段文件内容时，会按契约（文件头 + 两个章节）补建。'
+        : (work.why || '岗位工作文件还没建立，且项目根未确认 ⇒ 不猜路径、不建文件。'), 'pd-warn');
+    } else if (work.status === 'invalid') {
+      infoNote(material, work.why || '岗位工作文件读不动：先核对文件头再改。', 'pd-warn');
+    } else if (work.status === 'present') {
+      infoNote(material, '岗位工作文件已就位；保存只改目标章节，文件头与其它章节逐字不动。');
+    }
+    if (files.project && files.project.exists === false) {
+      infoNote(material, 'PROJECT.md 还没读到：项目共同目标这一段在页面上改不了（先确认项目根与文件位置）。', 'pd-warn');
+    }
+    detailInfo.append(material);
+
+    /* 3. 缺项（来自 B1 的唯一读取路径，人话在 message 里） */
+    const gaps = Array.isArray(info.gaps) ? info.gaps : [];
+    const gapCard = infoCard(`缺项（${gaps.length}）`);
+    if (!gaps.length) infoNote(gapCard, '没有缺项。');
+    else {
+      const ul = document.createElement('ul');
+      ul.className = 'pd-gaps';
+      for (const gap of gaps.slice(0, 12)) {
+        const li = document.createElement('li');
+        li.textContent = gap.message || gap.code || String(gap);
+        ul.append(li);
+      }
+      gapCard.append(ul);
+      if (gaps.length > 12) infoNote(gapCard, `另有 ${gaps.length - 12} 项未列出。`);
+    }
+    detailInfo.append(gapCard);
+
+    /* 4. 任职与交接留痕（账本 history：每次认领/换任/退出/终结都有一条） */
+    const hist = Array.isArray(info.history) ? info.history : [];
+    const histCard = infoCard(`任职与交接记录（${hist.length}）`);
+    if (!hist.length) infoNote(histCard, '这个岗位还没有任职记录。');
+    else {
+      const ol = document.createElement('ol');
+      ol.className = 'pd-history';
+      for (const step of hist) {
+        const li = document.createElement('li');
+        const when = step.at ? new Date(step.at).toLocaleString() : '时间未记';
+        const what = HANDOFF_REASON[step.reason] || step.reason || '变更';
+        const who = step.to ? `→ ${shortSession(step.to)}` : step.from ? `← ${shortSession(step.from)}` : '';
+        li.textContent = `${when} · ${what}${who ? ' ' + who : ''}${step.operationId ? `（操作号 ${step.operationId}）` : ''}`;
+        ol.append(li);
+      }
+      histCard.append(ol);
+    }
+    detailInfo.append(histCard);
+  }
+
+  /* ── 详情弹窗的按段编辑（2026-11-24）──────────────────────────────
+     保存走**同一个 `/hub/post` 的 POST**：服务端过 `/hub/manage` 同一把门，再把请求交给
+     `setDuty()` / `saveSegment()` —— 权限、版本、冲突、同号幂等全部沿用既有实现。
+     页面这边只负责：把“读到的版本”原样带回、冲突时保留草稿并换成新基线、保存后重读。 */
+
+  function renderDetailSections() {
+    hideTip();
+    detailSections.replaceChildren();
+    if (!detailOpen) return;
+    renderDetailInfo();
+    for (const section of detailOpen.sections) {
+      const card = document.createElement('section');
+      card.className = 'post-detail-section';
+      card.dataset.key = section.key;
+      const head = document.createElement('div');
+      head.className = 'post-detail-head';
+      const heading = document.createElement('h4');
+      heading.textContent = section.label;
+      head.append(heading);
+      const editing = Boolean(detailEditing && detailEditing.key === section.key);
+      if (section.editable === true && !editing) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'pd-edit';
+        edit.dataset.pdEdit = section.key;
+        edit.textContent = '编辑';
+        edit.title = `编辑「${section.label}」`;
+        head.append(edit);
+      }
+      card.append(head);
+      const body = document.createElement('p');
+      body.textContent = section.present === false
+        ? '未找到已填写的内容'
+        : section.empty === true ? '本节暂无内容' : String(section.text || '');
+      card.append(body);
+      if (section.truncated === true) {
+        const note = document.createElement('p');
+        note.className = 'pd-note';
+        note.textContent = '只显示前 4000 字（全文请在岗位台或文件里看）。';
+        card.append(note);
+      }
+      if (section.editable !== true && section.why && !editing) {
+        const note = document.createElement('p');
+        note.className = 'pd-note';
+        note.textContent = `暂不能在页面上改：${section.why}`;
+        card.append(note);
+      }
+      if (editing) card.append(editorHtml(section));
+      detailSections.append(card);
+    }
+  }
+
+  function editorHtml(section) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pd-editor';
+    const box = document.createElement('textarea');
+    box.rows = 5;
+    box.value = detailEditing.draft;
+    box.readOnly = detailEditing.saving || detailEditing.receiptPending === true;
+    box.dataset.pdText = section.key;
+    box.setAttribute('aria-label', `编辑「${section.label}」`);
+    box.addEventListener('input', () => { if (detailEditing) detailEditing.draft = box.value; });
+    const ops = document.createElement('div');
+    ops.className = 'pd-ops';
+    const msg = document.createElement('span');
+    msg.className = 'pd-msg';
+    msg.textContent = detailEditing.saving ? '保存中…' : (detailEditing.message || '');
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'pd-btn';
+    cancel.dataset.pdCancel = section.key;
+    cancel.textContent = '取消';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'pd-btn pd-primary';
+    save.dataset.pdSave = section.key;
+    save.textContent = detailEditing.saving ? '保存中…' : '保存';
+    if (detailEditing.saving) save.disabled = true;
+    ops.append(msg, cancel, save);
+    wrap.append(box, ops);
+    return wrap;
+  }
+
+  /** 保存一段。冲突 ⇒ 不关编辑器、保留草稿、把基线换成服务端给的当前版本。 */
+  async function saveDetailSection(key) {
+    if (!detailOpen || !detailEditing || detailEditing.key !== key || detailEditing.saving) return;
+    const opened = detailOpen;
+    const edit = detailEditing;
+    const section = detailOpen.sections.find((item) => item.key === key);
+    if (!section) return;
+    const next = detailEditing.draft;
+    if (next === String(section.text || '')) {
+      detailEditing = null;
+      renderDetailSections();
+      return;
+    }
+    if (next.trim() === '') {
+      detailEditing.message = '这一段是空的：请写一点内容再保存（清空请到岗位台显式办理）。';
+      renderDetailSections();
+      return;
+    }
+    const payload = {
+      postId: detailOpen.postId,
+      revision: detailOpen.revision,
+      key,
+      text: next,
+      operationId: detailEditing.opId,
+    };
+    if (key !== 'duty') {
+      /* 把“读到的版本”原样带回：文件或章节被别人改过时必须被拒，而不是按新内容悄悄覆盖。 */
+      payload.expectedFileSha = (section.base && section.base.fileSha256) || '';
+      payload.expectedSectionSha = (section.base && section.base.sectionSha256) || '';
+    }
+    detailEditing.saving = true;
+    detailEditing.message = '';
+    renderDetailSections();
+    let result = null;
+    try {
+      const response = await fetch(POST_DETAILS_URL, {
+        method: 'POST',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (response.status === 401 || response.status === 403) result = { code: 'HOST_OWNER_REQUIRED' };
+      else result = await response.json().catch(() => null);
+    } catch {
+      result = null;
+    }
+    if (!detailDialog.open || detailOpen !== opened || detailEditing !== edit) return;
+    detailEditing.saving = false;
+    if (typeof result?.ok !== 'boolean') {
+      detailEditing.receiptPending = true;
+      detailEditing.message = '尚未收到保存回执。草稿和操作号已保留，可再次点保存核对这次提交。';
+      renderDetailSections();
+      return;
+    }
+    detailEditing.receiptPending = false;
+    if (result.ok === true) {
+      toastMsg(result.replayed === true
+        ? '这次保存之前已经写过了（同一操作号），没有重复落盘。'
+        : `已保存「${section.label}」。`);
+      const nextRevision = Number.isSafeInteger(result.revision) ? result.revision : detailOpen.revision;
+      detailEditing = null;
+      await reloadDetail(nextRevision, null);
+      return;
+    }
+    if (result.code === 'HOST_OWNER_REQUIRED') {
+      detailEditing.message = '宿主没有确认这次保存的登录身份：请从 DSH 侧栏打开体系总览再试。';
+      renderDetailSections();
+      return;
+    }
+    if (result.code === 'VERSION_CONFLICT' || result.code === 'SECTION_CONFLICT') {
+      detailEditing.message = '文件已更新，你写的还在框里。核对上方最新内容后再保存。';
+      await reloadDetail(opened.revision, key);
+      return;
+    }
+    if (result.code === 'POST_CHANGED') {
+      const nextRevision = result.current && Number.isSafeInteger(result.current.revision) ? result.current.revision : null;
+      if (nextRevision === null) {
+        detailEditing.message = '岗位状态已更新：请关闭弹窗、刷新总览后重新打开。';
+        renderDetailSections();
+        return;
+      }
+      detailEditing.message = '岗位状态已更新：正在按新版本刷新，你写的内容还在框里。';
+      await reloadDetail(nextRevision, key);
+      return;
+    }
+    detailEditing.message = result.message || '保存失败，没有写入。';
+    renderDetailSections();
+  }
+
+  /** 保存后按新版本重读一次（“已保存”必须能在同一处读回来）；`keepKey` 保留正在编辑的那一段。 */
+  async function reloadDetail(revision, keepKey) {
+    if (!detailOpen) return;
+    const opened = detailOpen;
+    const edit = detailEditing;
+    const postId = detailOpen.postId;
+    const keep = keepKey && detailEditing && detailEditing.key === keepKey
+      ? { ...detailEditing, saving: false }
+      : null;
+    detailStatus.textContent = '正在读取岗位详情…';
+    const result = await fetchPostDetail(postId, revision);
+    if (!detailDialog.open || detailOpen !== opened || detailEditing !== edit) return;
+    if (result?.ok === true && Array.isArray(result.sections) && result.postId === postId) {
+      detailOpen = { postId: result.postId, revision: result.revision, sections: result.sections, info: result.info || (opened.info || null) };
+      detailStatus.textContent = '';
+      detailEditing = keep && result.sections.some((item) => item.key === keep.key) ? keep : null;
+      renderDetailSections();
+      return;
+    }
+    detailStatus.textContent = keep ? '读取最新内容失败，草稿已保留。' : '重新读取详情失败，请刷新总览。';
+    detailEditing = keep;
+    renderDetailSections();
+  }
+  document.addEventListener('click', (event) => {
+    /* 详情弹窗里的按段编辑：开编辑器 / 保存 / 取消。三个都在同一个委托里，
+       页面不新增任何全局函数，也不弹原生对话框（它会卡住宿主里的 iframe）。 */
+    const pdEdit = event.target.closest?.('[data-pd-edit]');
+    if (pdEdit && detailOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      const key = pdEdit.dataset.pdEdit;
+      const section = detailOpen.sections.find((item) => item.key === key);
+      if (!section) return;
+      detailEditing = { key, draft: String(section.text || ''), opId: newEditOpId(), message: '', saving: false };
+      renderDetailSections();
+      const box = detailSections.querySelector('textarea');
+      if (box) {
+        try {
+          box.focus();
+          box.setSelectionRange(box.value.length, box.value.length);
+        } catch {}
       }
       return;
     }
-    if (d.type !== 'invoke-result') return;
-    const reqId = String(d.reqId || '');
-    const pend = pendingReq.get(reqId);
-    if (!pend) return;
-    clearTimeout(pend.timer);
-    pendingReq.delete(reqId);
-    const c = DATA.find((x) => x.id === pend.cardId);
-    if (!c) return;
-    const ok = d.ok === true;
-    const text = String(d.text || '').trim();
-    patchReceipt(c, reqId, ok ? 'ok' : 'warn',
-      ok ? (text || ('已呼出 ' + pend.cmd + ' 面板')) : ('没成功：' + (text || '客户端没有给出原因')));
-    refreshCard(c.id);
-  });
-
-  /**
-   * 岗位键：**卡片所属项目 + 岗位短名**，总是写全「项目:岗位」。
-   *
-   * 为什么必须写全（2026-11-12）：这四个动作现在以「人」的身份执行，而人**没有会话**，
-   * 命令层推不出项目（它也不许替人猜）。带会话的老路径本来就认完整写法 ⇒ 两边都通。
-   */
-  function fullPostKey(c, domain) {
-    const d = String(domain || '').trim();
-    if (!d) return '';
-    if (d.indexOf(':') > 0) return d;
-    const p = String((c && c.name) || '').trim();
-    return p ? (p + ':' + d) : d;
-  }
-
-  /* 呼出 + 挂回执：成功等 ack 定稿，呼不出就如实失败（+ 复制命令方便手打） */
-  function dispatch(c, cmd, key, sessionId, opts) {
-    const name = String(cmd || '').split(/\s+/)[0] || '(空)';
-    const res = invokeCommand(cmd, key, sessionId, opts);
-    if (!res.ok) {
-      copyText(cmd).then((copied) => {
-        pushReceipt(c, 'warn', '没呼出：' + res.reason + (copied ? '（命令已复制，可手打）' : ''), cmd);
-        refreshCard(c.id);
+    const pdSave = event.target.closest?.('[data-pd-save]');
+    if (pdSave) {
+      event.preventDefault();
+      event.stopPropagation();
+      void saveDetailSection(pdSave.dataset.pdSave);
+      return;
+    }
+    const pdCancel = event.target.closest?.('[data-pd-cancel]');
+    if (pdCancel) {
+      event.preventDefault();
+      event.stopPropagation();
+      detailEditing = null;
+      renderDetailSections();
+      return;
+    }
+    const detail = event.target.closest?.('[data-hub-detail]');
+    if (detail) {
+      event.preventDefault();
+      event.stopPropagation();
+      void showPostDetails(detail);
+      return;
+    }
+    const incumbent = event.target.closest?.('[data-open-incumbent]');
+    if (incumbent) {
+      event.preventDefault();
+      event.stopPropagation();
+      const bridge = window.__dshPostDeskHost;
+      if (typeof bridge?.openSession !== 'function') {
+        toastMsg('请从 DSH 侧栏打开体系总览以进入现任会话。');
+        return;
+      }
+      void bridge.openSession(incumbent.dataset.openIncumbent).then((result) => {
+        if (!result?.ok) toastMsg(result?.text || '打开现任会话失败。');
       });
-      return false;
-    }
-    pushReceipt(c, 'ok', '已发送 ' + name + '…（等客户端回执）', cmd, res.reqId);
-    refreshCard(c.id);
-    const timer = setTimeout(() => {
-      if (!pendingReq.has(res.reqId)) return;
-      pendingReq.delete(res.reqId);
-      const cur = DATA.find((x) => x.id === c.id);
-      if (!cur) return;
-      patchReceipt(cur, res.reqId, 'warn', '已发送 ' + name + '，但 3 秒内没收到客户端回执（无法确认是否生效）');
-      refreshCard(cur.id);
-    }, 3000);
-    pendingReq.set(res.reqId, { cardId: c.id, cmd: name, key: key || '', timer });
-    return true;
-  }
-
-  function copyCommand(c, cmd) {
-    if (!cmd) { pushReceipt(c, 'ok', '只读：这里不执行动作', ''); refreshCard(c.id); return; }
-    copyText(cmd).then((ok) => { pushReceipt(c, ok ? 'ok' : 'warn', ok ? '只读：命令已复制，未执行' : '复制失败', cmd); refreshCard(c.id); });
-  }
-
-  /* ---- 填入 / 新岗位 的内联表单 ---- */
-  function openFill(c, domain, isNew, bearer) {
-    c.fill = { domain: String(domain || ''), isNew: Boolean(isNew), bearer: String(bearer || '') };
-    c.open = true;
-    refreshCard(c.id);
-    requestAnimationFrame(() => {
-      const box = document.querySelector('.card[data-id="' + c.id + '"] .fillform [data-fill-domain]');
-      if (box && typeof box.focus === 'function') { box.focus(); box.select(); }
-    });
-  }
-  function closeFill(c) {
-    c.fill = null; refreshCard(c.id);
-  }
-  function submitFill(c, el) {
-    const form = el && el.closest ? el.closest('.fillform') : null;
-    if (!form || !c.fill) return;
-    const domEl = form.querySelector('[data-fill-domain]');
-    const sidEl = form.querySelector('[data-fill-sid]');
-    const rawDomain = String((domEl && domEl.value) || '').trim();
-    /* 允许用户手打「项目:岗位」，这里只取岗位名段（岗位名本身不带冒号） */
-    const domain = rawDomain.replace(/^.*:/, '').trim();
-    if (!domain) { toastMsg('先填一个岗位名'); if (domEl) domEl.focus(); return; }
-    if (!/^[^\s:/\\.]+$/.test(domain)) { toastMsg('岗位名不能带空格或 : / \\'); if (domEl) domEl.focus(); return; }
-    const fullKey = fullPostKey(c, domain);
-    const isNew = Boolean(c.fill.isNew);
-    c.fill = null;
-    if (isNew) {
-      /* ＋新岗位：开空岗（/post）。**由人直接执行**（2026-11-12 用户口径）：
-         不再要求这张卡有一个窗口已开的主会话 —— 空体系正是它要用起来的地方。 */
-      dispatch(c, '/post', fullKey, '', { input: fullKey, actor: 'human' });
       return;
     }
-    const bearer = String((sidEl && sidEl.value) || '').trim();
-    if (!bearer) { toastMsg('没有可承载的会话：该能力尚未就绪'); return; }
-    /* D1（2026-11-09）：找会话认领是**代认领** —— 目标会话只当 `target=`。
-       2026-11-12：操作人改成「人」（不再借卡片主会话的身份）；目标会话仍是那个会话。 */
-    dispatch(c, '/register', fullKey, '', { input: 'domain ' + fullKey + ' target=' + bearer, actor: 'human' });
-  }
-
-  window.doAction = function (el) {
-    const cardEl = el && el.closest ? el.closest('.card') : null;
-    const c = cardEl ? DATA.find((x) => x.id === cardEl.dataset.id) : null;
-    if (!c) return;
-    const d = (el && el.dataset) || {};
-    const act = d.act || '';
-    const cmd = d.cmd || '';
-    const key = d.key || '';
-    const sid = d.sid || '';
-
-    /* ---- 纯 UI 状态，不碰宿主 ---- */
-    if (act === 'tombs-toggle') { c.tombOpen = !c.tombOpen; refreshCard(c.id); return; }
-    if (act === 'retire-confirm') { c._confirmSid = sid || null; refreshCard(c.id); return; }
-    if (act === 'retire-no') { c._confirmSid = null; refreshCard(c.id); return; }
-    if (act === 'retire-ok') {
-      c._confirmSid = null;
-      dispatch(c, '/retire', key, sid);
-      return;
-    }
-    if (act === 'fill-open') { openFill(c, d.domain || '', false, d.bearer || ''); return; }
-    if (act === 'new-domain') { openFill(c, '', true); return; }
-    if (act === 'fill-cancel') { closeFill(c); return; }
-    if (act === 'fill-submit') { submitFill(c, el); return; }
-    /* 认领二级面板（v1.1，2026-10-29）：单图标 → 二选一（现有会话 / 新建会话） */
-    if (act === 'claim-open') { openClaim(c, d.domain || ''); return; }
-    if (act === 'claim-mode') { if (c.claim) { c.claim.mode = d.mode || 'choose'; if (c.claim.mode === 'existing') requestClaimSessions(c); } refreshCard(c.id); return; }
-    if (act === 'claim-toggle-all') { if (c.claim) c.claim.showAll = !c.claim.showAll; refreshCard(c.id); return; }
-    if (act === 'claim-cancel') { c.claim = null; refreshCard(c.id); return; }
-    if (act === 'claim-do-existing') {
-      const fullKey = fullPostKey(c, d.domain || '');
-      /* D1（2026-11-09）：认领是**代认领**，目标会话只当 `target=`（离线会话也能接身份）。
-         2026-11-12（用户口径）：操作人换成「人」—— 不借卡片主会话，空体系也能点。 */
-      const form = el && el.closest ? el.closest('.claimform') : null;
-      const sel = form ? form.querySelector('[data-claim-sid]') : null;
-      const bearer = sel ? String(sel.value || '') : '';
-      if (!bearer) { toastMsg('先选一个会话'); return; }
-      if (heldSessionIds().has(bearer)) { toastMsg('这个会话已经认领了岗位，不能再认领'); return; }
-      c.claim = null;
-      dispatch(c, '/register', fullKey, '', { input: 'domain ' + fullKey + ' target=' + bearer, actor: 'human' });
-      return;
-    }
-    if (act === 'claim-do-new') {
-      const fullKey = fullPostKey(c, d.domain || '');
-      /* 2026-11-12：与 /post 同理 —— 由人直接执行，不再要求卡片上有主会话。 */
-      c.claim = null;
-      dispatch(c, '/newpost', fullKey, '', { input: fullKey, actor: 'human' });
-      return;
-    }
-    if (act === 'unpost') {
-      const fullKey = fullPostKey(c, d.domain || '');
-      /* 2026-11-12：终结空岗也是人的操作（写全「项目:岗位」——人没有 cwd，推不出项目）。
-         原语侧的保护照旧：体系主岗不可终结、有主岗位不可终结、跨项目拒绝。 */
-      dispatch(c, '/unpost', fullKey, '', { input: fullKey, actor: 'human' });
-      return;
-    }
-
-    /* ---- 呼出宿主面板 ---- */
-    if (cmd && cmd.charAt(0) === '/') { dispatch(c, cmd, key, sid); return; }
-    copyCommand(c, cmd);
-  };
+    const button = event.target.closest?.('[data-hub-action]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const { hubAction: action, post: postId, revision, project, label } = button.dataset;
+    const result = window.__dshPostDeskHost?.openPostAction?.({
+      action, postId, revision: revision ? Number(revision) : undefined, project, label,
+    }, button);
+    const status = document.getElementById('hub-action-result');
+    status.hidden = result?.ok === true;
+    status.textContent = result?.ok ? '' : result?.text || '请从 DSH 侧栏打开体系总览以使用岗位操作。';
+    if (!status.hidden) toastMsg(status.textContent);
+  }, true);
+  window.addEventListener('message', (event) => {
+    if (window.parent === window || event.source !== window.parent || event.origin !== location.origin ||
+        event.data?.source !== 'dsh-post-desk-host') return;
+    if (event.data.type === 'refresh-posts') void load();
+    if (event.data.type === 'session') paintWriteMode();
+  });
 
   /* ---------- 联动：左 → 右 ---------- */
   function frameWin() {
     /* 只认**当前正在显示**的那一层（交叉淡入期间就已经是新层了） */
     return frameWinOf(viewNow || currentView());
   }
-  let pendingSel = null;      // 右栏还没就绪时挂起的联动（加载完自动补，不用点第二次）
+  let pendingSel = null;      // 右栏还没就绪时挂起的联动（存的是**会话短号**，不是节点 id）
   let pendingTimer = 0;
+  /* 右栏回传的会话完整 id（拓扑节点带 props.sessionId）：左栏只知道 13 位短号，
+     靠它把"拓扑选中的是哪个会话"对回左栏的槽。 */
+  let selSid = '';
+  /* 这一次的选中是不是"左栏自己发起的"：是的话，右栏回传的 space-select 只做高亮，
+     不许动卡片的展开状态（否则左栏刚收起、回传立刻又展开 ⇒ 用户觉得"收不起来"）。 */
+  let selfSelecting = false;
+  /** 让右栏选中一个节点。认不得就不要硬塞：直接调 select() 遇到未知节点会**静默清选**，
+      左栏点了、右图反而空了，看着像"联动坏了"。 */
   function selectInFrame(nodeId) {
     const w = frameWin();
     if (!w) return false;
-    try { w.__space.select(nodeId); return true; } catch (e) { return false; }
+    try {
+      if (w.__space.byId && !w.__space.byId.has(nodeId)) return false;
+      w.__space.select(nodeId);
+      return true;
+    } catch (e) { return false; }
+  }
+  /**
+   * 按**会话短号**让右栏定位（2026-11-25，配合"候选不再带体系底图"）。
+   *
+   * 以前左栏有一条"短号 → 快照节点 id"的静态映射表（sidMap）。候选的 space.data.js
+   * 现在**不含体系视图**，拓扑的节点全部来自运行时 /state，那张表就与真实节点无关了。
+   * 所以改成**按 sid 现场找**：先问拓扑让不认得（selNodeBySid），不认得就不联。
+   * 这样换任/退役之后也不会拿着旧的短号去点一个不存在的节点。
+   */
+  function selectBySidInFrame(sid) {
+    if (!sid) return false;
+    const w = frameWin();
+    if (!w) return false;
+    try {
+      if (typeof w.__space.selNodeBySid === 'function') return Boolean(w.__space.selNodeBySid(sid));
+      /* 老版本拓扑没有这个入口：退回旧的短号→节点表 */
+      const nodeId = sidMap.get(sid);
+      if (!nodeId) return false;
+      w.__space.select(nodeId);
+      return true;
+    } catch (e) { return false; }
   }
   function flushPendingSel() {
     if (!pendingSel) return true;
     if (currentView() !== 'topology') { pendingSel = null; return true; }
-    if (!selectInFrame(pendingSel)) return false;
+    if (!selectBySidInFrame(pendingSel)) return false;
     pendingSel = null;
     clearInterval(pendingTimer);
     return true;
   }
   function selectBySid(sid) {
-    const nodeId = sid ? sidMap.get(sid) : null;
-    if (!nodeId) { toastMsg('右栏找不到这个会话（数据没同步到），不联'); return; }
+    if (!sid) return;
     if (currentView() !== 'topology') { toastMsg('当前右栏是文件三维图（按机制/文件组织）；切到体系拓扑图才能按会话定位'); return; }
-    selNodeId = nodeId;
+    /* 左栏高亮：按会话短号找自己的槽（拓扑那边的节点 id 现在由 /state 现场决定，
+       不再有"短号→快照节点"的静态表，所以这边只标自己的槽，不预判对端 id）。 */
+    selNodeId = sidMap.get(sid) || null;
     markSelected();
-    if (selectInFrame(nodeId)) { pendingSel = null; clearInterval(pendingTimer); return; }
-    // 右栏（iframe）还在加载：挂起，等它起来自己补上
-    pendingSel = nodeId;
+    /* 2026-11-25 修「主岗卡点开后再点收不起来」：
+       左栏自己发起的选中，右栏一定会回一条 space-select；那条消息以前会把"当前收起的卡"
+       自动展开（本意是右栏点名某个会话时把它的卡亮出来）。于是左栏点击把卡收起之后，
+       回传消息立刻又把它展开 —— 用户看到的就是"再点一下收不回去"。
+       这里记一个"这一次是我自己发起的"标记，回传时据此**不再改展开状态**：
+       展开/收起只听用户的点击，右栏回传只做高亮联动。 */
+    selfSelecting = true;
+    if (selectBySidInFrame(sid)) { pendingSel = null; clearInterval(pendingTimer); return; }
+    /* 右栏（iframe）还在加载 / 账本还没到位：挂起，等它起来自己补上。
+       注意 pendingSel 这里存的是**会话短号**，不再是节点 id。 */
+    pendingSel = sid;
     clearInterval(pendingTimer);
     let tries = 0;
     pendingTimer = setInterval(() => {
       if (flushPendingSel() || ++tries > 40) {
         clearInterval(pendingTimer);
-        if (pendingSel) { pendingSel = null; toastMsg('右栏一直没就绪：看一下右栏有没有报错'); }
+        if (pendingSel) { pendingSel = null; toastMsg('右栏暂时没有这个会话的节点（账本还没同步到）'); }
       }
     }, 150);
   }
@@ -2855,19 +3352,40 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     });
   })();
   function markSelected() {
+    /* 右栏回传的 id 是**拓扑自己的节点 id**，而 sidMap 里是"短号 → 快照节点 id"的旧映射：
+       候选不带体系底图之后，这两套 id 根本不会相等（拓扑节点形如 ledger-post:xxx）。
+       所以三种命中都算选中：
+         ① 槽映射出的节点 id === 选中 id；
+         ② 槽自己的短号 === 选中 id（老路径）；
+         ③ 槽的短号 === 右栏回传里带的 sessionId 的前缀（新路径，见 space-select 处理）。 */
+    const want = selNodeId ? String(selNodeId) : '';
+    const sidWant = selSid ? String(selSid) : '';
     document.querySelectorAll('.slot').forEach((el) => {
-      const sid = el.dataset.sid;
-      const id = sid ? sidMap.get(sid) : null;
-      el.classList.toggle('is-sel', Boolean(id && id === selNodeId));
+      const sid = el.dataset.sid || '';
+      const mapped = sid ? String(sidMap.get(sid) || '') : '';
+      const hit = Boolean(want) && (mapped === want || sid === want)
+        || (Boolean(sidWant) && Boolean(sid) && (sidWant === sid || sidWant.startsWith(sid)));
+      el.classList.toggle('is-sel', hit);
     });
   }
   // 右 → 左：子页面 select() 里 postMessage 回来
   window.addEventListener('message', (ev) => {
     const d = ev.data;
-    if (!d || d.type !== 'space-select') return;
+    if (!d) return;
+  /* 2026-11-25（Demo 前缺陷④）：**取消跨视图映射**。
+     子页以前会发 `space-goto`（"在网络视图查看"）让外层切视图并带 focus；
+     两图独立之后这条通道一并下线——外层不再接受任何子页发起的视图切换，
+     视图切换只听用户点分段按钮（主题切换仍照旧原地换色，不受影响）。 */
+    if (d.type !== 'space-select') return;
+    /* 左栏自己发起的选中：右栏回传只当"确认"，不改展开状态（见 selectBySid 的说明）。 */
+    const fromSelf = selfSelecting;
+    selfSelecting = false;
     selNodeId = d.id || null;
+    /* 右栏把"这个节点代表哪个会话"一并报回来（老版本拓扑没有这个字段 ⇒ 空串）。 */
+    selSid = d.sessionId ? String(d.sessionId) : '';
     markSelected();
     if (!selNodeId) return;
+    if (fromSelf) return;
     const el = document.querySelector('.slot.is-sel');
     if (el) {
       el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -2931,12 +3449,14 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
      不再直接 setTheme(theme)：那条老路只认明/暗两档，会把 auto 丢掉。 */
   applyThemePref(themePref, false);
   const view = q.get('view') === 'network' ? 'network' : 'topology';
-  void setView(view);
+  if (!sessionsView) void setView(view);
   syncSeg();
+  /* 进宿主帧就先握一次手：有宿主才能「把命令送进会话」，没有就只能人工直办（回执会如实写）。 */
   load().finally(schedulePoll);
   window.__hub = {
     get state() { return STATE; }, get data() { return DATA; },
     sel: () => selNodeId, selectBySid, reload: load, setView: (v) => setView(v),
+    gotoView: (v) => gotoView(v),
     view: currentView, errors: () => window.__errors, sidMap: () => sidMap,
     /* 自检/排障用：两层 iframe 的实时状态（可见性 / 就绪 / 遮罩 / 几何），切换过程可采样 */
     frameState: () => {
@@ -2990,6 +3510,32 @@ document.querySelector('[data-t="dark"]').parentElement.addEventListener('click'
     ledger: () => ({ counts: { ...LEDGER.counts }, paused: [...LEDGER.paused], rows: LEDGER.rows.map((r) => ({ ...r })) }),
     counts: () => statCounts(),
   };
+
+  /* ---------- 草稿层铺满整栏（2026-11-24 N3） ----------
+     草稿层是绝对定位的"垫底纸"，理论上正是 .pane-bd 客户区那么大。但它挂在内容层下面，
+     没法用百分比（内容层由自己的内容定高）也不宜用 top/bottom 钉边（同样随内容层塌）。
+     CSS 里按 --topbar-h 估了一版兜底高度，这里再用**实测**的栏客户区把它校正到位，
+     视口变化、顶栏换行、拖分隔条都跟着重算 —— 目标只有一个：纸 = 栏，不参与布局。 */
+  function fitDraft() {
+    for (const bd of document.querySelectorAll('.pane-bd')) {
+      const paper = bd.querySelector('.draft');
+      if (!paper) continue;
+      const cs = getComputedStyle(bd);
+      const padX = parseFloat(cs.paddingLeft) || 0;
+      const padY = parseFloat(cs.paddingTop) || 0;
+      /* 纸的定位点就在内容层左上（= 栏的内容盒），所以：
+         · 左/上不偏移，直接对齐内容盒；
+         · 宽向右补到栏宽，高直接取栏客户区高 —— 不用再拿 top 偏移去抵，避免"偏移被算进高度"的来回调。 */
+      paper.style.boxSizing = 'border-box';
+      paper.style.top = '0px';
+      paper.style.left = '0px';
+      paper.style.right = (-padX) + 'px';
+      paper.style.height = bd.clientHeight + 'px';
+    }
+  }
+  window.addEventListener('resize', fitDraft);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitDraft).catch(() => {});
+  fitDraft();
 
   /* ---------- 两栏等宽，可拖拽调整（双击复位） ---------- */
   (function splitter() {
