@@ -58,9 +58,75 @@ function textOf(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/**
+ * 命令输入分词（最小实现，2026-11-26）：
+ *   · 空白分隔；`"…"` / `'…'` 包住的部分不切分；
+ *   · 反斜杠转义**空白 / 引号 / 反斜杠**（例如 `\ ` 保住一个空格）。
+ *     注意：`\` **不吞普通字符** —— `D:\Program` 必须原样保留（Windows 路径），
+ *     不能像 POSIX shell 那样把反斜杠一律吃掉；
+ *   · 未闭合引号按字面处理：从开引号起到结尾整串作为一个 token（引号保留，不吞内容）；
+ *   · 空白/空串 ⇒ []；无引号无转义时与旧的 `trim().split(/\s+/)` 逐字相同。
+ */
 function words(rawInput) {
-  return String(rawInput || '').trim().split(/\s+/).filter(Boolean)
+  const text = String(rawInput ?? '')
+  const out = []
+  let buf = ''
+  let started = false
+  let quote = ''
+  let quoteStart = -1
+  let quotePrefix = ''
+  const escapable = (ch) => ch === '"' || ch === "'" || ch === '\\' || /\s/u.test(ch)
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === quote) {
+        quote = ''
+        quoteStart = -1
+        continue
+      }
+      if (ch === '\\' && i + 1 < text.length && escapable(text[i + 1])) {
+        buf += text[i + 1]
+        i += 1
+        continue
+      }
+      buf += ch
+      continue
+    }
+    if (ch === '\\' && i + 1 < text.length && escapable(text[i + 1])) {
+      buf += text[i + 1]
+      i += 1
+      started = true
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      quoteStart = i
+      quotePrefix = buf
+      started = true
+      continue
+    }
+    if (/\s/u.test(ch)) {
+      if (started) {
+        out.push(buf)
+        buf = ''
+        started = false
+      }
+      continue
+    }
+    buf += ch
+    started = true
+  }
+  if (quote) {
+    // 未闭合：按字面把剩余整串（含开引号）交出去，不静默吞掉。
+    buf = quotePrefix + text.slice(quoteStart)
+    started = true
+  }
+  if (started) out.push(buf)
+  return out
 }
+
+/** 这些开关的取值是**自由文本**，允许跨词：`--note 带 空格 的 职责` / `--note=一段 两段`。 */
+const FREE_TEXT_FLAGS = new Set(['note', 'reason', 'title'])
 
 /** Parse `key=value` / `--key value` pairs; returns { flags:Set, values:Map, keys:Map, rest:[] }. */
 function parseFlags(tokens) {
@@ -72,8 +138,36 @@ function parseFlags(tokens) {
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i]
     if (token.startsWith('--')) {
+      const eq = token.indexOf('=')
+      // `--key=value`：在第一个 `=` 处拆开；自由文本开关把后续非 `--` 词一并并入值。
+      if (eq > 2) {
+        const inlineName = token.slice(2, eq)
+        let inlineValue = token.slice(eq + 1)
+        if (FREE_TEXT_FLAGS.has(inlineName)) {
+          let next = i + 1
+          while (next < list.length && !list[next].startsWith('--')) {
+            inlineValue += (inlineValue === '' ? '' : ' ') + list[next]
+            next += 1
+          }
+          i = next - 1
+        }
+        keys.set(inlineName, inlineValue)
+        continue
+      }
       const name = token.slice(2)
       const next = list[i + 1]
+      // 自由文本开关：允许 `--note 带 空格 的 职责`（吃到下一个 `--` 开关为止）。
+      if (FREE_TEXT_FLAGS.has(name) && next !== undefined && !next.startsWith('--')) {
+        let value = next
+        let cursor = i + 2
+        while (cursor < list.length && !list[cursor].startsWith('--')) {
+          value += ' ' + list[cursor]
+          cursor += 1
+        }
+        keys.set(name, value)
+        i = cursor - 1
+        continue
+      }
       // `--to <会话>` 与 `--to=<会话>` 两种写法都接受：前者更自然，后者不会吞掉下一个位置参数。
       if (next !== undefined && !next.startsWith('--') && !looksLikePostRef(name)) {
         keys.set(name, next)

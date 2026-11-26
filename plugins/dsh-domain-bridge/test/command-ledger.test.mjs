@@ -521,6 +521,74 @@ await kase('L18', '`--operation-id` 幂等闸：同号重试（哪怕版本已�
   }
 })
 
+await kase('L19', '命令输入：`--note` 不带引号也能吃完整句（自由文本跨词），账本存全句', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l19', revision: 1 }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: 2 }) },
+  })
+  const { defs } = makeDefs(stateDir)
+  const duty = defs.find((d) => d.name === 'duty')
+  const out = await duty.handler(invFor(stateDir)('p:asr --note 带 空格 的 职责', 'session-l19'))
+  assert.equal(out.kind, 'success', `应成功（实际 ${textOf(out).slice(0, 140)}）`)
+  assert.equal(postOf(stateDir, 'p:asr').note, '带 空格 的 职责', 'note 必须存完整句子，不是第一个词')
+})
+
+await kase('L20', '命令输入：双引号包住的值去掉引号、保留内部空格', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l20', revision: 1 }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: 2 }) },
+  })
+  const { defs } = makeDefs(stateDir)
+  const duty = defs.find((d) => d.name === 'duty')
+  const out = await duty.handler(invFor(stateDir)('p:asr --note "带 空格 的 职责"', 'session-l20'))
+  assert.equal(out.kind, 'success', `应成功（实际 ${textOf(out).slice(0, 140)}）`)
+  assert.equal(postOf(stateDir, 'p:asr').note, '带 空格 的 职责', '引号只是分组，不许原样进值')
+})
+
+await kase('L21', '命令输入：`--note=一段 两段` 的 `--key=value` 形式也吃完整句', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l21', revision: 1 }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: 2 }) },
+  })
+  const { defs } = makeDefs(stateDir)
+  const duty = defs.find((d) => d.name === 'duty')
+  const out = await duty.handler(invFor(stateDir)('p:asr --note=一段 两段', 'session-l21'))
+  assert.equal(out.kind, 'success', `应成功（实际 ${textOf(out).slice(0, 140)}）`)
+  assert.equal(postOf(stateDir, 'p:asr').note, '一段 两段', '--key=value 要拆对键值，且自由文本继续跨词')
+})
+
+await kase('L22', '命令输入：未闭合引号按字面处理，剩余整串不丢', async () => {
+  const stateDir = caseDir()
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l22', revision: 1 }) },
+    'p:asr': { postId: 'p:asr', ...postShape({ ownerSessionId: 'session-holder', revision: 2 }) },
+  })
+  const { defs } = makeDefs(stateDir)
+  const duty = defs.find((d) => d.name === 'duty')
+  const out = await duty.handler(invFor(stateDir)('p:asr --note "未闭合 的 职责', 'session-l22'))
+  assert.equal(out.kind, 'success', `应成功（实际 ${textOf(out).slice(0, 140)}）`)
+  assert.equal(postOf(stateDir, 'p:asr').note, '"未闭合 的 职责', '未闭合引号按字面保留，剩余整串不许吞掉')
+})
+
+await kase('L23', '命令输入：`/project link --root "带 空格 的路径"` 记下完整路径（不被空格截断）', async () => {
+  const stateDir = caseDir()
+  const rootWithSpaces = path.join(ROOT, 'proj with spaces')
+  fs.mkdirSync(rootWithSpaces, { recursive: true })
+  seed(stateDir, {
+    'p:system': { postId: 'p:system', ...postShape({ name: 'system', layer: 'system', ownerSessionId: 'session-l23', revision: 1 }) },
+  })
+  const { defs } = makeDefs(stateDir)
+  const project = defs.find((d) => d.name === 'project')
+  const out = await project.handler(invFor(stateDir)(`link p --root "${rootWithSpaces}"`, 'session-l23'))
+  assert.equal(out.kind, 'success', `应成功（实际 ${textOf(out).slice(0, 200)}）`)
+  const flat = (value) => String(value).replace(/\\/g, '/').toLowerCase()
+  assert.ok(flat(textOf(out)).includes(flat(rootWithSpaces)),
+    `回执里的项目根必须是完整路径（实际 ${textOf(out).slice(0, 240)}）`)
+})
+
 console.log(`\n[command-ledger] 用例 ${passed + failed} 条，PASS ${passed} / FAIL ${failed}`)
 if (failed) {
   console.log('失败项：')
