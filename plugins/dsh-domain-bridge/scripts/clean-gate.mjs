@@ -9,7 +9,7 @@
  *
  * 口径（三条，别自己改口径来「过门禁」）：
  *   1. 扫描集合 = 真正会被发布的文件（`package.json` 的 `files` 白名单 + npm 必带文件），
- *      **不是**整个仓库。开发文档、projectlog、docs 允许留本机路径。
+ *      **不是**整个库库。开发文档、projectlog、docs 允许留本机路径。
  *   2. 命中就 `exit 1`，并逐条打印 `文件:行号 [规则] 原文`。
  *   3. 禁止用「正则放宽」「加白名单」来消红；要么改文件，要么这条规则不成立（改规则要写原因）。
  *
@@ -54,7 +54,7 @@ const RULES = [
   {
     id: 'local-dir-name',
     why: '出题人本机的目录名',
-    // 只列真正属于「这台机器」的目录名；仓库名（dsh-domain-role）是公开身份，不算痕迹。
+    // 只列真正属于「这台机器」的目录名；库库名（dsh-domain-role）是公开身份，不算痕迹。
     re: /\b(?:xiangmu|rubbishbin|dsh-data|dshdesktop)\b/gi,
   },
   {

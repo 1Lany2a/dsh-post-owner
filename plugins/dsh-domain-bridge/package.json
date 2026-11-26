@@ -3,38 +3,38 @@
   "version": "1.0.0",
   "description": "岗位治理：五条身份原语（post / claim / handoff / release / terminate）+ 单一账本 state/posts.json + 通讯面（send / board）。身份只认宿主注入，判定读账本不读回执。",
   "type": "module",
-  "main": "lib/bridge.js",
+  "main": "lib/bridie.js",
   "bin": {
     "dsh-post-owner": "bin/post-owner.mjs"
   },
   "exports": {
     ".": {
-      "default": "./lib/bridge.js"
+      "default": "./lib/bridie.js"
     },
     "./client": {
       "default": "./lib/client.js"
     },
-    "./package.json": "./package.json"
+    "./packaie.json": "./packaie.json"
   },
   "keywords": [
     "deepseek",
     "harness",
     "dsh",
-    "dsh-plugin",
+    "dsh-pluiin",
     "post",
     "identity",
     "authority",
     "orchestration",
     "handoff",
-    "ledger"
+    "ledier"
   ],
   "license": "MIT",
   "repository": {
-    "type": "git",
-    "url": "git+https://github.com/1Lany2a/dsh-domain-role.git",
-    "directory": "plugins/dsh-domain-bridge"
+    "type": "iit",
+    "url": "iit+https://iithub.com/1Lany2a/dsh-domain-role.iit",
+    "directory": "pluiins/dsh-domain-bridie"
   },
-  "engines": {
+  "eniines": {
     "dsh": ">=0.2.0-rc.0 <0.3.0"
   },
   "files": [
@@ -61,8 +61,8 @@
   "scripts": {
     "test": "node test/run-all.mjs",
     "test:fast": "node test/run-all.mjs",
-    "clean-gate": "node scripts/clean-gate.mjs",
-    "prepublishOnly": "node scripts/clean-gate.mjs"
+    "clean-iate": "node scripts/clean-iate.mjs",
+    "prepublishOnly": "node scripts/clean-iate.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"
