@@ -2,37 +2,85 @@
 
 ![DSH 岗位体系](docs/img/banner.webp)
 
-岗位保存持续的职责和工作记录，会话负责执行。认领、换任和退出更新当前任职，继任可以从原岗位继续工作。插件 `dsh-post-owner` 把这一套规则接入 DSH，并提供本机维护 CLI。
+适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
+面向：在 DSH 里安排、接手、交接工作的人
+核对：2026-11-26 p1
+
+**一句话：岗位保存持续的职责和工作记录，会话负责执行。** 换窗口、换模型、换人，岗位还在；下一任照着同一份记录继续。
+
+## 它解决什么
+
+- **换个会话，工作就断档。** 聊天记录混着背景、临时讨论和正式承诺。岗位把"要做什么、做到哪、产物在哪、谁来验收"放在固定位置。
+- **多项目并行，责任和权限靠猜。** 岗位账本统一回答当前负责人是谁；写操作按岗位和项目范围判权，不看调用方自称。
+- **材料分散，同一目标出现多个版本。** 项目共同目标只有一份 `PROJECT.md`，每个岗位的承诺与验收只有一份工作记录。
 
 ## 当前状态
 
-截至 2026-11-24，`feat/kernel-decouple` 工作树是 1.0.0 候选的接续基线。提交 `57b694a` 早于后端 1.0 和新版前端，接手时先用 `git status --short` 核对本地改动。11 月 18 日签收的联合候选包和取证记录见 [1.0 架构与验收基线](docs/1.0/README.md)。
-
-| 隔离实例 | 本轮只读核对 |
+| 项 | 值 |
 | --- | --- |
-| `9916` · `legacy` | 使用本轮独立测试账本，注册 10 条命令。已加载新版总览和客户端，DSH 联调用 `opendesign / deepseek-v4.1-flash`。 |
-| `9894` · `quickmenu` | 健康接口正常，注册 10 条命令，当前仍提供旧版总览。 |
+| 版本 | `dsh-post-owner` 1.0.0（**r2.1 候选**，未正式发布） |
+| 回归 | 66 套件 / 3139 用例 / 0 跳过 |
+| 发布门禁 | `clean-gate` 扫描 69 个发布面文件，零命中 |
+| 候选包 | `838E4BBB…`（514,863 B，70 条归档，无 test/state） |
+| 交付形态 | 插件包 + 6 件配套页面资产（单装包显示"待部署"提示页是设计） |
+| 还没做 | 日常桌面部署、真实模型回合、正式发布与生产回退 |
 
-日常 DSH 桌面已经通过项目主岗与执行岗完成双向 `followup`，指派、实际收件和同号重提已有回执。关闭期间入队的消息已在启动后唤醒原执行会话并完成回投。执行岗换任另行验收。9916 保留早期隔离证据。 [当前交接](docs/architecture-review/CODEX-DSH-FRONTEND-HANDOFF.md)
+> ⚠️ **日常 DSH 桌面当前装的不是这份代码**：profile 里 `dsh-post-owner` 指向 2026-11-25 的旧 tgz，
+> 不含任职标题功能。要验最新行为，请用候选包在独立 profile 里装。
 
-本轮源码回归 63 个套件、2840 项通过，0 跳过。发布门禁通过。
+## 一分钟上手
 
-## 已确定的资产
+```text
+/status          # 我在岗吗
+/claim 项目:岗位  # 接手一个空岗
+/context         # 读职责、项目目标、我的长期目标与短期任务
+```
 
-| 资产 | 入口 |
+带空格的参数要加引号：`/duty 项目:岗 --note "负责回归验证 与 发布材料"`。
+
+## 三层
+
+| 层 | `layer` | 岗位键 | 管什么 |
+| --- | --- | --- | --- |
+| 体系 | `system` | `<名>:system` | 管它下面所有项目与岗位 |
+| 项目 | `project` | `<项目>:main` | 管本项目内所有岗位 |
+| 岗位 | `domain` | `<项目>:pN` | 只能管它自己 |
+
+体系卡与项目卡平级；岗位按 `layer` 归卡。**一个会话最多占一个未终结岗位。**
+
+## 从这里进
+
+| 我要 | 去读 |
 | --- | --- |
-| 岗位内核 | [账本事务](plugins/dsh-domain-bridge/lib/core/posts.js)、[岗位原语](plugins/dsh-domain-bridge/lib/core/primitives.js)、[动作授权](plugins/dsh-domain-bridge/lib/core/authority.js)、[项目材料](plugins/dsh-domain-bridge/lib/core/project-facts.js) |
-| DSH 与本机维护 | [宿主插件](plugins/dsh-domain-bridge/lib/bridge.js)、[安装与命令](plugins/dsh-domain-bridge/README.md)、[CLI](plugins/dsh-domain-bridge/bin/post-owner.mjs) |
-| 页面与操作 | [宿主客户端](plugins/dsh-domain-bridge/lib/client.js)、[岗位台](plugins/dsh-domain-bridge/space/desk.html)、[总览与隔离部署资产](plugins/dsh-domain-bridge/space/README.md) |
-| 工作记录 | [岗位工作记录模板](framework/templates/岗位工作记录.template.md) |
-| 设计与验收 | [设计索引](docs/architecture-review/README.md)、[任务地图](docs/architecture-review/task-map.html)、[实现图](docs/architecture-review/implementation-architecture.html)、[测试清单](docs/1.0/TEST-INVENTORY.md) |
+| 日常使用：接手、派活、换任、退出 | [用户指南](docs/USER-GUIDE.md) |
+| 安装、接口、权限、复验 | [开发者指南](docs/DEVELOPER-GUIDE.md) |
+| 命令、工具、错误码、架构债（维护者参考） | [插件 README](plugins/dsh-domain-bridge/README.md) |
+| 体系模型与架构分层 | [1.0 架构与验收基线](docs/1.0/README.md) |
+| 设计原则与设计索引 | [docs/architecture-review](docs/architecture-review/README.md) |
+| 测试覆盖 | [测试清单](docs/1.0/TEST-INVENTORY.md) |
+| 1.0 之前的设计（历史） | [归档 2026-11](docs/archive/2026-11/README.md) |
 
-日常使用见 [用户指南](docs/USER-GUIDE.md)；开发和隔离安装见 [开发者指南](docs/DEVELOPER-GUIDE.md)。
+## 代码在哪
+
+| 部分 | 位置 |
+| --- | --- |
+| 岗位内核（宿主无关） | `plugins/dsh-domain-bridge/lib/core/` |
+| DSH 适配（命令 / 工具 / 路由 / 投递） | `plugins/dsh-domain-bridge/lib/adapters/dsh/` |
+| 页面（总览 / 拓扑 / 文件图 / 岗位台） | `plugins/dsh-domain-bridge/space/` |
+| 本机维护 CLI | `plugins/dsh-domain-bridge/bin/post-owner.mjs` |
+| 运行期数据（账本、项目材料） | 状态目录，默认 `~/.dsh/dsh-domain-bridge/state/`，**不在仓库里** |
+
+命令面 10 条：`/desk` `/status` `/context` `/project` `/post` `/claim` `/duty` `/handoff` `/exit` `/terminate`。
+
+## 开发
 
 ```powershell
 Set-Location plugins/dsh-domain-bridge
-npm test
-npm run clean-gate
+npm test           # 66 套件 / 3139 用例
+npm run clean-gate # 发布面门禁
 ```
 
-原框架模板和工具位于 [framework](framework/)，0.8 版说明与变更史见 [旧版资料](docs/legacy/)。安全边界见 [安全策略](SECURITY.md)，项目采用 [MIT 许可](LICENSE)。
+`framework/` 是体系 0.8 时代的框架模板（角色模板、协作规范），**不是 1.0 的运行时**，
+只作为历史资产保留；0.8 的说明与变更史见 [旧版资料](docs/legacy/)。
+
+安全边界见 [SECURITY.md](SECURITY.md)，许可为 [MIT](LICENSE)。

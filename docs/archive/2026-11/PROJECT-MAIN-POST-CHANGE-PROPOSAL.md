@@ -27,7 +27,7 @@ flowchart LR
 
 ## 失败、重启和换任
 
-- `posts.json` 是归属和历任依据。当前事务先写账本，再追加活动，二者之间存在中断窗口。待核对视图须能从已核对位置与账本、历任对照补齐。活动尾部可用于尽快发现变化。 [账本提交](../../plugins/dsh-domain-bridge/lib/core/posts.js#L959)
+- `posts.json` 是归属和历任依据。当前事务先写账本，再追加活动，二者之间存在中断窗口。待核对视图须能从已核对位置与账本、历任对照补齐。活动尾部可用于尽快发现变化。 [账本提交](../../../plugins/dsh-domain-bridge/lib/core/posts.js#L959)
 - 项目主空缺、宿主未加载、投递失败或运行证据不足时，保留待核对批次。主会话启动、恢复或换任后补查。投递结果未明时先对照批次和宿主回执，避免反复发同一条提醒。
 - `followup` 的实际等待受宿主和队列影响。第一轮取证记录提交、入队、进入协调回合、核对完成四个时间点。长回合中必须立即协调的场景，在实测之后决定是否开放明确的插话操作。
 - 项目主只读取有权核对的项目与任务。普通岗位收到的是与本岗相关的协调请求。用户可以在岗位台查看待核对变化和处理结果。
@@ -54,6 +54,6 @@ DSH 后续可做一次定点核实。
 
 ## 隔离样本里的事件流和告示板
 
-`qidongchengxu:p9` 在 11 月 17 日 22:48:30 从修订 3 换到 4，22:59:17 又从 4 换到 5。活动日志第 177、184 行记录两次成功换任，附近还有投递和命令回执。宿主另有回合开始、入队、消费、回合结束等事件，用于核对消息进了哪一轮。 [岗位活动记录](../../../../dsh/Generated/2026-11-16/iso-b3/drill/bridge-home/state/ledger/2026-11-17.jsonl) · [宿主事件取证](../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E2-blocking-events.jsonl)
+`qidongchengxu:p9` 在 11 月 17 日 22:48:30 从修订 3 换到 4，22:59:17 又从 4 换到 5。活动日志第 177、184 行记录两次成功换任，附近还有投递和命令回执。宿主另有回合开始、入队、消费、回合结束等事件，用于核对消息进了哪一轮。 [岗位活动记录](../../../../../dsh/Generated/2026-11-16/iso-b3/drill/bridge-home/state/ledger/2026-11-17.jsonl) · [宿主事件取证](../../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E2-blocking-events.jsonl)
 
-同一样本的 `board.json` 生成于当天 18:59:23，里面的 p9 仍是修订 3、负责人 `session-814b3c95…`。从当前账本只读重建告示板后，该项为修订 5、负责人 `session-01177cef…`。两次视图都是 13 岗在岗。告示板的近期活动摘自当前读取的日文件，最多 20 条。项目主补查需要按实际范围读取历史或当前账本。 [原告示板](../../../../dsh/Generated/2026-11-16/iso-b3/drill/bridge-home/state/board.json) · [账本](../../../../dsh/Generated/2026-11-16/iso-b3/drill/bridge-home/state/posts.json) · [告示板生成](../../plugins/dsh-domain-bridge/lib/core/board.js#L182)
+同一样本的 `board.json` 生成于当天 18:59:23，里面的 p9 仍是修订 3、负责人 `session-814b3c95…`。从当前账本只读重建告示板后，该项为修订 5、负责人 `session-01177cef…`。两次视图都是 13 岗在岗。告示板的近期活动摘自当前读取的日文件，最多 20 条。项目主补查需要按实际范围读取历史或当前账本。 [原告示板](../../../../../dsh/Generated/2026-11-16/iso-b3/drill/bridge-home/state/board.json) · [账本](../../../../../dsh/Generated/2026-11-16/iso-b3/drill/bridge-home/state/posts.json) · [告示板生成](../../../plugins/dsh-domain-bridge/lib/core/board.js#L182)

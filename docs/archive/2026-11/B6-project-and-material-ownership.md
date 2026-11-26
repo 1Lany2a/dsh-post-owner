@@ -8,16 +8,16 @@ B1 已确定岗位文件放在项目根下，按完整 `postId` 定位。B6 要�
 
 | 现状证据（仓库 `57b694a`） | 要补的规则 |
 | --- | --- |
-| 岗位账本记录 `postId` 和 `project`。岗位事务已有独立的 ID。`/spawn` 可以接受显式会话目录，人工入口缺省时尝试从项目根取值。 | 岗位归属从账本读，会话目录按本次执行选取。换任或切换工作区时，岗位和材料归属继续沿用。 [岗位原语](../../plugins/dsh-domain-bridge/lib/core/primitives.js) · [会话目录选择](../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js) |
-| `resolveProjectFacts()` 能读取 `projects[].root` 与骨架信息，也接收显式路径、索引线索和 `cwd`。它可在账本缺失、材料发现有歧义时返回候选或标准路径。 | 复用已有解析工具，同时区分可展示的候选和经确认可用于岗位材料的路径。仅收到 `ok: true` 或一个文件路径，还须核对来源。 [项目资料解析](../../plugins/dsh-domain-bridge/lib/core/project-facts.js) |
-| `/initialize` 另有根选择顺序，再将根交给骨架解析。补全时调用 `rememberProjectFacts()` 保存 `root` 和 `skeleton`。当前清单含 `KNOWLEDGE.md`、知识目录、提案目录、`projectlog/` 和 `.gitignore` 条目。 | 核对根的选择是否一致。明确保留的材料和现有骨架消费者，调整默认清单时避免旧入口继续要求读取已移出的材料。 [初始化链路](../../plugins/dsh-domain-bridge/lib/adapters/dsh/bootstrap.js) · [材料归属调查 §3.2](../../../../dsh/Generated/2026-11-14/context-assembly/M1-ownership.md) |
+| 岗位账本记录 `postId` 和 `project`。岗位事务已有独立的 ID。`/spawn` 可以接受显式会话目录，人工入口缺省时尝试从项目根取值。 | 岗位归属从账本读，会话目录按本次执行选取。换任或切换工作区时，岗位和材料归属继续沿用。 [岗位原语](../../../plugins/dsh-domain-bridge/lib/core/primitives.js) · [会话目录选择](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js) |
+| `resolveProjectFacts()` 能读取 `projects[].root` 与骨架信息，也接收显式路径、索引线索和 `cwd`。它可在账本缺失、材料发现有歧义时返回候选或标准路径。 | 复用已有解析工具，同时区分可展示的候选和经确认可用于岗位材料的路径。仅收到 `ok: true` 或一个文件路径，还须核对来源。 [项目资料解析](../../../plugins/dsh-domain-bridge/lib/core/project-facts.js) |
+| `/initialize` 另有根选择顺序，再将根交给骨架解析。补全时调用 `rememberProjectFacts()` 保存 `root` 和 `skeleton`。当前清单含 `KNOWLEDGE.md`、知识目录、提案目录、`projectlog/` 和 `.gitignore` 条目。 | 核对根的选择是否一致。明确保留的材料和现有骨架消费者，调整默认清单时避免旧入口继续要求读取已移出的材料。 [初始化链路](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/bootstrap.js) · [材料归属调查 §3.2](../../../../../dsh/Generated/2026-11-14/context-assembly/M1-ownership.md) |
 
 `cwd` 随会话打开子目录、切换工作树而变化。项目材料用所属项目和相对路径引用，绝对根集中由既有项目记录解析。这样用同一项目记录就可以给换任、目录移动和材料读取提供共同依据。体系根按现有配置定位共享资料和模板，项目可以位于体系根之外。
 
 ### DSH 核实后的裁定
 
-- DSH 直接调用 `runInitialize({ check: true })`，同一项目的主目录和子目录分别命中了各自的 `PROJECT.md`。该样例未提供项目绑定和显式项目配置，走了 `cwd` 兜底。同期 `/state` 显示索引中的父目录。该实例仅验证检查结果，未执行补全。被查生产账本缺少 `projects` 和 `bindings`，需要支持已有项目补记确认位置。 [B6 核实报告 §一](../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md)
-- 旧会话工厂在未给 `task` 和 `brief` 的自动出卡路径中要求找到 `PROJECT.md`，旧卡仍从「当前状态」「下一步」摘取内容。知识库只是可选候选或展示引用，岗位 `progress/` 读取尚未实现。报告提出的骨架子目录和扁平文件名属于推导，正式契约沿用 B1 的项目根与完整 ID 编码。 [B6 核实报告 §二](../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md) · [B1 目录规则](B1-context-assembly.md)
+- DSH 直接调用 `runInitialize({ check: true })`，同一项目的主目录和子目录分别命中了各自的 `PROJECT.md`。该样例未提供项目绑定和显式项目配置，走了 `cwd` 兜底。同期 `/state` 显示索引中的父目录。该实例仅验证检查结果，未执行补全。被查生产账本缺少 `projects` 和 `bindings`，需要支持已有项目补记确认位置。 [B6 核实报告 §一](../../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md)
+- 旧会话工厂在未给 `task` 和 `brief` 的自动出卡路径中要求找到 `PROJECT.md`，旧卡仍从「当前状态」「下一步」摘取内容。知识库只是可选候选或展示引用，岗位 `progress/` 读取尚未实现。报告提出的骨架子目录和扁平文件名属于推导，正式契约沿用 B1 的项目根与完整 ID 编码。 [B6 核实报告 §二](../../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md) · [B1 目录规则](B1-context-assembly.md)
 
 ## 第一版方案
 
@@ -143,7 +143,7 @@ post-id: example:p7
 - 新项目的默认初始化、岗位开场和交接可在没有知识库、没有 `projectlog/` 的情况下完成。已有知识文件和 DSH skill 产物保留；明确引用旧文件时仍可按材料权限读取。
 - 只读发现无写入。完成确认后，B1 查询与 B5 任后装配使用同一套材料定位规则。最终的授权入口和历史兼容迁移纳入 B7。
 - 用一个已有项目完整验收纳管。初始账本允许缺少项目根，项目主从定向探查得出候选。先只确认并记根，检查已有文件未被覆盖。需要时再补模板，首次接手后才建立岗位文件。换工作树、换任或两者同时发生后，新任仍读取同一份记录。
-- 部署实例可能仍加载旧插件，须根据实际加载版本验收。DSH 只读调查覆盖了直接调用检查与现有依赖，正式补全、受控岗位读取和完整接续仍待实施。仓外知识库消费者未调查，现有文件及其明确引用保留。 [核实清单](B6-verification-checklist.md) · [核实报告](../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md)
+- 部署实例可能仍加载旧插件，须根据实际加载版本验收。DSH 只读调查覆盖了直接调用检查与现有依赖，正式补全、受控岗位读取和完整接续仍待实施。仓外知识库消费者未调查，现有文件及其明确引用保留。 [核实清单](B6-verification-checklist.md) · [核实报告](../../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md)
 
 ## 变更记录
 

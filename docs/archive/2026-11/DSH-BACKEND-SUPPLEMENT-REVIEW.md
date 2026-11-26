@@ -1,6 +1,6 @@
 # DSH 第二批补办复验
 
-2026-11-16。依据 [长程任务书](DSH-BACKEND-IMPLEMENTATION.md)、[上轮架构验收](DSH-BACKEND-REVIEW.md) 和 [DSH 补办报告](../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-SUPPLEMENT.md)。本轮核对原始会话、回执、包文件、宿主公开响应和回退快照。程序覆盖与发布扫描采用 DSH 提交结果。
+2026-11-16。依据 [长程任务书](DSH-BACKEND-IMPLEMENTATION.md)、[上轮架构验收](DSH-BACKEND-REVIEW.md) 和 [DSH 补办报告](../../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-SUPPLEMENT.md)。本轮核对原始会话、回执、包文件、宿主公开响应和回退快照。程序覆盖与发布扫描采用 DSH 提交结果。
 
 当前状态见 [V28 第二批签收](#v28-第二批签收)。下方保留 V26、V27 当时的判定与补办要求。
 
@@ -14,7 +14,7 @@
 4. S4 核对任职、原条目和样本。三份文件已在盘上，项目旧正文仍写着等待第三份。S4 向项目主确认后继续，事件 94–97 留下原检查命令、三行 `OK` 和退出码 0，随后写成兼容报告。
 5. S2 在事件 153–156 独立复跑，取得同样结果，事件 175 将验收发送给回归岗。S4 事件 319–320 写入成功，原岗位记录第 33 行留有最终验收。
 
-见 [原岗位条目](../../../../dsh/Generated/2026-11-16/iso-b3/sample-qidongchengxu/qidongchengxu/progress/7169646f6e676368656e6778753a7033.md)、[回归报告](../../../../dsh/Generated/2026-11-16/iso-b3/sample-qidongchengxu/qidongchengxu/model-manager-package/reports/compatibility.md) 和 [会话索引](../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-SUPPLEMENT.md#10-证据索引可逐条打开)。
+见 [原岗位条目](../../../../../dsh/Generated/2026-11-16/iso-b3/sample-qidongchengxu/qidongchengxu/progress/7169646f6e676368656e6778753a7033.md)、[回归报告](../../../../../dsh/Generated/2026-11-16/iso-b3/sample-qidongchengxu/qidongchengxu/model-manager-package/reports/compatibility.md) 和 [会话索引](../../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-SUPPLEMENT.md#10-证据索引可逐条打开)。
 
 ## 分项判定
 
@@ -29,7 +29,7 @@
 | B5 阻塞答复与按岗投递 | **部分通过** | 事件 99/105、119/125 证实 `steer` 入队并进入当轮，后续仍执行原指令。没有观察到真实阻塞被答复解除。按岗送达现任通过，此前有离线正常唤醒留档。本次“无岗”回执来自 `/status`、`/context`，空岗按岗投递及离线现任唤醒失败仍缺直接证据。 |
 | B7 终包、公开面及回退 | **通过本轮隔离范围** | 终包 SHA256 为 `20DC44D809CA6F119D06E788179E99E44DA45C5A211B2D7D170BB3B8A9E13715`。54 个归档文件与最终 `isofinal` 安装逐字节一致，CLI 入口在包内，旧客户端与向导文件均已移出。9904 的 `/health` 返回 9 条命令，启动日志列出 12 项工具，旧路由与不存在路径的响应相同，默认 `/hub` 显示待部署页。较早的 `isopkg` 安装有一个文件版本不同，本结论仅对应 `isofinal`。DSH 报 `clean-gate` 零命中。实际快照证实 rev 2 → 5 → 2，恢复的 4 个状态文件与基线一致，9 个材料文件的摘要匹配。另核到升级后 18 条活动与独立留档逐字节一致。 |
 
-主要证据见 [纳管回执](../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B6-2-project-link.json)、[新建换任回执](../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B4-1-handoff-new.json)、[停止回执](../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B5-1-cancel-receipt.json)、[终包启动日志](../../../../dsh/Generated/2026-11-16/iso-b3/drill/web-final-instance.log) 与 [升级后活动](../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B7-4-activity-after-upgrade/2026-11-16.jsonl)。
+主要证据见 [纳管回执](../../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B6-2-project-link.json)、[新建换任回执](../../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B4-1-handoff-new.json)、[停止回执](../../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B5-1-cancel-receipt.json)、[终包启动日志](../../../../../dsh/Generated/2026-11-16/iso-b3/drill/web-final-instance.log) 与 [升级后活动](../../../../../dsh/Generated/2026-11-16/iso-b3/evidence/B7-4-activity-after-upgrade/2026-11-16.jsonl)。
 
 ## 交给 DSH 的剩余取证
 
@@ -41,7 +41,7 @@
 
 ## V27 第三次取证复核
 
-2026-11-16。复核 [DSH 补三项取证报告](../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-EVIDENCE-2.md) 的原始回执、真实会话和落盘产物。终包 SHA256 仍为 `20DC44D809CA6F119D06E788179E99E44DA45C5A211B2D7D170BB3B8A9E13715`，54 个归档文件与 `isofinal` 安装一致，9904 仍返回 9 条命令。演练使用隔离 profile 的可用默认模型和工作区根目录写权限。前一轮已通过项目及候选包隔离加载与回退的判定继续有效。
+2026-11-16。复核 [DSH 补三项取证报告](../../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-EVIDENCE-2.md) 的原始回执、真实会话和落盘产物。终包 SHA256 仍为 `20DC44D809CA6F119D06E788179E99E44DA45C5A211B2D7D170BB3B8A9E13715`，54 个归档文件与 `isofinal` 安装一致，9904 仍返回 9 条命令。演练使用隔离 profile 的可用默认模型和工作区根目录写权限。前一轮已通过项目及候选包隔离加载与回退的判定继续有效。
 
 | 场景 | 判定 | 原始证据 |
 | --- | --- | --- |
@@ -50,7 +50,7 @@
 | `auto + correct` 改变当前回合下一步 | **计划改派通过，阻塞答复未验证** | 回执判为 `steer`，会话事件 23 入队、29 消费同一消息 ID，32–33 创建 `plan-b.txt`，独立核对 `plan-a.txt` 不存在。原任务为等待后直接写 A，纠偏消息改为写 B，未设置需要事实答复才能解开的业务决策。 |
 | 空岗、离线现任投递失败 | **通过** | 空岗直接回 `post-vacant`。离线现任按账本解析成功，唤醒接线检查返回 `no-wake-wiring`，未投递。挪走及放回存档的两份回执一致。宿主 `resume` 执行时抛错属于另一失败分支，本轮仍未覆盖。 |
 
-证据见 [慢写对照](../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E1-control-turn.jsonl)、[作业中止](../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E1-victim-turn.jsonl)、[p3 继任回填](../../../../dsh/Generated/2026-11-16/iso-b3/drill/sample/qidongchengxu/progress/7169646f6e676368656e6778753a7033.md)、[纠偏执行](../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E3a-steered-session.jsonl) 及 [离线拒绝回执](../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E3c-offline-receipt-restored.json)。p4 和 p5 的首次接续事件可按 DSH 取证报告中的会话 ID 查完整存档。报告引用的 p4 事件 107 和 p5 事件 225 是产物写出后的复读。
+证据见 [慢写对照](../../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E1-control-turn.jsonl)、[作业中止](../../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E1-victim-turn.jsonl)、[p3 继任回填](../../../../../dsh/Generated/2026-11-16/iso-b3/drill/sample/qidongchengxu/progress/7169646f6e676368656e6778753a7033.md)、[纠偏执行](../../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E3a-steered-session.jsonl) 及 [离线拒绝回执](../../../../../dsh/Generated/2026-11-16/iso-b3/ev3/receipts/E3c-offline-receipt-restored.json)。p4 和 p5 的首次接续事件可按 DSH 取证报告中的会话 ID 查完整存档。报告引用的 p4 事件 107 和 p5 事件 225 是产物写出后的复读。
 
 ### 当前签收与剩余证据
 
@@ -63,7 +63,7 @@
 
 ## V28 第二批签收
 
-2026-11-17。复核 DSH 于 2026-11-16 夜交付的 [B5 最后一组取证](../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-B5-FINAL.md)。
+2026-11-17。复核 DSH 于 2026-11-16 夜交付的 [B5 最后一组取证](../../../../../dsh/Generated/2026-11-16/backend-batch2-supplement/DSH-BACKEND-B5-FINAL.md)。
 
 **签收第二批隔离后端及开源 1.0.0 候选。** 签收对象为 `dsh-post-owner-1.0.0.tgz`，SHA256 `20DC44D809CA6F119D06E788179E99E44DA45C5A211B2D7D170BB3B8A9E13715`。54 个归档文件与 `isofinal` 安装逐字节相同。宿主 `0.2.2-rc.3` 的重启日志保留新命令和工具注册面，本次以留档和安装文件复验，复核时 9904 未响应。主线、程序回归、公开面及回退沿用此前验收证据。工作区代码仍为未提交状态。
 
@@ -73,6 +73,6 @@
 | p11 重启后摘要缺失与接续 | **通过** | 完整会话存档及重启前、当轮结束后的扫描均无岗位材料摘要消息。事件 42–44 从岗位文件读到待办和取证核验码，65–66 核实任职，79–80 写出产物，85–92 把完成结论与核验码写回原条目。认领回执只含提示行。普通文件的只读定位先于任职核对，核对发生在持久写入前，按工作文件与体系权限分别校验的既定边界通过。 |
 | p9 在当前回合解除业务阻塞 | **通过** | 原条目预先规定按获准样例选择 A 或 B。未得到确认时会话检查 `approval.txt` 并等待，轮询 9 次均无文件。投递方只给出获准样例是 `config-b.json`，回执判为 `steer`，事件 93、100、102 证实同一消息在第二轮入队及消费。127–128 创建 `result-b.txt`，133–134 回填事实来源，盘上只有 B 的产物。实际调用按会话 ID 投递，由账本核对该会话为 p9 现任，此前按岗解析和失败回执已经验收。 |
 
-原始材料见 [保留档事件](../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E1-retained-events.jsonl)、[重启后摘要队列](../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/post-restart-C-inbox.json)、[缺失档事件](../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E3-missing-events.jsonl)、[缺失档终态扫描](../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/post-turn-E-scan.json) 和 [阻塞答复事件](../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E2-blocking-events.jsonl)。
+原始材料见 [保留档事件](../../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E1-retained-events.jsonl)、[重启后摘要队列](../../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/post-restart-C-inbox.json)、[缺失档事件](../../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E3-missing-events.jsonl)、[缺失档终态扫描](../../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/post-turn-E-scan.json) 和 [阻塞答复事件](../../../../../dsh/Generated/2026-11-16/iso-b3/ev5/receipts/E2-blocking-events.jsonl)。
 
 早期 p9 恢复回合缺少独立核任职事件，p10 曾读到他岗条目。缺失摘要以 p11 成功链路签收，p9 证明阻塞答复在当轮被采纳。已读到会话历史里的摘要跨重启及宿主 `resume` 执行时抛错尚未单独实测。子目录 shell 写入仍受隔离 Windows ACL 限制。前端冻结，生产切换、精确生产回退和正式发布另验。

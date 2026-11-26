@@ -1,6 +1,10 @@
 # DSH 岗位体系开发者指南
 
-面向插件开发者、集成者和维护者。2026-11-18，联合候选 `5BA9DB0C…` 已通过隔离验收，V34 完成计划内后端补测。正式发布和生产切换各自验收。 [实现架构图](architecture-review/implementation-architecture.html) · [V34 复核](architecture-review/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)
+适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
+面向：插件开发者、集成者、维护者
+核对：2026-11-26 p1
+
+安装、接口、权限与隔离复验见下；命令与错误码的完整清单在 [插件 README](../plugins/dsh-domain-bridge/README.md)。
 
 ## 1. 系统模型
 
@@ -24,7 +28,7 @@ flowchart LR
 | 本岗长期目标、短期任务、进展和验收 | 项目根 `progress/<hex(postId)>.md` | 文件名为完整 `postId` 的 UTF-8 小写十六进制，文件头 `post-id` 须匹配。换任后沿用同一份记录。路径和文件头校验失败时明确报告。 |
 | 交付结果和消息阶段 | 项目产物、岗位记录和宿主事件 | 结果由实际文件和验收记录支持。会话、入队和回合事件用于核对消息到哪一步。 |
 
-示例 `example:p7` 的岗位工作文件是 `progress/6578616d706c653a7037.md`。未知或缺文件与记录中明确写出“暂无任务”分别呈现。旧记录保留历史用途，正在进行的工作接续以岗位文件和实际结果为准。 [工作记录模板](../framework/templates/岗位工作记录.template.md) · [材料归属设计](architecture-review/B6-project-and-material-ownership.md)
+示例 `example:p7` 的岗位工作文件是 `progress/6578616d706c653a7037.md`。未知或缺文件与记录中明确写出“暂无任务”分别呈现。旧记录保留历史用途，正在进行的工作接续以岗位文件和实际结果为准。 [工作记录模板](../framework/templates/岗位工作记录.template.md) · [材料归属设计](archive/2026-11/B6-project-and-material-ownership.md)
 
 ## 2. 接口和权限
 
@@ -41,7 +45,7 @@ flowchart LR
 | `/handoff <岗位> --to <会话ID>` 或 `/handoff <岗位> --to new` | 把在任岗位换给符合条件的已有或新建会话，回执分列会话准备、归属提交和摘要投递。 |
 | `/exit`、`/terminate <岗位>` | 前者退出本人的当前任职，岗位可以再领。后者由有权者终结空岗，保留历史。体系主岗受保护。 |
 
-普通岗位可由现任退出或交接。项目主会话的管理范围包括本项目普通岗，体系主会话可管理普通岗及项目主岗。具体操作仍按目标和当前任职校验。已有首任记录的空缺体系主岗由本机 `recover-system-post` 恢复，使用预期修订并验证接任会话；在任体系主岗的直接换人暂无对应执行入口。 [任职权限规则](architecture-review/B2-incumbency-and-exit.md)
+普通岗位可由现任退出或交接。项目主会话的管理范围包括本项目普通岗，体系主会话可管理普通岗及项目主岗。具体操作仍按目标和当前任职校验。已有首任记录的空缺体系主岗由本机 `recover-system-post` 恢复，使用预期修订并验证接任会话；在任体系主岗的直接换人暂无对应执行入口。 [任职权限规则](archive/2026-11/B2-incumbency-and-exit.md)
 
 ### 并发和重试
 
@@ -66,7 +70,7 @@ flowchart LR
 | `inject` 配 `autoWake: false` | 补充信息，允许入队并等待现任运行。 |
 | `auto` + `correct` | 把获准的事实或纠偏交给当前回合，按宿主回执核对是否进入预期回合。 |
 
-检查阶段时分别看消息入队、进入回合和业务接手。`post-vacant` 表示目标岗位空缺，`no-wake-wiring` 表示当前实例缺少相应唤醒条件。遇到摘要缺失，可按同一份岗位材料接续。 [交接设计](architecture-review/B4-handoff-and-recovery.md) · [投递与恢复](architecture-review/B5-session-runtime-and-delivery.md)
+检查阶段时分别看消息入队、进入回合和业务接手。`post-vacant` 表示目标岗位空缺，`no-wake-wiring` 表示当前实例缺少相应唤醒条件。遇到摘要缺失，可按同一份岗位材料接续。 [交接设计](archive/2026-11/B4-handoff-and-recovery.md) · [投递与恢复](archive/2026-11/B5-session-runtime-and-delivery.md)
 
 ## 4. 在隔离环境复验
 
@@ -81,10 +85,10 @@ dsh plugin --profile docs-isolated add $candidatePackage
 dsh --profile docs-isolated --port 19905 --no-open
 ```
 
-另开终端访问 `http://127.0.0.1:19905/api/dsh-domain-bridge/health` 查看注册入口，再到已准备好的隔离会话跑 `/status`、`/project check` 和 `/context`。用有权项目主、现任和测试继任者各走一次真实任务。替换同路径同版本的包时，在隔离 profile 先移除旧安装再添加，并对照归档与加载目录。 [真实任务和隔离安装记录](architecture-review/DSH-BACKEND-SUPPLEMENT-REVIEW.md#已复核的任务链路)
+另开终端访问 `http://127.0.0.1:19905/api/dsh-domain-bridge/health` 查看注册入口，再到已准备好的隔离会话跑 `/status`、`/project check` 和 `/context`。用有权项目主、现任和测试继任者各走一次真实任务。替换同路径同版本的包时，在隔离 profile 先移除旧安装再添加，并对照归档与加载目录。 [真实任务和隔离安装记录](archive/2026-11/DSH-BACKEND-SUPPLEMENT-REVIEW.md#已复核的任务链路)
 
 源码回归从 `plugins/dsh-domain-bridge/` 运行 `npm test` 和 `npm run clean-gate`。发布验收还要核对实际归档和运行时注册内容，以及包、账本、`state/ledger/` 活动和项目材料跨隔离回退的状态。旧版迁移、生产切换、外置工作台和正式发版使用各自的验收记录。 [验收任务地图](architecture-review/task-map.html)
 
 ## 5. 版本证据
 
-包 `5BA9DB0C…` 的发布面与隔离实装一致。V34 的 59 套件和 2682 项全量回归已有留档。宿主实际抛错与重启后新模型回合仍保留验证边界。 [测试清单](1.0/TEST-INVENTORY.md) · [隔离验收](architecture-review/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)
+包 `5BA9DB0C…` 的发布面与隔离实装一致。V34 的 59 套件和 2682 项全量回归已有留档。宿主实际抛错与重启后新模型回合仍保留验证边界。 [测试清单](1.0/TEST-INVENTORY.md) · [隔离验收](archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)

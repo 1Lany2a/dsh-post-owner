@@ -20,9 +20,9 @@
 | `adapters/dsh/menu.js:709` 通过宿主执行器或直接调用命令处理器，`:794` 根据入口选择人类主体或指定会话，后者要求有在线 Agent | 两种菜单直接请求同一体系操作，明确操作人、目标会话及是否依赖宿主会话在线 |
 | `bridge.js:157` 与 `:194` 让工具和部分命令共享岗位定义，`adapters/dsh/commands.js:1539` 的 `/transfer` 调用 `handoff`，`core/handoff-flow.js:184` 的新建会话交接最终也调用 `handoffPost` | 复用实际提交点，理清有宿主副作用的操作编排，保留已有入口 |
 
-上述路径相对于 `plugins/dsh-domain-bridge/lib/`。现状的运行边界另见[任职链路调查](../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md)。
+上述路径相对于 `plugins/dsh-domain-bridge/lib/`。现状的运行边界另见[任职链路调查](../../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md)。
 
-[B2 定点核实报告](../../../../dsh/Generated/2026-11-14/context-assembly/B2-POINTS.md)以仓库 `57b694a` 为基线。复核时发现 `D:/dsh-data/plugins/dsh-domain-bridge/bin/post-owner.mjs` 已存在，和报告所记“无 bin”不同。当前只确认磁盘文件与包版本，实际加载版本需在隔离宿主验收时确认。
+[B2 定点核实报告](../../../../../dsh/Generated/2026-11-14/context-assembly/B2-POINTS.md)以仓库 `57b694a` 为基线。复核时发现 `D:/dsh-data/plugins/dsh-domain-bridge/bin/post-owner.mjs` 已存在，和报告所记“无 bin”不同。当前只确认磁盘文件与包版本，实际加载版本需在隔离宿主验收时确认。
 
 ## 发起者、目标和执行代码
 
@@ -167,7 +167,7 @@
 
 ## 状态与下一步
 
-[人工恢复入口定点报告](../../../../dsh/Generated/2026-11-14/context-assembly/B2-RECOVERY-ENTRY.md) 未确认可复用的服务端人工身份或隔离入口。报告的交互口令只是候选，需新增实现。它最多能对经过该命令的请求验证口令持有；普通会话能否接触入口、读取凭据或直接修改账本，仍取决于部署的有效权限。终端交互、确认输入和 `--admin` 参数本身不能建立隔离。报告关于部署目录无 `bin/` 的描述与此前复核不同，实际加载版本仍需在实施验收时确认。
+[人工恢复入口定点报告](../../../../../dsh/Generated/2026-11-14/context-assembly/B2-RECOVERY-ENTRY.md) 未确认可复用的服务端人工身份或隔离入口。报告的交互口令只是候选，需新增实现。它最多能对经过该命令的请求验证口令持有；普通会话能否接触入口、读取凭据或直接修改账本，仍取决于部署的有效权限。终端交互、确认输入和 `--admin` 参数本身不能建立隔离。报告关于部署目录无 `bin/` 的描述与此前复核不同，实际加载版本仍需在实施验收时确认。
 
 ### 第一版保护范围
 

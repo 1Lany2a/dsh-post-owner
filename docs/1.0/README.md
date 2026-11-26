@@ -1,12 +1,19 @@
 # DSH 岗位体系
 
+适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
+面向：想理解体系模型与实现分层的人
+核对：2026-11-26 p1
+
 **让一项工作在换会话之后仍能接着做。**
 
 DSH 岗位体系为 AI 编程会话提供持续的职责分工。项目可以设立「回归验证」「后端维护」等岗位，由不同会话轮流担任。一个会话离开后，新任可以在同一岗位找到职责、未完成的任务、已有产物和验收结果。
 
 项目的核心是宿主无关的岗位治理内核 `lib/core/`。它维护谁在岗、谁能做什么、去哪里找项目材料，以及怎样把任职移交给继任。`dsh-post-owner` 是目前的交付包，包含同一内核、DSH 适配、岗位台和本机 CLI。当前的桌面体验、真实会话运行和消息投递由 DSH 宿主提供。
 
-> **1.0.0 隔离候选 · 2026-11-18。** 后端与岗位台联合候选 `5BA9DB0C…` 已签收，V34 补验后仍为同一包。全量回归记录为 59 套件、2682 项通过。正式发布和生产切换各自验收。 [当时的验收记录](../architecture-review/task-map.html) · [当前工作树状态](../../README.md#当前状态)
+> **当前：1.0.0 r2.1 候选（2026-11-26）。** 回归 66 套件 / 3139 用例 / 0 跳过，发布门禁零命中。
+> 正式发布、生产切换与日常桌面部署都还没做。历史签收记录（2026-11-18 联合候选 `5BA9DB0C…`、
+> 59 套件 2682 项）已不再代表当前状态，见 [归档的设计材料](../archive/2026-11/README.md)。
+> [当前状态与候选](../../README.md#当前状态)
 
 [普通用户指南](../USER-GUIDE.md) · [架构设计与实现](#架构分层) · [开发者指南](../DEVELOPER-GUIDE.md) · [测试清单](TEST-INVENTORY.md)
 
@@ -30,7 +37,7 @@ flowchart LR
     E --> F[验收人核对产物并关闭原条目]
 ```
 
-这条链路在隔离 DSH 宿主里实际跑过。旧配置验证取得三行 `OK` 和退出码 0，继任复核产物摘要，项目主写下正式验收。岗位台展示的签收文字与原文件一致。 [后端任务接续记录](../architecture-review/DSH-BACKEND-SUPPLEMENT-REVIEW.md#已复核的任务链路) · [岗位台验收](../architecture-review/DSH-FRONTEND-DESK-REVIEW.md#v32-最终候选复验)
+这条链路在隔离 DSH 宿主里实际跑过。旧配置验证取得三行 `OK` 和退出码 0，继任复核产物摘要，项目主写下正式验收。岗位台展示的签收文字与原文件一致。 [后端任务接续记录](../archive/2026-11/DSH-BACKEND-SUPPLEMENT-REVIEW.md#已复核的任务链路) · [岗位台验收](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v32-最终候选复验)
 
 ## 体系的抽象
 
@@ -82,7 +89,7 @@ flowchart TB
 | 本岗长期目标、短期任务、验收 | 项目根下 `progress/<hex(postId)>.md`。文件头包含 `post-id`，读取时核对身份。 |
 | 工作成果、任职与投递事件 | 项目内实际产物、岗位记录引用和状态目录的活动日志。 |
 
-完整 `postId` `example:p7` 的 UTF-8 小写十六进制是 `6578616d706c653a7037`，对应 `progress/6578616d706c653a7037.md`。继任通过岗位编号读取同一文件。岗位概况可以从账本生成，查详情时再取得正文和来源。 [上下文契约](../architecture-review/B1-context-assembly.md) · [工作记录模板](../../framework/templates/岗位工作记录.template.md)
+完整 `postId` `example:p7` 的 UTF-8 小写十六进制是 `6578616d706c653a7037`，对应 `progress/6578616d706c653a7037.md`。继任通过岗位编号读取同一文件。岗位概况可以从账本生成，查详情时再取得正文和来源。 [上下文契约](../archive/2026-11/B1-context-assembly.md) · [工作记录模板](../../framework/templates/岗位工作记录.template.md)
 
 ## 核心功能怎样实现
 
@@ -100,23 +107,23 @@ stateDiagram-v2
     Vacant --> Terminated: 有权终结
 ```
 
-写入请求在账本事务里核对执行主体、实际对象和预期任职修订。一个挂起的请求提交时若发现岗位已换人，就按过期处理。对可重试的操作，同一次请求沿用操作标识，另一次独立操作分配新号。离岗后，原会话仍可使用，岗位工作材料留给下一任。体系主岗使用单独的建制和空缺恢复规则。 [动作权限与生命周期](../architecture-review/B2-incumbency-and-exit.md)
+写入请求在账本事务里核对执行主体、实际对象和预期任职修订。一个挂起的请求提交时若发现岗位已换人，就按过期处理。对可重试的操作，同一次请求沿用操作标识，另一次独立操作分配新号。离岗后，原会话仍可使用，岗位工作材料留给下一任。体系主岗使用单独的建制和空缺恢复规则。 [动作权限与生命周期](../archive/2026-11/B2-incumbency-and-exit.md)
 
 ### 项目纳管与正文读取
 
-`/project check` 只发现候选。`/project link` 登记负责人明确选择的根和正文，保持项目文件原样。`/project fill` 按已确认位置补缺。读取详细岗位信息时，`/context`、`board({postId})` 与任后摘要共用正文来源。找不到文件会提示材料缺失，显式记录「暂无任务」会显示为空闲。 [项目与材料归属](../architecture-review/B6-project-and-material-ownership.md)
+`/project check` 只发现候选。`/project link` 登记负责人明确选择的根和正文，保持项目文件原样。`/project fill` 按已确认位置补缺。读取详细岗位信息时，`/context`、`board({postId})` 与任后摘要共用正文来源。找不到文件会提示材料缺失，显式记录「暂无任务」会显示为空闲。 [项目与材料归属](../archive/2026-11/B6-project-and-material-ownership.md)
 
 ### 换任、恢复与投递
 
-已有会话接任时先核对目标资格，再用一次账本提交同时结束旧任、确立新任。需要新会话时由宿主先创建，创建成功后再核对版本并提交。回执分别列出会话准备、任职提交和摘要投递。摘要未送达时，新任可以用 `/status` 和 `/context` 自行接续。若前任还有在途写入，先核对相关资源的实际状态。 [交接流程](../architecture-review/B4-handoff-and-recovery.md)
+已有会话接任时先核对目标资格，再用一次账本提交同时结束旧任、确立新任。需要新会话时由宿主先创建，创建成功后再核对版本并提交。回执分别列出会话准备、任职提交和摘要投递。摘要未送达时，新任可以用 `/status` 和 `/context` 自行接续。若前任还有在途写入，先核对相关资源的实际状态。 [交接流程](../archive/2026-11/B4-handoff-and-recovery.md)
 
-按岗投递从账本定位现任，空岗或唤醒失败会返回原因。`followup` 用于请求处理，`inject` 可补充信息并等待会话处理，`auto` 加 `correct` 供当前回合接收事实或纠偏。用回执和宿主事件分别核对消息入队及进入回合，任务接手和完成由会话与岗位记录确认。 [投递方式与恢复](../architecture-review/B5-session-runtime-and-delivery.md)
+按岗投递从账本定位现任，空岗或唤醒失败会返回原因。`followup` 用于请求处理，`inject` 可补充信息并等待会话处理，`auto` 加 `correct` 供当前回合接收事实或纠偏。用回执和宿主事件分别核对消息入队及进入回合，任务接手和完成由会话与岗位记录确认。 [投递方式与恢复](../archive/2026-11/B5-session-runtime-and-delivery.md)
 
 ### 岗位台的授权和分段保存
 
 在隔离候选中，宿主核验浏览器连接，授权在真实会话上下文中签发并绑定该会话。详情读取和保存先走这层校验，再按实时账本判断目标权限。页面保存携带目标段、读取时的文件与章节版本和操作标识。有权请求对目标文件串行检查版本，只更新指定段。过期则返回冲突，同号成功请求回放结果。 [桌面授权](../../plugins/dsh-domain-bridge/lib/adapters/dsh/desk-auth.js) · [分段保存](../../plugins/dsh-domain-bridge/lib/adapters/dsh/desk-save.js)
 
-隔离桌面已验证保存、冲突草稿、同号重试、换任操作号，以及会话票自然到期与重新取票。保存超时时结果待核对，可先刷新，再沿用同一操作号重试。 [岗位台实现图](../architecture-review/implementation-architecture.html#desk) · [岗位台候选验收](../architecture-review/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)
+隔离桌面已验证保存、冲突草稿、同号重试、换任操作号，以及会话票自然到期与重新取票。保存超时时结果待核对，可先刷新，再沿用同一操作号重试。 [岗位台实现图](../architecture-review/implementation-architecture.html#desk) · [岗位台候选验收](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核)
 
 ## 从哪里开始
 

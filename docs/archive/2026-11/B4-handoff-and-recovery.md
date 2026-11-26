@@ -6,11 +6,11 @@
 
 | 已核实的行为 | 对设计的影响 |
 | --- | --- |
-| `/handoff` 走备会话、投卡和换任编排，`/transfer` 与 `handoff` 工具直接走换任。`handoffPost` 在一次账本提交中变更现任，更新版本与历史。`pendingHandoff` 只记录准备窗口。 | 所有入口以同一个账本提交为换人时点。候选人在任前只准备，岗位任务按现任路由。 [任职链路调查 §2.3](../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md) · [换任原语](../../plugins/dsh-domain-bridge/lib/core/primitives.js) |
-| 现有 `/handoff` 可在换任前唤醒候选人。`awaitAck`、`confirmOld` 和 `broadcast` 在接线中为跳过，当前流程仍可记成成功。`/transfer` 无交付步骤。 | 任前消息只说明准备事项。任后摘要从当前材料生成。回执分别报告任职提交与通知结果，跳过如实记载。 [交接接线](../../plugins/dsh-domain-bridge/lib/adapters/dsh/handoff-wiring.js) · [M5 调查 F1–F7](../../../../dsh/Generated/2026-11-14/context-assembly/M5-handover.md) |
-| 宿主包静态核查发现 GUI 有回合取消入口。`steer` 要到下一个步骤边界才被消费。已开始的工具可留下文件或外部副作用，GUI 取消路径保留待处理输入。 | 停止请求、回合结束和实际副作用需要分别核对。第一版沿用已有宿主操作与人工协调。 [Q2 调查 §1–4](../../../../dsh/Generated/2026-11-14/context-assembly/Q2-interrupt.md) |
+| `/handoff` 走备会话、投卡和换任编排，`/transfer` 与 `handoff` 工具直接走换任。`handoffPost` 在一次账本提交中变更现任，更新版本与历史。`pendingHandoff` 只记录准备窗口。 | 所有入口以同一个账本提交为换人时点。候选人在任前只准备，岗位任务按现任路由。 [任职链路调查 §2.3](../../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md) · [换任原语](../../../plugins/dsh-domain-bridge/lib/core/primitives.js) |
+| 现有 `/handoff` 可在换任前唤醒候选人。`awaitAck`、`confirmOld` 和 `broadcast` 在接线中为跳过，当前流程仍可记成成功。`/transfer` 无交付步骤。 | 任前消息只说明准备事项。任后摘要从当前材料生成。回执分别报告任职提交与通知结果，跳过如实记载。 [交接接线](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/handoff-wiring.js) · [M5 调查 F1–F7](../../../../../dsh/Generated/2026-11-14/context-assembly/M5-handover.md) |
+| 宿主包静态核查发现 GUI 有回合取消入口。`steer` 要到下一个步骤边界才被消费。已开始的工具可留下文件或外部副作用，GUI 取消路径保留待处理输入。 | 停止请求、回合结束和实际副作用需要分别核对。第一版沿用已有宿主操作与人工协调。 [Q2 调查 §1–4](../../../../../dsh/Generated/2026-11-14/context-assembly/Q2-interrupt.md) |
 
-前两行起初以仓库 `57b694a`、源码和桩实验为依据。DSH 随后在桌面宿主 `0.2.2-rc.3` 的隔离实例加载同一仓库版本，实跑了已有会话换任与 GUI 停止。正式部署仍须按实际加载版本验收。 [B4 实跑报告](../../../../dsh/Generated/2026-11-14/b4-live/B4-LIVE.md)
+前两行起初以仓库 `57b694a`、源码和桩实验为依据。DSH 随后在桌面宿主 `0.2.2-rc.3` 的隔离实例加载同一仓库版本，实跑了已有会话换任与 GUI 停止。正式部署仍须按实际加载版本验收。 [B4 实跑报告](../../../../../dsh/Generated/2026-11-14/b4-live/B4-LIVE.md)
 
 ## 1. 正常交接
 
@@ -83,10 +83,10 @@ flowchart TD
 | 实跑结果 | 设计处理与理由 |
 | --- | --- |
 | `/transfer` 将 `qa:p1` 的现任从 A 换成 B，账本版本 `2 → 3`。该入口当次未发任后消息。B 之前收到的是拟接 `qa:beta` 的开场文本，执行裸 `/register` 后查到实际持有 `qa:alpha`。 | **沿用一次换任和现有身份查询。** 把裸 `/register` 写入接任说明，旧开场只作历史或准备信息。这样继任能主动确认身份，无需另建确认接口、等待对方回复或依赖任后消息送达。岗位正文仍按 B1 接通。 |
-| `/handoff target=new` 在隔离配置未显式给出 `stateDir` 时被拒。提供同一实际状态目录后，直接调用进入处理，止于无宿主上下文的备会话阶段。`/spawn` 只用于观察新建会话的开场时序。 | **修现有接线。** 交接查询与编排都复用现有 `stateRoot(...)`，保持显式配置优先及默认目录回退。这个结果定位了拒绝原因，完整新建换任链路仍需实施后验收。 [状态目录解析](../../plugins/dsh-domain-bridge/lib/shared/config.js) · [交接接线](../../plugins/dsh-domain-bridge/lib/adapters/dsh/handoff-wiring.js) |
+| `/handoff target=new` 在隔离配置未显式给出 `stateDir` 时被拒。提供同一实际状态目录后，直接调用进入处理，止于无宿主上下文的备会话阶段。`/spawn` 只用于观察新建会话的开场时序。 | **修现有接线。** 交接查询与编排都复用现有 `stateRoot(...)`，保持显式配置优先及默认目录回退。这个结果定位了拒绝原因，完整新建换任链路仍需实施后验收。 [状态目录解析](../../../plugins/dsh-domain-bridge/lib/shared/config.js) · [交接接线](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/handoff-wiring.js) |
 | 两次 GUI 停止均观察到 `turn/end`，标记为用户取消。停止发生在工具已返回之后。长写入命令在沙箱准备阶段失败，未启动。拒绝待审批请求后曾观察到原回合继续。宿主待处理消息未构造验证。 | **保留按影响范围核查的规则。** `turn/end` 可证明该回合结束。实际停写、外部结果以及后续输入是否触发新回合需要各自的证据。待审批仍属于在途。插件侧目录为空无法判断宿主队列，队列行为交 B5 验证。 |
 
-第一版可以按现有停止操作和实际结果核查落地。若在途影响无法确认，继续暂缓会冲突的动作。长工具取消的能力维持待验，仅用可在现有权限下运行的隔离样例观测。B4 不要求实现自动取消、清空队列或新交接状态。 [实跑报告 §1–3](../../../../dsh/Generated/2026-11-14/b4-live/B4-LIVE.md)
+第一版可以按现有停止操作和实际结果核查落地。若在途影响无法确认，继续暂缓会冲突的动作。长工具取消的能力维持待验，仅用可在现有权限下运行的隔离样例观测。B4 不要求实现自动取消、清空队列或新交接状态。 [实跑报告 §1–3](../../../../../dsh/Generated/2026-11-14/b4-live/B4-LIVE.md)
 
 ## 实施验收
 

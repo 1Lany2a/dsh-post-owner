@@ -1,5 +1,9 @@
 # dsh-post-owner
 
+适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
+面向：维护者与集成者（**这是工程参考，不是用户手册**；只想用的话先看仓库根 README）
+核对：2026-11-26 p1
+
 **岗位治理插件（1.0.0）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里注册 12 个工具、10 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
 
 > 一句话：**岗位（post）是实体，会话只是「谁现在占着它」；`state/posts.json` 是唯一真值，其它都是派生视图。**
@@ -368,6 +372,28 @@ CLI 的 `--session` 只回答「我以谁的身份做」；**能不能做由账�
 | `SCHEMA_TOO_NEW` | `schemaVersion` 比本插件认识的新，拒绝解析 |
 
 参数类错误（缺 `project` / 缺操作人 / 引用为空）也复用最接近的前置条件码，真正原因写在 `detail.reason`，常见值：`no-actor` / `invalid-args` / `no-project`（原语）/ `project-required`（工具层）/ `authority` / `occupied` / `session-busy` / `post-vacant` / `cross-project` / `stale-holder` / `system-protected` / `no-post-held` / `missing-precondition`（代退出缺预期任职）/ `target-unverified` / `local-recover-flag-required` / `local-recover-shape` / `human-cannot-post-system`。
+
+## 宿主所有者接口：`/hub/manage`
+
+体系总览的卡片操作全走这条路由（`POST`，只认宿主所有者会话）。**两个字段名最容易搞混，这里定死**：
+
+| 动作 | 必需字段 | 目标会话 |
+| --- | --- | --- |
+| `claim` | `action, postId, revision, operationId, targetSessionId` | `targetSessionId` |
+| `handoff` | `action, postId, revision, operationId, targetSessionId` | `targetSessionId`（也兼容 `toSessionId`） |
+| `claim-system` | `action, postId, revision, operationId, targetSessionId` | `targetSessionId`（只办既有空缺体系主岗） |
+| `claim-codex` | `action, postId, revision, operationId, threadId` | `threadId`（Codex 聊天 id） |
+| `exit` / `terminate` | `action, postId, revision, operationId` | 不需要 |
+| `post` | `action, postKey, operationId`（可带 `note` 等字段） | 不需要 |
+| `create-project` | `action, name, operationId`（可带三段内容字段） | 不需要 |
+| `claim-new` / `handoff-new` | `action, postId, revision, operationId, firstPrompt`（可带 `model` / `agentPreset` / `permissionPreset`） | 不需要，服务端建会话 |
+
+四条硬规则：
+
+1. **`targetSessionId` 是接口字段**，`toSessionId` 只属原语层（`menu.js` 解析后转换）。2026-11-26 那次 DEF-4「P0 阻断」就是把这两个名字写反造成的——用 `toSessionId` 打接口会 400。
+2. **缺目标会话** ⇒ `400 {code:'INVALID_BODY'}`，文案指明缺哪个字段，**零写盘**；不会再回「目标会话已归档、删除或不可办理任职」（那句会把"没给字段"误导成"会话坏了"）。
+3. `operationId` 必须是 `ui-owner-<...>` 形状，缺了或形状不对 ⇒ 400。
+4. 体系主岗的任职管理不走这里（`claim-system` 只用于恢复既有空缺），普通 `claim` / `handoff` 对体系主岗回 403。
 
 ## 安全边界
 

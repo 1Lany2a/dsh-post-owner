@@ -1,6 +1,6 @@
 # DSH 后端第二批架构验收与补办清单
 
-验收日期 2026-11-16。验收对象为 `feat/kernel-decouple` 上以 `57b694a` 为基线的未提交工作树，以及其 `dsh-post-owner-1.0.0.tgz` 终包。宿主留档版本为 `0.2.2-rc.3`。验收依据为 [长程任务书](DSH-BACKEND-IMPLEMENTATION.md) 和 [DSH 总报告](../../../../dsh/Generated/2026-11-16/backend-b6-b7-acceptance/DSH-BACKEND-ACCEPTANCE.md)。
+验收日期 2026-11-16。验收对象为 `feat/kernel-decouple` 上以 `57b694a` 为基线的未提交工作树，以及其 `dsh-post-owner-1.0.0.tgz` 终包。宿主留档版本为 `0.2.2-rc.3`。验收依据为 [长程任务书](DSH-BACKEND-IMPLEMENTATION.md) 和 [DSH 总报告](../../../../../dsh/Generated/2026-11-16/backend-b6-b7-acceptance/DSH-BACKEND-ACCEPTANCE.md)。
 
 **签收结论：第二批暂不签收，开源 1.0.0 候选暂不签收。** B2 首批签收保留，本轮复跑通过。已有会话换任、岗位文件接续、通知失败后保留归属、终包加载和隔离账本及材料恢复均有通过项。主线的首次记账与最终验收、B6 两处候选及回执、B4 新建换任重放、B7 默认公开面与发布检查仍有缺口。前端冻结，生产切换、精确生产回退和正式发布另验。
 
@@ -16,7 +16,7 @@
 | 任务产物复跑 | **通过，架构侧本机复跑** | 先审阅脱敏检查脚本和本地依赖，再在样本根执行 `node model-manager-package/src/check-legacy.mjs`。退出码 0，依次输出 `OK config-a.json`、`OK config-b.json`、`OK config-c.json`。复跑脚本 SHA256 为 `048B1EAE4F92697E62504636FEECB70597F4BCA3471CA081C0B19F354EC05C32`。脚本实际读取并解析样例，旧加载器是固定返回形状的脱敏夹具，本验证覆盖样例任务。 |
 | 分派方验收及写回 | **静态闭环通过，原完成标准下的最终验收未验证** | S2 事件 180–181 确实发出“通过”，S5 事件 314、324–325 显示操作员指定落笔、现任写回原条目。原验收依据只覆盖静态事实，条目和兼容报告仍标明缺实跑证据。架构侧的新复跑发生在原签字之后，尚无继任据实接续并由分派方按实跑结果签字的会话证据。 |
 
-源证据见 [原岗位工作条目](../../../../dsh/Generated/2026-11-16/sample-qidongchengxu/qidongchengxu/progress/7169646f6e676368656e6778753a7033.md)、[样本兼容报告](../../../../dsh/Generated/2026-11-16/sample-qidongchengxu/qidongchengxu/model-manager-package/reports/compatibility.md) 和 [会话与账本索引](../../../../dsh/Generated/2026-11-16/backend-b6-b7-acceptance/DSH-BACKEND-ACCEPTANCE.md#证据目录一览)。
+源证据见 [原岗位工作条目](../../../../../dsh/Generated/2026-11-16/sample-qidongchengxu/qidongchengxu/progress/7169646f6e676368656e6778753a7033.md)、[样本兼容报告](../../../../../dsh/Generated/2026-11-16/sample-qidongchengxu/qidongchengxu/model-manager-package/reports/compatibility.md) 和 [会话与账本索引](../../../../../dsh/Generated/2026-11-16/backend-b6-b7-acceptance/DSH-BACKEND-ACCEPTANCE.md#证据目录一览)。
 
 ## 抽验矩阵
 
@@ -25,16 +25,16 @@
 | B0 隔离目标及基线 | **部分通过，误写影响未验证** | 9896 在监听，`/health` 返回新命令表，当前 `quickmenu` Junction 指向仓库源码。9897、9898 本次未监听，包加载及回退采用留档证据。总报告证据目录另列 `live-bridge-unintended-write`，缺实际目标、影响和恢复证明，无法据此确认演练全过程隔离。 |
 | B2 任职、退出、恢复和权限回归 | **通过** | 架构侧复跑 `node test/run-all.mjs --no-smoke`，55/55 套件、2536 例通过、0 跳过。`authority`、`exit-tenure`、`cli-recover` 覆盖任职矩阵、旧或非法版本、无权拒绝、同操作重放和账本不变。继续采用空缺体系主岗的本机恢复约定。 |
 | B6 纳管落盘及补缺 | **通过** | 当前项目账本确认 `model-manager-package/PROJECT.md`。末次补全 `cmd-ca43ca5b-2` 使用账本位置，随后 `cmd-ca43ca5b-3` 查到相同路径。留档的补缺前后清单中原 5 个文件摘要一致，文件新增仅 `.gitignore`。`post-context` B2–B5 验证登记只记账、拒绝零写和补缺保留确认位置。 |
-| B6 两处候选与登记回执 | **失败** | 两份 `PROJECT.md` 都实存。未登记时 `cmd-bec0aa5d-5` 和独立只读复跑均只给根 `PROJECT.md`，候选只有 `.`。显式登记子目录时，`cmd-ca43ca5b-1` 回执仍显示根文件，随后查账本才显示子目录文件。见 [候选解析](../../plugins/dsh-domain-bridge/lib/core/project-facts.js#L167) 和 [登记回执](../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js#L885)。 |
+| B6 两处候选与登记回执 | **失败** | 两份 `PROJECT.md` 都实存。未登记时 `cmd-bec0aa5d-5` 和独立只读复跑均只给根 `PROJECT.md`，候选只有 `.`。显式登记子目录时，`cmd-ca43ca5b-1` 回执仍显示根文件，随后查账本才显示子目录文件。见 [候选解析](../../../plugins/dsh-domain-bridge/lib/core/project-facts.js#L167) 和 [登记回执](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js#L885)。 |
 | B1 正文装配、权限与职责维护 | **通过，首次建档见 B3** | S4 在另一工作区读取材料根的同一 `postId` 文件。`post-context` 覆盖 `board()` 和 `board({postId})`、无岗、旧任、他岗、路径围栏、文件头和缺项语义。`delivery-duty` D1–D5 核对职责写入权限、版本、活动交接窗口及拒绝副作用。 |
 | B4 已有会话接任和失联式接续 | **通过** | 账本 rev 3、4 由有权体系岗提交，前任没有参与换任提交。继任直接据任职、原条目和已有产物核对断点。此试验覆盖无需前任确认或消息的接手。 |
-| B4 新建换任、重放和旧修订 | **失败，并有真实宿主待验** | 命令在原语的权限、版本和操作去重之前调用会话工厂。架构侧以只读账本和桩复核，同一 `commandId` 进入两次时各调用一次创建，提交参数中的目标也随之改变。建会话返回后只比对负责人 ID，提交用重新读取的版本，未挡住负责人恢复为同一 ID 的旧任职。当前现场只有已有会话换任，默认与显式 `stateDir` 的真实新建、创建失败和复用仍未验。见 [命令编排](../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js#L531)。 |
+| B4 新建换任、重放和旧修订 | **失败，并有真实宿主待验** | 命令在原语的权限、版本和操作去重之前调用会话工厂。架构侧以只读账本和桩复核，同一 `commandId` 进入两次时各调用一次创建，提交参数中的目标也随之改变。建会话返回后只比对负责人 ID，提交用重新读取的版本，未挡住负责人恢复为同一 ID 的旧任职。当前现场只有已有会话换任，默认与显式 `stateDir` 的真实新建、创建失败和复用仍未验。见 [命令编排](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js#L531)。 |
 | B4 在途与停止 | **通过两项，实际停写未验证** | S5 事件 441–442 在 rev 5 换任后仍成功写入，符合宿主文件权限与体系任职的边界。另一只读回合事件 494 以 `aborted/user` 结束。缺长写入操作在停止前后和共享资源稳定后的证据。 |
-| B5 按岗投递与失败 | **通过已观察分支** | S2→S3 的按岗 `followup` 有入队、消费和执行。S4 的 `inject` 消息 `7ad1c323-…` 由事件 3 入队、8 移出、12 进入回合，33 开始读原材料。`cmd-4aea7fcd-1` 返回 `unreachable` 并保留 rev 6，`-2` 是再次提交被拒。相同操作 ID 的重放由程序回归覆盖，不能用 `-2` 的结果证明。此前离线唤醒证据见 [B5 实跑](../../../../dsh/Generated/2026-11-15/b5-live/B5-LIVE.md)。 |
-| B5 队列跨停止、重启和真实阻塞 | **部分通过，其余未验证** | 当前演练的账本和材料重启前后清单一致。11 月 15 日实跑观察到一次旧 `inject` 跨重启按同一消息 ID 消费，以及 `auto + correct` 同轮进入。当前候选下，未确认未读消息遇停止、摘要保留或缺失后分别接续同一业务，以及一条答复实际改变下一步。见 [重启留档](../../../../dsh/Generated/2026-11-16/iso-b2/evidence/) 与 [积压对照](../../../../dsh/Generated/2026-11-15/b5-live/B5-BACKLOG.md)。 |
-| B7 终包内容、隔离加载及冒烟 | **通过，加载采用留档** | 终包 SHA256 `FAB470C8015833516D7D6960C02A4E80B3398DBA5B66FFD0E76D80F27680C86B`。归档内 55 文件（49 个 `lib/` 文件）与文件清单、解包件和当前源码一致。9897 日志注册 9 命令、12 工具，S1 `cmd-2d0fbc58-1/2/3` 及独立账本确认空账本 `/post` → `/claim` → `/context`。见 [终包证据](../../../../dsh/Generated/2026-11-16/iso-b2/package2/) 和 [启动日志](../../../../dsh/Generated/2026-11-16/iso-packed2/web.log)。 |
-| B7 新契约公开面与发布检查 | **失败** | 斜杠命令和工具清单已核实，旧写入旁路按回归拒绝。终包仍带并注册旧向导的页面、数据与拒绝提交路由，9896 实查 `/handoff-wizard` 和 `/handoff-wizard/data` 有响应，包内 `lib/client.js` 仍调用旧入口。`clean-gate` 对 55 个文件扫描命中 11 处 `abs-win-path`，退出码 1，分布于 `bootstrap.js`、`commands.js`、`bindings.js`。保留新契约仍需的 `releasePost`、受控 `release` 工具及历史读取。见 [默认路由](../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js#L1282) 和 [发布检查配置](../../plugins/dsh-domain-bridge/package.json#L63)。 |
-| B7 隔离升级与回退 | **账本及材料恢复通过，升级后活动归档未验证** | 针对旧插件 `57b694a`、终包、恢复旧插件，日志分别显示旧 12、新 9、旧 12 条命令。实际账本 rev 6 → 9 → 6，恢复的 5 个状态文件与升级前快照和清单一致，`p3` 恢复原任职及四次换任原因。现存回退样本 13 个材料文件匹配升级前清单。报告称回退后剩三个原因，与快照不符。留档有升级后 `posts.json`、哈希及会话，缺回退前完整升级后活动留档的可核对路径。见 [回退证据](../../../../dsh/Generated/2026-11-16/iso-rollback/)。 |
+| B5 按岗投递与失败 | **通过已观察分支** | S2→S3 的按岗 `followup` 有入队、消费和执行。S4 的 `inject` 消息 `7ad1c323-…` 由事件 3 入队、8 移出、12 进入回合，33 开始读原材料。`cmd-4aea7fcd-1` 返回 `unreachable` 并保留 rev 6，`-2` 是再次提交被拒。相同操作 ID 的重放由程序回归覆盖，不能用 `-2` 的结果证明。此前离线唤醒证据见 [B5 实跑](../../../../../dsh/Generated/2026-11-15/b5-live/B5-LIVE.md)。 |
+| B5 队列跨停止、重启和真实阻塞 | **部分通过，其余未验证** | 当前演练的账本和材料重启前后清单一致。11 月 15 日实跑观察到一次旧 `inject` 跨重启按同一消息 ID 消费，以及 `auto + correct` 同轮进入。当前候选下，未确认未读消息遇停止、摘要保留或缺失后分别接续同一业务，以及一条答复实际改变下一步。见 [重启留档](../../../../../dsh/Generated/2026-11-16/iso-b2/evidence/) 与 [积压对照](../../../../../dsh/Generated/2026-11-15/b5-live/B5-BACKLOG.md)。 |
+| B7 终包内容、隔离加载及冒烟 | **通过，加载采用留档** | 终包 SHA256 `FAB470C8015833516D7D6960C02A4E80B3398DBA5B66FFD0E76D80F27680C86B`。归档内 55 文件（49 个 `lib/` 文件）与文件清单、解包件和当前源码一致。9897 日志注册 9 命令、12 工具，S1 `cmd-2d0fbc58-1/2/3` 及独立账本确认空账本 `/post` → `/claim` → `/context`。见 [终包证据](../../../../../dsh/Generated/2026-11-16/iso-b2/package2/) 和 [启动日志](../../../../../dsh/Generated/2026-11-16/iso-packed2/web.log)。 |
+| B7 新契约公开面与发布检查 | **失败** | 斜杠命令和工具清单已核实，旧写入旁路按回归拒绝。终包仍带并注册旧向导的页面、数据与拒绝提交路由，9896 实查 `/handoff-wizard` 和 `/handoff-wizard/data` 有响应，包内 `lib/client.js` 仍调用旧入口。`clean-gate` 对 55 个文件扫描命中 11 处 `abs-win-path`，退出码 1，分布于 `bootstrap.js`、`commands.js`、`bindings.js`。保留新契约仍需的 `releasePost`、受控 `release` 工具及历史读取。见 [默认路由](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js#L1282) 和 [发布检查配置](../../../plugins/dsh-domain-bridge/package.json#L63)。 |
+| B7 隔离升级与回退 | **账本及材料恢复通过，升级后活动归档未验证** | 针对旧插件 `57b694a`、终包、恢复旧插件，日志分别显示旧 12、新 9、旧 12 条命令。实际账本 rev 6 → 9 → 6，恢复的 5 个状态文件与升级前快照和清单一致，`p3` 恢复原任职及四次换任原因。现存回退样本 13 个材料文件匹配升级前清单。报告称回退后剩三个原因，与快照不符。留档有升级后 `posts.json`、哈希及会话，缺回退前完整升级后活动留档的可核对路径。见 [回退证据](../../../../../dsh/Generated/2026-11-16/iso-rollback/)。 |
 
 ## 交给 DSH 的补办清单
 

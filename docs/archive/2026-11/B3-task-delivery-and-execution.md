@@ -8,9 +8,9 @@
 
 | 现状证据（仓库基线 `57b694a`） | 对 B3 的含义 |
 | --- | --- |
-| [`messaging.js`](../../plugins/dsh-domain-bridge/lib/adapters/dsh/messaging.js) 的 `resolveTargetByLedger` 通过 `ownerSessionId` 定位现任，空岗返回 `post-vacant`。成功回执见同文件约第 1100 行，说明宿主收下消息 | 分派方收到送达回执后仍要跟进接手。预备继任只有在换任提交后才成为按岗分派的对象 |
-| [DSH 投递调查](../../../../dsh/Generated/2026-11-14/context-assembly/M3-delivery.md) 的 F1-3、F1-4 和场景矩阵，使用真实插件和桩宿主复现重复投递，回执无接手或完成事实 | 沿用消息作沟通渠道。由负责人记录承诺，重复提醒核对原条目 |
-| [`mission.mjs`](../../framework/tools/mission.mjs) 的 `cmdDeclare` 按会话登记，`cmdComplete` 更新旧记录 | 原调用继续兼容。持续工作以岗位文件为准，避免双写进度和完成状态 |
+| [`messaging.js`](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/messaging.js) 的 `resolveTargetByLedger` 通过 `ownerSessionId` 定位现任，空岗返回 `post-vacant`。成功回执见同文件约第 1100 行，说明宿主收下消息 | 分派方收到送达回执后仍要跟进接手。预备继任只有在换任提交后才成为按岗分派的对象 |
+| [DSH 投递调查](../../../../../dsh/Generated/2026-11-14/context-assembly/M3-delivery.md) 的 F1-3、F1-4 和场景矩阵，使用真实插件和桩宿主复现重复投递，回执无接手或完成事实 | 沿用消息作沟通渠道。由负责人记录承诺，重复提醒核对原条目 |
+| [`mission.mjs`](../../../framework/tools/mission.mjs) 的 `cmdDeclare` 按会话登记，`cmdComplete` 更新旧记录 | 原调用继续兼容。持续工作以岗位文件为准，避免双写进度和完成状态 |
 
 ## 从投递到验收
 

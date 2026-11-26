@@ -1,6 +1,6 @@
 # 1.0 测试清单
 
-2026-11-18 的 V34 验收快照。**59 个套件、2682 个用例或断言通过、0 跳过。** 相对 V33 新增三项宿主抛错及重放回归，隔离候选包指纹保持一致。 [V34 验收记录](../architecture-review/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核) · [全量留档](../../../../dsh/Generated/2026-11-18/fe/run-all-v34.log) · [套件运行器](../../plugins/dsh-domain-bridge/test/run-all.mjs)
+2026-11-18 的 V34 验收快照。**59 个套件、2682 个用例或断言通过、0 跳过。** 相对 V33 新增三项宿主抛错及重放回归，隔离候选包指纹保持一致。 [V34 验收记录](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核) · [全量留档](../../../../dsh/Generated/2026-11-18/fe/run-all-v34.log) · [套件运行器](../../plugins/dsh-domain-bridge/test/run-all.mjs)
 
 每项列出主要涉及的实现或入口，套件还可能间接覆盖其依赖。文件路径从插件根 `plugins/dsh-domain-bridge/` 起算。
 
@@ -100,5 +100,5 @@
 ## 测试清单的边界
 
 - 当前套件名单由运行器维护，包含快捷菜单排序回归。上表计数记录 V34 当时的结果。发布面检查单独运行 `npm run clean-gate`。 [运行器](../../plugins/dsh-domain-bridge/test/run-all.mjs) · [发布面检查](../../plugins/dsh-domain-bridge/scripts/clean-gate.mjs)
-- 岗位台相关自动化可定位到路由、授权、保存和客户端入口。真实浏览器点保存、冲突后的草稿处理、任职重试与回退前后的活动日志，需要隔离安装包的实跑证据。 [真实宿主补办项](../architecture-review/DSH-FRONTEND-DESK-REVIEW.md#dsh-下一轮补办清单)
+- 岗位台相关自动化可定位到路由、授权、保存和客户端入口。真实浏览器点保存、冲突后的草稿处理、任职重试与回退前后的活动日志，需要隔离安装包的实跑证据。 [真实宿主补办项](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#dsh-下一轮补办清单)
 - 早期测试矩阵可用 `git show 57b694a:docs/TEST-MATRIX.md` 查阅。

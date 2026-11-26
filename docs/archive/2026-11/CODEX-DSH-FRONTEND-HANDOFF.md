@@ -7,34 +7,34 @@
 - 日常 DSH 桌面已加载新版插件和总览。用户在总览指派当前 Codex 聊天担任维护项目主岗，DSH 执行会话担任同项目执行岗。项目材料随同名空主岗创建，统一写入 `<stateDir>/projects/<项目名>/`。
 - 日常实例用 `dsh-codex-first-task-20261124` 完成一次真实双向 `followup`。执行岗收到只读工作区核对，当前 Codex 聊天收到执行岗按岗位回投的实际结果。两边收件箱都有已送达记录。随后用原文和原操作号重提，返回同一个消息标识，收件箱仍只有一条记录且保留原送达时间。
 - 源码验收覆盖 DSH 中继停止后重新读取待投回报、同号重放、Codex 聊天归档和缺失。日常宿主关闭期间入队的 `dsh-codex-resume-selection-fix-20261124` 在启动后自动唤醒原执行会话。宿主记录显示本轮实际请求走 `opendesign / deepseek-v4.1-flash`，回合完成，执行岗回复于收件后约 39 秒送达同一 Codex 聊天。恢复依据会话最近的模型选择，沿用宿主已准备好的请求参数。执行岗换任另行验收。
-- Codex 项目主岗可用 `relay-content` 读取职责、项目共同目标、长期目标和短期任务及其版本，按用户指示分段保存。职责复用岗位事务，其余三段复用岗位台的版本校验和写入。 [本机 CLI](../../plugins/dsh-domain-bridge/bin/post-owner.mjs)
+- Codex 项目主岗可用 `relay-content` 读取职责、项目共同目标、长期目标和短期任务及其版本，按用户指示分段保存。职责复用岗位事务，其余三段复用岗位台的版本校验和写入。 [本机 CLI](../../../plugins/dsh-domain-bridge/bin/post-owner.mjs)
 - 已实现宿主用户在总览详情就地维护四项内容。隔离验证覆盖在任与空岗，权限拒绝、旧版本拒绝、版本冲突保留草稿、同号重试、保存后重读。插件和总览已配套安装到日常桌面，运行中的宿主返回了新版页面，编辑入口返回已登录用户授权要求。真实登录后的编辑保存待实点。
 - 维护项目已可按岗位派发和验收。体系主岗由宿主所有者按现有恢复入口办理。第一阶段跨宿主协作用 `followup`，接入其他宿主时可利用现成的 A2A 适配并保留岗位账本的权限判定。
 
 ## 2026-11-24 总览岗位流程
 
-- 在总览的项目下点加号，直接填写岗位名称、职责、长期目标和短期任务，项目共同目标从现有材料带出。可以把一句岗位范围交给在任项目主会话起草，在主会话里审阅后填回表单。宿主用户用曾经终结的岗位名重新开岗会得到新编号，历史记录与文件仍归原编号。 [开岗与详情复用的材料服务](../../plugins/dsh-domain-bridge/lib/adapters/dsh/post-fields.js)
-- 总览的认领与交接由宿主用户发起。已有会话先列岗位所在工作区，可展开其他工作区。新建会话可选工作区、模型、思考强度、Agent 预设和沙箱权限。首条提示词可在提交前编辑，岗位账本确认任职后才加入宿主队列。交接建议从保存的岗位材料整理。 [宿主会话适配](../../plugins/dsh-domain-bridge/lib/adapters/dsh/owner-sessions.js)
+- 在总览的项目下点加号，直接填写岗位名称、职责、长期目标和短期任务，项目共同目标从现有材料带出。可以把一句岗位范围交给在任项目主会话起草，在主会话里审阅后填回表单。宿主用户用曾经终结的岗位名重新开岗会得到新编号，历史记录与文件仍归原编号。 [开岗与详情复用的材料服务](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/post-fields.js)
+- 总览的认领与交接由宿主用户发起。已有会话先列岗位所在工作区，可展开其他工作区。新建会话可选工作区、模型、思考强度、Agent 预设和沙箱权限。首条提示词可在提交前编辑，岗位账本确认任职后才加入宿主队列。交接建议从保存的岗位材料整理。 [宿主会话适配](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/owner-sessions.js)
 
 ## 2026-11-23 联调进度
 
 - 原联调聊天在 9916 重启后收取并确认了 `dsh-init-9916`，回信已投给 DSH 在任会话。真实重连再次收取相同消息时跳过，没有启动第二轮。 [恢复与回投回执](<D:/CodexData/Generated/2026-11-22-dsh-relay-pilot/dsh-init-9916-recovery-20261123044704495.json>)
 - 当前 Codex Desktop 聊天在运行中收到原生投递探针 `DESKTOP-PROBE-9916-5EC2`，原生接口返回的目标与当前聊天一致。现在要把桌面收件、回执和 DSH 回投落到同一个岗位绑定。原联调聊天和当前聊天仍是两条聊天。
 - 9916 的 DSH 执行岗已回投 `dsh-boundary-review-9916-result`，原联调 Codex 聊天已确认。评审基于仓库已有的适配器契约与岗位原语，并把开岗填写和槽位样式拆成两个验收项。恢复执行时沿用 `opendesign / deepseek-v4.1-flash`，隔离模型配置明确了本会话所需的 `high` 推理强度。
-- 普通岗和项目主岗的总览管理走 `/hub/manage`。体系主岗换任要求本地维护权限，目前总览管理接口会拒绝体系主岗，且候选人解析只认识原生 DSH 会话。正式接入需要让宿主所有者能从已验证的外部协作会话中选择继任者，并在接任确认后使用现有交接原语提交。独立测试账本已验证会话直接提交被拒、宿主所有者的一次提交完成换任、前任权限撤销、同号重试返回原回执。 [权限](../../plugins/dsh-domain-bridge/lib/core/authority.js) · [总览管理](../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js)
+- 普通岗和项目主岗的总览管理走 `/hub/manage`。体系主岗换任要求本地维护权限，目前总览管理接口会拒绝体系主岗，且候选人解析只认识原生 DSH 会话。正式接入需要让宿主所有者能从已验证的外部协作会话中选择继任者，并在接任确认后使用现有交接原语提交。独立测试账本已验证会话直接提交被拒、宿主所有者的一次提交完成换任、前任权限撤销、同号重试返回原回执。 [权限](../../../plugins/dsh-domain-bridge/lib/core/authority.js) · [总览管理](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js)
 
 ## 2026-11-22 联调进度
 
 - 9916 的 `legacy` 实例使用本轮独立账本 `D:/CodexData/Generated/2026-11-22-dsh-relay-pilot/home/state`。`relaypilot:p1` 绑定持久 Codex 聊天 `01a20298-64a7-7072-aecf-8aeaeb08f982`，`relaypilot:p2` 由隔离 DSH 测试会话担任。模型明确选用 `opendesign / deepseek-v4.1-flash`。
 - Codex 分别派出 `relay-pilot-a` 与 `relay-pilot-b`。DSH 现任在真实回合通过 `send` 投回 `42` 和 `47`。两个回合分别调用确认工具，独立 App Server 从同一线程重读到两条原文和确认。 [双向回执](<D:/CodexData/Generated/2026-11-22-dsh-relay-pilot/relay-proof.json>) · [DSH 模型与事件](<D:/CodexData/Generated/2026-11-22-dsh-relay-pilot/dsh-model-proof.json>)
-- 跨宿主投递在隔离实例显式启用，当前使用本机岗位与线程绑定、岗位收件箱及同号入队去重。真机验收按发起、入队、收取、确认和回投分别取证。 [接入实现](../../plugins/dsh-domain-bridge/lib/adapters/codex/relay.js) · [复验脚本](../../plugins/dsh-domain-bridge/test/codex-relay-live.mjs)
+- 跨宿主投递在隔离实例显式启用，当前使用本机岗位与线程绑定、岗位收件箱及同号入队去重。真机验收按发起、入队、收取、确认和回投分别取证。 [接入实现](../../../plugins/dsh-domain-bridge/lib/adapters/codex/relay.js) · [复验脚本](../../../plugins/dsh-domain-bridge/test/codex-relay-live.mjs)
 - `relaypilot:p2` 的现任在 9916 主动投递 `dsh-init-9916`。首次收取时，绑定的聊天有活跃写入者，独立接收进程无法接手，消息保持 `pending`。后续恢复结果见上面的 2026-11-23 记录。
 - 用户已在 9916 的真实侧栏确认能够读取 `relaypilot:p2` 的正文。此前用未任职的 `session-80a794…` 打开同一岗位时显示无权。两种状态继续沿用岗位台的授权读取。 [浏览器取证](<D:/CodexData/Generated/2026-11-22-dsh-post-detail-verification/final>)
 - 同一岗位保有下沉槽，现任卡填入槽内。空岗提供认领和终结，体系主岗不显示终结，现任卡提供换任和退出。DSH 现任可打开其会话，匹配实时任职绑定的 Codex 主会话显示为外部现任。详情与关闭使用图标和悬浮说明。
 - 体系总览直接打开普通岗、主岗和空岗详情。只读接口 `/hub/post` 通过 DSH 确认已登录的宿主所有者，无需选中或打开会话。会话工具和原岗位台分别沿用自己的读取与编辑授权。
 - 开空岗、给已有会话代认领或换任、代退出和终结空岗通过 `/hub/manage` 由已登录的宿主用户办理。适用于普通岗和项目主岗。本人认领、本岗退出以及从会话发出的命令仍按实际会话判权。通过新建会话换任沿用 DSH 会话入口，体系主岗建制和恢复沿用原有入口。
 - 9916 已恢复并部署上述岗位管理。独立 Chrome 使用真实操作窗口与测试账本，确认无会话及选中普通会话两种状态都能以宿主用户开空岗。9916 的匿名写入返回 401，部署前后岗位账本一致。 [开岗验收截图](<D:/CodexData/Generated/2026-11-22-dsh-owner-management/browser/open-with-worker-selected.png>)
-- Codex 确认工具先把收件回执写入账本，再返回成功。模拟断线发生在确认后、回合结束前，重连后同一条消息仍为已送达且没有重复投递。已确认过的回执恢复和未确认回合的处置采用各自的证据。 [接收回归](../../plugins/dsh-domain-bridge/test/codex-relay.test.mjs)
+- Codex 确认工具先把收件回执写入账本，再返回成功。模拟断线发生在确认后、回合结束前，重连后同一条消息仍为已送达且没有重复投递。已确认过的回执恢复和未确认回合的处置采用各自的证据。 [接收回归](../../../plugins/dsh-domain-bridge/test/codex-relay.test.mjs)
 - 隔离 `relaypilot` 的职责已改为持续负责的范围，单次联调留在短期任务。体系主与项目主可以在权限内维护本岗职责，职责写入沿用版本、操作号和审计。Codex 端目前的跨宿主工具用于投递与确认，正式主会话的内容维护入口和日常宿主接入仍待联调。 [职责与自主边界](B1-context-assembly.md) · [新版浏览器取证](<D:/CodexData/Generated/2026-11-22-dsh-post-slot/browser-final>)
 
 以下保留前一轮的部署和取证记录。
@@ -72,7 +72,7 @@
 
 建议采用开放接口与首个参考适配。体系维护岗位、任职、授权和交接。插件提供可版本化的接入契约并复用岗位收件箱。DSH 和 Codex 各自维护宿主适配，后续接入者按契约自行实现。
 
-现有内核已定义适配器方法和 `ActorContext`。实施从该适配器契约起步，通过本机所有者授权的接入登记验证外部实例与会话。第三方连接器只取得其绑定允许的操作，宿主名称与调用者自报字段不能授予权限。接入接口先覆盖消息、回执和能力查询，岗位写入用独立授权入口。 [适配器契约](../../plugins/dsh-domain-bridge/lib/core/adapter-contract.js) · [身份与信任](../../plugins/dsh-domain-bridge/lib/core/actor.js)
+现有内核已定义适配器方法和 `ActorContext`。实施从该适配器契约起步，通过本机所有者授权的接入登记验证外部实例与会话。第三方连接器只取得其绑定允许的操作，宿主名称与调用者自报字段不能授予权限。接入接口先覆盖消息、回执和能力查询，岗位写入用独立授权入口。 [适配器契约](../../../plugins/dsh-domain-bridge/lib/core/adapter-contract.js) · [身份与信任](../../../plugins/dsh-domain-bridge/lib/core/actor.js)
 
 | 层 | 负责内容 |
 | --- | --- |
@@ -93,8 +93,8 @@
 ## 前端已经做到哪里
 
 - 已复用 HEAD `57b694a` 冻结前的快捷菜单样式、分组、搜索、键盘导航、确认与结果区。「对当前会话」中的本人操作由实际执行会话办理。开岗和日常岗位管理由已登录宿主用户办理。
-- 总览卡片和快捷菜单进入**同一个操作窗口**。卡片携带岗位 ID 和屏幕上读到的版本，快捷菜单先选岗位，两路进入同一套继任选择、确认和结果页。宿主用户提交沿用已有岗位原语、预期版本和操作号。 [管理入口](../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js)
-- 认领、换任、退出、终结带 `--expected-revision`，五种岗位写入命令带 `--operation-id`。重试沿用同一参数与操作号。提交状态不明时只核对原回执，避免重复创建继任会话。当前待核对记录在宿主窗口内存中，跨页面重载恢复需另验。以 `command/run` 与 `command/done` 关联业务结果，`session.command()` 返回的 `matched` 只表示宿主匹配。 [提交与请求复用](../../plugins/dsh-domain-bridge/lib/client.js#L1314) · [DSH 回执调查](<D:/dsh/Generated/2026-11-20-slots-survey/SURVEY-槽位与command语义-2026-11-20.md>)
+- 总览卡片和快捷菜单进入**同一个操作窗口**。卡片携带岗位 ID 和屏幕上读到的版本，快捷菜单先选岗位，两路进入同一套继任选择、确认和结果页。宿主用户提交沿用已有岗位原语、预期版本和操作号。 [管理入口](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js)
+- 认领、换任、退出、终结带 `--expected-revision`，五种岗位写入命令带 `--operation-id`。重试沿用同一参数与操作号。提交状态不明时只核对原回执，避免重复创建继任会话。当前待核对记录在宿主窗口内存中，跨页面重载恢复需另验。以 `command/run` 与 `command/done` 关联业务结果，`session.command()` 返回的 `matched` 只表示宿主匹配。 [提交与请求复用](../../../plugins/dsh-domain-bridge/lib/client.js#L1314) · [DSH 回执调查](<D:/dsh/Generated/2026-11-20-slots-survey/SURVEY-槽位与command语义-2026-11-20.md>)
 - `/exit` 只交出任职，换任一次提交完成前任离岗和继任上岗。开岗与认领由 1.0 分别办理。旧退役历史可继续展示，界面动作和结果按现有命令语义呈现。
 
 ## 接下来的前端改动
@@ -102,9 +102,9 @@
 会话状态作为主工作区，快捷菜单作为会话内的捷径。卡片保留岗位、现任和状态，把「看详情」与常用操作放在可直接找到的位置。两个入口共用同一套操作页。确认页优先呈现岗位、继任者和执行会话，原命令、操作号与版本供核对。
 
 1. **只读详情已接入。** 会话状态卡片通过宿主所有者的登录态读取职责、项目共同目标、长期目标和短期任务。普通状态卡片使用 `/state` 的概况。
-2. **编辑与保存已接入，待日常桌面验收。** 总览通过宿主所有者授权写入，职责使用岗位事务和岗位版本，材料使用岗位台的分段保存、文件与章节摘要和操作号。冲突时保留草稿并重读当前正文。 [总览编辑入口](../../plugins/dsh-domain-bridge/lib/adapters/dsh/hub-edit.js) · [受控分段保存](../../plugins/dsh-domain-bridge/lib/adapters/dsh/desk-save.js)
+2. **编辑与保存已接入，待日常桌面验收。** 总览通过宿主所有者授权写入，职责使用岗位事务和岗位版本，材料使用岗位台的分段保存、文件与章节摘要和操作号。冲突时保留草稿并重读当前正文。 [总览编辑入口](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/hub-edit.js) · [受控分段保存](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/desk-save.js)
 3. **详情与编辑验收通过后收掉独立「岗位台」入口。** 会话状态承接日常操作和内容维护，复用岗位台目前的后端能力。当前窄版会话状态可浏览。DSH 调查定位到原生右栏渲染槽 `sidebar.right.pane.tab`，如何选中自定义标签还需在实际宿主验证。
-4. **验收交付方式。** 1.0 包的 `files` 包含 `lib/client.js` 和 `space/desk.html`，总览、拓扑与文件视图资源由隔离运行目录单独提供。检查用户实际打开的页面、宿主客户端和资产来源。 [包文件清单](../../plugins/dsh-domain-bridge/package.json#L40) · [总览资产解析](../../plugins/dsh-domain-bridge/lib/adapters/dsh/hub.js#L108)
+4. **验收交付方式。** 1.0 包的 `files` 包含 `lib/client.js` 和 `space/desk.html`，总览、拓扑与文件视图资源由隔离运行目录单独提供。检查用户实际打开的页面、宿主客户端和资产来源。 [包文件清单](../../../plugins/dsh-domain-bridge/package.json#L40) · [总览资产解析](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/hub.js#L108)
 
 5. **开岗填写。** 用户可手填职责、长期目标和短期任务，也可给一句岗位负责范围，由体系主起草供用户确认。项目共同目标默认带出项目内容，修改前说明会影响整个项目。新空岗提交后可从总览读取，已有空岗也可补填。职责表达持续负责的范围，具体工作留在短期任务。
 6. **槽位视觉。** 在任卡边缘基本覆盖下沉槽，仅露细边。新岗位保持现有入口高度，外框与空岗使用同款下沉效果，槽内中央放有轻微浮起效果的圆角加号按钮。保留操作提示、键盘可达及浅色和深色外观。占用状态不提供认领和终结。
