@@ -377,23 +377,24 @@ CLI 的 `--session` 只回答「我以谁的身份做」；**能不能做由账�
 
 体系总览的卡片操作全走这条路由（`POST`，只认宿主所有者会话）。**两个字段名最容易搞混，这里定死**：
 
-| 动作 | 必需字段 | 目标会话 |
+| 动作 | 必需字段 | 目标会话 / 备注 |
 | --- | --- | --- |
-| `claim` | `action, postId, revision, operationId, targetSessionId` | `targetSessionId` |
-| `handoff` | `action, postId, revision, operationId, targetSessionId` | `targetSessionId`（也兼容 `toSessionId`） |
-| `claim-system` | `action, postId, revision, operationId, targetSessionId` | `targetSessionId`（只办既有空缺体系主岗） |
-| `claim-codex` | `action, postId, revision, operationId, threadId` | `threadId`（Codex 聊天 id） |
-| `exit` / `terminate` | `action, postId, revision, operationId` | 不需要 |
-| `post` | `action, postKey, operationId`（可带 `note` 等字段） | 不需要 |
-| `create-project` | `action, name, operationId`（可带三段内容字段） | 不需要 |
-| `claim-new` / `handoff-new` | `action, postId, revision, operationId, firstPrompt`（可带 `model` / `agentPreset` / `permissionPreset`） | 不需要，服务端建会话 |
+| `claim` | `action, postId, revision, operationId, targetSessionId` | 目标会话＝`targetSessionId` |
+| `handoff` | `action, postId, revision, operationId, targetSessionId` | 同上，也兼容 `toSessionId` |
+| `claim-system` | `action, postId, revision, operationId, targetSessionId` | 只办**既有、空缺**的体系主岗 |
+| `claim-codex` | `action, postId, revision, operationId, threadId` | 只对 `layer=project` 的岗；其余回 400 |
+| `claim-new` / `handoff-new` | `action, postId, revision, operationId, firstPrompt`（必填，≤12000 字符） | 服务端先建会话再提交；可选 `model` / `agentPreset` / `permissionPreset` / `workspaceId` / `confirmDanger`（`confirmDanger:true` 是对**全盘权限档**的二次确认） |
+| `exit` / `terminate` | `action, postId, revision, operationId` | 不需要目标会话 |
+| `post` | `action, postKey, operationId`（可带 `note`） | 不开会话 |
+| `create-project` | `action, name, operationId`（可带三段内容字段） | 写到状态目录的 `projects/<项目名>/` |
+| `draft-post` | `action, operationId`（可带 `postKey` / `brief`） | **只起草回执，不写账本** |
 
-四条硬规则：
+规则：
 
 1. **`targetSessionId` 是接口字段**，`toSessionId` 只属原语层（`menu.js` 解析后转换）。2026-11-26 那次 DEF-4「P0 阻断」就是把这两个名字写反造成的——用 `toSessionId` 打接口会 400。
 2. **缺目标会话** ⇒ `400 {code:'INVALID_BODY'}`，文案指明缺哪个字段，**零写盘**；不会再回「目标会话已归档、删除或不可办理任职」（那句会把"没给字段"误导成"会话坏了"）。
-3. `operationId` 必须是 `ui-owner-<...>` 形状，缺了或形状不对 ⇒ 400。
-4. 体系主岗的任职管理不走这里（`claim-system` 只用于恢复既有空缺），普通 `claim` / `handoff` 对体系主岗回 403。
+3. **`operationId` 形状**：`^ui-owner-[a-z0-9-]{1,96}$`，**带 `i` 标志 ⇒ 大小写不敏感**，后缀 1–96 位。缺了或形状不对 ⇒ 400。
+4. **体系主岗一律走专用入口**：普通 `claim` / `handoff` 回 403，`claim-new` / `handoff-new` 同样回 403（在 `createOwnerSession` 里按 `layer` 拦）；`claim-system` 只用于恢复**既有空缺**的体系主岗。
 
 ## 安全边界
 
