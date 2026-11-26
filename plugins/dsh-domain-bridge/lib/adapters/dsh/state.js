@@ -55,11 +55,12 @@ import { resolveSystemRoot } from './bootstrap.js'
 // 2.0（T16 收尾）：暂停能力下线后，存储层只剩**会话退役记录**（`/retire` 写的那条 session 级记录；
 // `retire.js` 的 `isRetired()` 读它）。这里只取"全量列出"这一件事。
 import { loadDomainStates } from '../../core/session-records.js'
-import { readBook, terminatedPosts, postState } from '../../core/posts.js'
+import { activePosts, readBook, terminatedPosts, postState } from '../../core/posts.js'
 import { resolveProject } from '../../core/project-resolver.js'
 // A+C（2026-11-12）：骨架位置（项目根 + PROJECT.md 在哪、怎么来的）的唯一解析入口。
 import { resolveProjectFacts } from '../../core/project-facts.js'
 import { readIdentity } from '../../core/ledger-identity.js'
+import { boundCodexPost, desktopRelayBindings, readRelayBinding } from '../codex/relay-store.js'
 import { loadInboxes } from './messaging.js'
 import { readUiOpen } from '../../core/ui-open.js'
 // 「（已退役）」这个前缀的**唯一源**在 session-factory（markRetired 就是写它）；
@@ -435,8 +436,15 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
     if (!row.sources.includes(source)) row.sources.push(source)
     projectNames.set(clean, row)
   }
-  // 项目来源只剩两处：在任表（有人在岗的项目）∪ 索引里的项目根（"老项目"靠它被发现）。
   for (const row of dutyRows) touch(row.project, 'duty')
+  const mainPostsByProject = new Map()
+  for (const post of activePosts(book)) {
+    if (post.layer === 'domain') continue
+    const name = cleanProjectName(post.project)
+    touch(name, 'post')
+    const previous = mainPostsByProject.get(name) || {}
+    mainPostsByProject.set(name, { ...previous, [post.layer]: post })
+  }
   const roots = index && Array.isArray(index.projectRoots) ? index.projectRoots : []
   const rootDepth = (value) => String(value).split(/[\\/]+/).filter(Boolean).length
   for (const root of roots) {
@@ -451,29 +459,15 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
 
   const projects = [...projectNames.values()]
     .map((row) => {
-      const mainKey = `${row.name}:main`
-      const systemKey = `${row.name}:system`
-      const mainReg = dutyRows.find((item) => String(item.key).toLowerCase() === mainKey) || null
-      const systemReg = dutyRows.find((item) => String(item.key).toLowerCase() === systemKey) || null
+      const head = mainPostsByProject.get(row.name)
+      const mainReg = dutyRows.find((item) => item.layer === 'project' && cleanProjectName(item.project) === row.name) || null
+      const systemReg = dutyRows.find((item) => item.layer === 'system' && cleanProjectName(item.project) === row.name) || null
       /* 2026-11-12（用户真机撞到，是真 bug）：**体系身份不能挂在"有人占着 system 岗"上**。
          原来 `isSystem = Boolean(systemReg)`，而 `systemReg` 来自在任表（只有在任的行）——
          于是把 system 岗的负责人清空、或那个人退役，这个项目立刻从"体系"掉成"未接入项目"，
          岗位槽整块消失。体系是**结构**不是**某个人**：账本里只要还有未终结的 `system` 岗，
          这个项目就是体系；有没有人在任是另一回事（那由岗位行的三态表达）。 */
-      const systemPostInLedger = (() => {
-        const postsObj = book && book.posts ? book.posts : {}
-        const name = row.name.toLowerCase()
-        return (
-          Object.values(postsObj).find(
-            (post) =>
-              post &&
-              String(post.project || '').toLowerCase() === name &&
-              String(post.name || '').toLowerCase() === 'system' &&
-              !String(post.terminatedAt || ''),
-          ) || null
-        )
-      })()
-      const isSystemProject = Boolean(systemReg) || Boolean(systemPostInLedger)
+      const isSystemProject = Boolean(systemReg || head?.system)
       const domains = dutyRows
         .filter((item) => item.layer === 'domain' && String(item.project || '').toLowerCase() === row.name)
         .map((item) => {
@@ -526,9 +520,9 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
         // 接入状态：**纯结构判据**——有人在账本里占着 <项目>:main 才算接入（体系项目另有 system 岗）。
         // ⚠️ 它**不看** PROJECT.md 在不在：骨架文件能被搬走，岗位结构不会。这两件事以前被混成一件，
         // 就是"资格整块消失"那类事故的根。
-        adoption: isSystemProject ? 'system' : main ? (main.online ? 'adopted' : 'adopted-offline') : 'unregistered',
+        adoption: isSystemProject ? 'system' : main?.online ? 'adopted' : main || head?.project ? 'adopted-offline' : 'unregistered',
         group: groupOfRow(row, projectNames),
-        root,
+        root: facts.root || root,
         // 项目根是靠哪一档拿到的：explicit / ledger / binding / cwd / none / ambiguous（说不清就不给路径）。
         rootSource: facts.rootSource,
         // 骨架位置（GUI 直接显示这一段，别再自己拼路径）：
@@ -785,11 +779,14 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
   // 岗位自己没有一个能独立存在的表；解耦后岗位可以是空岗，面板必须能看见"有这个岗、只是没人"。
   // 三态判据（与 release/claim 的落盘口径严格对齐）：
   //   staffed    ＝ sessionId 有值（有人在任）
-  //   vacant     ＝ sessionId 为空，但有 createdAt/postNote（这岗位存在过，现在空着）
+  //   vacant     ＝ sessionId 为空，但有 createdAt（这岗位存在过，现在空着）
   //   terminated ＝ 状态目录里有 terminatedAt 墓碑（曾经终结过；可能同时又是个空岗）
   // 只读，绝不改任何文件；算不出就留空 + warnings 说一句，不让面板变红。
   let posts = []
   try {
+    const relayBinding = readRelayBinding(stateRoot(config.stateDir))
+    const codexPostIds = new Set(desktopRelayBindings(book).map((binding) => binding.postId))
+    if (relayBinding) codexPostIds.add(boundCodexPost(book, relayBinding)?.postId)
     // 2.0（T16 收尾）：三态岗位表就是账本本身。旧版从 owners 条目 + 墓碑联合派生，
     // 还带一个 `hasPostRecord`（猜"这条是不是老格式"）——账本里 `createdAt` 是真字段，不用猜。
     for (const post of Object.values((book && book.posts) || {})) {
@@ -800,16 +797,19 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
         postId: post.postId,
         name: post.name,
         layer: post.layer,
+        ...(post.meta?.projectMain === true && { projectMain: true }),
         inBook: true,
         project: post.project ?? null,
         domain: post.name ?? null,
         state: postState(post),
         sessionId: post.ownerSessionId || null,
+        ...(codexPostIds.has(post.postId) && { host: 'codex' }),
         since: post.since ?? null,
         createdAt: post.createdAt ?? null,
         createdBy: post.createdBy ?? null,
-        postNote: post.note || null,
-        note: post.note || '',
+        // Preserve the overview field shape. The duty body is returned by authorized detail reads.
+        postNote: null,
+        note: '',
         revision: post.revision == null ? 0 : post.revision,
         // T15（1.0 契约）：交接窗口（`/handoff` 写进账本）——GUI 靠它渲染「交接中」。
         pendingHandoff: post.pendingHandoff ?? null,

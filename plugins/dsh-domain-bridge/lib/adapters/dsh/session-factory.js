@@ -18,7 +18,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { TRACE_ID, TRACE_ID_V042, TRACE_ID_V061, loadIndex, emptyIndex, shortId, describe, dutyMap, textOf, normalizeModelConfig, isFullSessionId, stateRoot, messageOf, dirLabelOf } from '../../core/shared.js'
+import { TRACE_ID, TRACE_ID_V042, TRACE_ID_V061, loadIndex, emptyIndex, shortId, describe, dutyMap, textOf, normalizeModelConfig, isFullSessionId, isSessionIdLike, stateRoot, messageOf, dirLabelOf } from '../../core/shared.js'
 import { liveTopLevel } from './host-glue.js'
 import { warn, tool } from './tools.js'
 import { domainEnvelope, domainMessage } from './messaging.js'
@@ -523,11 +523,9 @@ export function getAgentPresets(ctx) {
 
 /**
  * 从**存档**里读这次拉活需要的两样东西（只读、永不抛）：
- *   - `config`：最近一条 `request/header` 事件的 `data.header.config`（provider/model[/reasoningEffort]）。
- *     形状依据：agent-loop 写事件时是 `session.append("request/header", {header, reason})`
- *     （dsh-agent-loop/lib/index.js:1214-1228，header 由 canonicalHeader() 造），而宿主的
- *     `modelSelection` 投影就是从 `event.data.header.config` 里取 provider/model 的
- *     （dsh-api-session-controller/lib/index.js:2077-2082）——同一处取值，不另造口径。
+ *   - `config`：宿主尚未应用的显式模型选择，或上一次实际请求使用的模型。
+ *     模型选择由 `model/selection` 记录。同一选择进入请求后，保留最后使用的选择。
+ *     请求头记录的适配器默认推理强度不属于会话的显式选择。
  *   - `presetId`：存档 header 的 `agentPreset`（SessionHeader 的公开可选字段）。
  * 读不到（服务没挂 / 会话不存在 / 读失败）⇒ 一律 `source:'none'`，**不是错误**。
  */
@@ -538,21 +536,22 @@ export async function archivedWakeSources(ctx, sessionId) {
   try {
     const read = await query.readSession(sessionId)
     const events = Array.isArray(read?.events) ? read.events : []
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index]
-      if (event?.type !== 'request/header') continue
-      const config = event?.data?.header?.config
-      if (config && config.provider && config.model) {
-        out.config = {
-          provider: String(config.provider),
-          model: String(config.model),
-          // 用 `in` 判断而不是 `!== undefined`：这里只搬事实，不替它决定"要不要带 effort"。
-          ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort }),
-        }
-        out.source = 'session-header'
+    let pending = null
+    let lastUsed = null
+    for (const event of events) {
+      if (event?.type === 'model/selection') {
+        pending = modelSelectionOf(event.data)
+      } else if (event?.type === 'request/header') {
+        const header = event.data?.header
+        const config = header?.config
+        if (!config) continue
+        const { reasoningEffort, ...route } = config
+        lastUsed = modelSelectionOf(header.adapterDefaults?.reasoningEffort === true ? route : { ...route, reasoningEffort })
+        if (sameModelChoice(pending, lastUsed)) pending = null
       }
-      break
     }
+    out.config = pending ?? lastUsed
+    out.source = pending ? 'session-selection' : lastUsed ? 'session-header' : 'none'
     const preset = read?.session?.agentPreset
     if (typeof preset === 'string' && preset.trim()) out.presetId = preset.trim()
   } catch (error) {
@@ -590,6 +589,7 @@ export async function resolveWakeWiring(ctx, sessionId) {
     agentOptions: null,
     agentOptionsSource: 'none',
     selection: archived.config ?? defaultSelection,
+    selectionSource: archived.config ? archived.source : defaultSelection ? 'ctx.agentDefaultModel' : 'none',
     presetId: archived.presetId,
     archiveError: archived.error,
   }
@@ -611,11 +611,12 @@ export async function resolveWakeWiring(ctx, sessionId) {
  * 与宿主版本的差别（刻意简化）：不装第三条 `agent/pre-step` 的「换模型通知」
  * 持久事件，也不用 assembled 快照——我们的 selection 在会话存活期内是常量，不存在并发切换。
  */
-export function installWakeSelection(agentCtx, selection) {
+export function installWakeSelection(agentCtx, selection, preservePreparedModel = false) {
   agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
     const selected = selection
     const assembled = await next()
     if (selected === null || selected === undefined) return assembled
+    if (preservePreparedModel && assembled.variables?.provider && assembled.variables?.model) return assembled
     return {
       ...assembled,
       variables: { ...assembled.variables, provider: selected.provider, model: selected.model },
@@ -624,6 +625,7 @@ export function installWakeSelection(agentCtx, selection) {
   agentCtx.on('agent/request', async (_payload, next) => {
     const resolved = await next()
     if (selection === null || selection === undefined) return resolved
+    if (preservePreparedModel && resolved.provider && resolved.model) return resolved
     const { reasoningEffort: _inheritedEffort, ...withoutInheritedEffort } = resolved
     return {
       ...withoutInheritedEffort,
@@ -648,7 +650,7 @@ export function buildWakeSetup(ctx, wiring, setupState) {
   return async (agentCtx) => {
     try {
       if (wantsSelection && agentCtx && typeof agentCtx.on === 'function') {
-        installWakeSelection(agentCtx, wiring.selection)
+        installWakeSelection(agentCtx, wiring.selection, wiring.preservePreparedModel === true)
         setupState.selection = true
       }
       const presets = getAgentPresets(ctx)
@@ -1102,6 +1104,9 @@ export function normalizeModelRows(raw) {
         typeof item.reasoning === 'boolean' || typeof item.reasoning === 'string'
           ? item.reasoning
           : Boolean(item.reasoning)
+      if (Array.isArray(item.reasoning?.efforts)) {
+        row.reasoningEfforts = item.reasoning.efforts.map((effort) => textOf(effort?.id)).filter(Boolean)
+      }
     }
     out.push(row)
   }
@@ -2112,6 +2117,9 @@ export function buildCreateSessionTool(ctx, config) {
         // With workspaceId the host derives cwd from workspace.path (:694), which also makes the
         // attach realpath validation pass by construction (dsh-workspace/lib/index.js:111-129).
         const request = workspaceId === null ? cwdRequest : { workspaceId, ...presetPart }
+        // The owner workflow creates a blank successor, then commits the assignment before prompting.
+        const prepareSessionId = isFullSessionId(exec?.prepareSessionId) ? exec.prepareSessionId : null
+        if (prepareSessionId) request.sessionId = prepareSessionId
 
         // Reported verbatim so a caller can see exactly which rung of the degrade ladder fired.
         // Every key is always present (null/boolean), so the result stays lossless JSON.
@@ -2220,7 +2228,7 @@ export function buildCreateSessionTool(ctx, config) {
             workspaceInfo.attached = false
             workspaceInfo.attachError = attachFailure.error
             created = attachFailure.sessionId === null ? {} : { sessionId: attachFailure.sessionId }
-          } else if (workspaceId !== null) {
+          } else if (workspaceId !== null && !prepareSessionId) {
             // (b) The workspaceId request failed outright (e.g. workspace/not-found) => degrade to
             //     the byte-identical v0.3.1 {cwd} request, ONCE. A second failure is final.
             workspaceInfo.attached = false
@@ -2409,7 +2417,9 @@ export function buildCreateSessionTool(ctx, config) {
 
         // Enqueue the startup task with the SAME v4 shape send uses (one builder only).
         let scheduled
-        if (!agent) {
+        if (prepareSessionId) {
+          scheduled = { ok: false, reason: 'deferred-until-assignment' }
+        } else if (!agent) {
           scheduled = {
             ok: false,
             reason: 'agent-not-found-after-create',
@@ -2432,9 +2442,11 @@ export function buildCreateSessionTool(ctx, config) {
         // `claim` 段去讲"这个能力已经没有了"——那段只是历史说明，会把一屏回执的头条占掉。
 
         const observed = agent ? describe(agent, emptyIndex()) : null
-        const taskLine = scheduled.ok
-          ? `开工任务已排进去（将被唤醒开始干活）；它回话用 send，target=${replyKey}。`
-          : `但开工任务没排进去（见 scheduled.reason）。`
+        const taskLine = prepareSessionId
+          ? '会话已准备，第一条提示词由任职入口在提交后投递。'
+          : scheduled.ok
+            ? `开工任务已排进去（将被唤醒开始干活）；它回话用 send，target=${replyKey}。`
+            : `但开工任务没排进去（见 scheduled.reason）。`
         // v0.9.x：卡的情况必须说清楚——人要知道"接任者第一轮只会读那一个文件"。
         const cardLine = !handoffCardReport
           ? ''

@@ -15,7 +15,7 @@
  * 十条硬规矩（改这个文件之前先读一遍，测试逐条钉着）：
  *   1. `bindings` 决定项目身份，`cwd` 只提供候选提示；解析失败**绝不**悄悄退回目录名。
  *   2. 一个目录只能绑**一个**项目；一个项目可绑**多个**目录。
- *   3. 父子判定必须**按路径段**比，不许字符串前缀（`d:/p/a` vs `d:/p/abc`）。
+ *   3. 父子判定必须**按路径段**比，不许字符串前缀（`p/a` vs `p/abc`）。
  *   4. 同级多命中 ⇒ **报冲突**，不猜。
  *   5. 允许**没有任何目录**的纯账本项目。
  *   6. 路径规范化：盘符小写、分隔符 `/`、`..` 消解、末尾分隔符剥离、UNC 单独标记。
@@ -185,7 +185,7 @@ function invalidPath(error) {
 }
 
 /**
- * 把 `d:/p/../..` 这类段序列消解掉：`.` 去掉，`..` 回退一段，**在根之上不再上**。
+ * 把 `p/../..` 这类段序列消解掉：`.` 去掉，`..` 回退一段，**在根之上不再上**。
  * `floor` 是"根已经占掉的段数"（UNC 的 server/share 占 2 段，不许被 `..` 弹掉）。
  */
 function resolveSegments(parts, floor) {
@@ -233,7 +233,7 @@ function canonicalOf(raw) {
     }
   }
 
-  // ---- Win32：'d:/...' ----
+  // ---- Win32：盘符形式 ----
   const drive = /^([a-zA-Z]):(\/|$)/.exec(text)
   if (drive) {
     if (drive[2] === '') {
@@ -272,7 +272,7 @@ function canonicalOf(raw) {
  * 路径规范化（纯函数，不碰盘、**不解析符号链接**）。
  *
  * 规则：盘符小写、分隔符统一 `/`、`.` 段去掉、`..` 消解（在根之上不许再上）、
- *       末尾分隔符剥离（但根 `d:/` 保留）、UNC（`//server/share/...`）单独标 `pathKind:'unc'`。
+ *       末尾分隔符剥离（但根保留）、UNC（`//server/share/...`）单独标 `pathKind:'unc'`。
  * 大小写：Win32 / UNC 全小写（这两个平台路径大小写不敏感，"同一个目录只有一种写法"是冲突检测的前提）；
  *         posix 保留原样（大小写敏感，lowercase 会把两个合法目录并成一个）。
  * 相对路径 / 空 / 非字符串 ⇒ `{ok:false, error}`，**不猜**。
@@ -295,10 +295,10 @@ export function normalizePath(raw) {
 /**
  * `ancestor` 是否是 `descendant` 的**严格**祖先（按路径段比）。
  *
- * - `isAncestorPath('d:/p/a','d:/p/a/b') === true`
- * - `isAncestorPath('d:/p/a','d:/p/abc') === false`   ← 事故原型的回归护栏
- * - `isAncestorPath('d:/p','d:/p') === false`         ← 自己不是自己的祖先
- * - 任一参数规范化失败 / 根不同（`c:/` vs `d:/`、UNC 共享名不同、posix vs win32）⇒ false
+ * - `isAncestorPath('p/a','p/a/b') === true`
+ * - `isAncestorPath('p/a','p/abc') === false`   ← 事故原型的回归护栏
+ * - `isAncestorPath('p','p') === false`         ← 自己不是自己的祖先
+ * - 任一参数规范化失败 / 根不同（盘符不同、UNC 共享名不同、posix vs win32）⇒ false
  */
 export function isAncestorPath(ancestor, descendant) {
   try {

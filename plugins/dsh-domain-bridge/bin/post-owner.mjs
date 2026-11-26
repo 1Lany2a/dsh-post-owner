@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * dsh-post-owner — 命令行入口（T5：CLI 接入**同一套**原语与锁）。
  *
@@ -13,6 +13,12 @@
  * 用法：
  *   node bin/post-owner.mjs <command> [flags]
  *   commands: post | claim | handoff | release | terminate | status
+ *             recover-system-post               （本机维护：既有空缺体系主岗的代认领）
+ *             relay-send --post <id> --operation-id <id> --message <text>
+ *             relay-content                     （当前 Codex 项目主岗的内容与版本）
+ *             relay-content --segment <duty|projectGoal|longTerm|shortTasks> --text <text>
+ *               --operation-id <id> --expected-revision <n>
+ *               [--expected-file-sha <sha> --expected-section-sha <sha>]
  *             doctor | backup | repair | migrate        （诊断 / 备份 / 修复 / 旧账迁移）
  *   flags:
  *     --state-dir <dir>        账本目录（默认：$DSH_POST_OWNER_STATE_DIR → $DSH_DOMAIN_BRIDGE_HOME/state
@@ -25,7 +31,10 @@
  *     --note <text>            开岗说明 / 终结说明
  *     --reason <text>          handoff 原因
  *     --operation-id <op>      幂等键（重试请带同一个）
- *     --expected-revision <n>  乐观锁
+ *     --expected-revision <n>  预期版本（**受控变更必带**：release / terminate / handoff / recover）
+ *     --expected-owner <sid>   预期现任（与 --expected-revision 各是一把锁，两个都给时都要对）
+ *     --session-store <dir>    会话持久化目录（默认 $DSH_HOME/sessions 或 ~/.dsh/sessions）——
+ *                              用来证明"目标会话确实存在"，找不到就拒绝
  *     --confirm-reuse-name     同项目里有同名墓碑时确认新建
  *     --domains <path>         （migrate）旧账 `domains.json` 路径
  *     --target <dir>           （backup）备份落点
@@ -40,13 +49,17 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { claimPost, handoffPost, openPost, releasePost, terminatePost } from '../lib/core/primitives.js'
+import { claimPost, handoffPost, openPost, releasePost, setDuty, terminatePost } from '../lib/core/primitives.js'
 import { postsView, postsCountsOf, readBook } from '../lib/core/posts.js'
 import { selfCheck, backupState, repairState } from '../lib/core/doctor.js'
 import { planMigration, migrationSummary, applyMigration } from '../lib/core/migrate.js'
 import { inspectBootstrapReset, resetBootstrap, systemGovernanceOf } from '../lib/core/recovery.js'
 import { postsFile } from '../lib/core/posts.js'
 import { bridgeHome, stateRoot } from '../lib/core/shared.js'
+import { desktopRelayBindings, queueRelayMessage } from '../lib/adapters/codex/relay-store.js'
+import { readPostContext } from '../lib/core/post-context.js'
+import { buildDeskPost } from '../lib/adapters/dsh/desk.js'
+import { saveSegment } from '../lib/adapters/dsh/desk-save.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 void here
@@ -126,6 +139,139 @@ function print(receipt) {
   process.exit(receipt && receipt.ok === true ? 0 : 1)
 }
 
+/* ---------------------------------------------------------------- 目标会话的存在性证据 */
+
+/**
+ * **"这个会话真的存在"的证据从哪来**（2026-11-15 用户裁定 Q6）。
+ *
+ * 裁定：完整 id 只能证明**格式**正确；一个随手编出来的 `session-<uuid>` 如果被当成接任者，
+ * 就等于"一串 ID 直接取得体系权限"。所以要向宿主要证据。而本机 CLI 是**独立进程**，
+ * 拿不到宿主的 `ctx`（`ctx.agents.get()` / `ctx.sessionQuery.listSessions()` 都在进程内）。
+ * 能复用的、宿主本来就维护的东西只有一个：**它自己的会话持久化目录**。
+ *
+ * 所以这里按"宿主写下的持久化事实"判定：
+ *   `<sessionStore>/<cwd 桶>/<sessionId>/session.v3.jsonl.*`
+ * 存在 ⇒ 这条会话确实被宿主创建并落过盘。
+ *
+ * 它证明不了什么：证明不了在线、证明不了没被归档、证明不了"操作者是谁"。
+ * 这三件事 CLI 本来也无法证明（见文件头"身份"一段）。**找不到证据就拒绝**，不做"大概齐"。
+ */
+function resolveSessionStore(flags) {
+  const explicit = String(flags['session-store'] ?? process.env.DSH_SESSION_STORE ?? '').trim()
+  if (explicit) return explicit
+  const home = String(process.env.DSH_HOME ?? '').trim()
+  if (home) return path.join(home, 'sessions')
+  const userHome = process.env.USERPROFILE || process.env.HOME || ''
+  return userHome ? path.join(userHome, '.dsh', 'sessions') : ''
+}
+
+function findSessionEvidence(sessionId, storeDir) {
+  const id = String(sessionId || '').trim()
+  if (!id) return { ok: false, reason: 'empty-id' }
+  if (!storeDir || !fs.existsSync(storeDir)) return { ok: false, reason: 'no-store', storeDir }
+  let buckets = []
+  try {
+    buckets = fs.readdirSync(storeDir, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+  } catch (error) {
+    return { ok: false, reason: 'store-unreadable', storeDir, error: String(error && error.message ? error.message : error) }
+  }
+  for (const bucket of buckets) {
+    const dir = path.join(storeDir, bucket.name, id)
+    try {
+      if (!fs.statSync(dir).isDirectory()) continue
+    } catch {
+      continue
+    }
+    let files = []
+    try {
+      files = fs.readdirSync(dir)
+    } catch {
+      continue
+    }
+    // 只认持久化日志本体（`session.v3.jsonl` 及其压缩/分片形态）。
+    const log = files.find((name) => /^session\.v\d+\.jsonl(\.\w+)*$/.test(name))
+    if (log) return { ok: true, storeDir, bucket: bucket.name, log }
+  }
+  return { ok: false, reason: 'not-found', storeDir }
+}
+
+/** 证据不足时统一回执（写清"查了哪里、为什么拒绝"）。 */
+function evidenceFailure(command, sessionId, evidence) {
+  const where = evidence && evidence.storeDir ? evidence.storeDir : '(未解析出会话目录)'
+  return {
+    ok: false,
+    code: 'AUTHORITY_DENIED',
+    message:
+      `没有证据证明 ${sessionId} 是一条真实会话（查的是 ${where} 下的持久化日志）⇒ 拒绝把权限交给它。` +
+      '存量会话确实还没落盘、或目录在别处时，用 `--session-store <dir>` 指出来。',
+    operationId: null,
+    detail: { reason: 'target-unverified', command, target: sessionId, evidence },
+  }
+}
+
+/**
+ * 解析 `--expected-revision`：**只接受正整数**。
+ *
+ * 为什么要在 CLI 入口就卡死（2026-11-16）：
+ *   `Number('abc')` 是 `NaN`，而原语用 `numberOrNull()` 把"不是数字"归一成 `null` —— 于是
+ *   `--expected-revision abc` 会**悄悄退化成"没给版本"**：代退出那条会被判 `missing-expected-revision` 拒掉，
+ *   但**本人退出**那条（`postId` 缺省、`currentOwner === actor`）根本不走版本判据，命令就照常执行了。
+ *   用户以为"我给了版本"，实际一个字节都没校验。所以这里先按正整数校验，非法值直接拒绝、不落盘。
+ *
+ * @returns {{given:boolean, value:number|undefined, reason:string|null}}
+ */
+function readExpectedRevision(flags) {
+  const raw = flags['expected-revision']
+  const text = raw === undefined || raw === null ? '' : String(raw).trim()
+  if (text === '') return { given: false, value: undefined, reason: 'missing-expected-revision' }
+  // 只认十进制正整数：`12`、`007`（→7）。小数点、符号、科学计数法、指纹串一律视为非法。
+  if (!/^\d+$/.test(text)) return { given: true, value: undefined, reason: 'invalid-expected-revision' }
+  const value = Number(text)
+  if (!Number.isSafeInteger(value) || value < 1) return { given: true, value: undefined, reason: 'invalid-expected-revision' }
+  return { given: true, value, reason: null }
+}
+
+function desktopBindingOf(book) {
+  return desktopRelayBindings(book).find((binding) => binding.threadId === process.env.CODEX_THREAD_ID)
+}
+
+function relayContent(stateDir, flags, revision) {
+  const { book } = readBook(stateDir)
+  const binding = desktopBindingOf(book)
+  if (!binding) return { ok: false, code: 'CODEX_POST_REQUIRED', message: '请先在 DSH 指派当前 Codex 聊天担任项目主岗。' }
+  const { postId, actorId } = binding
+  if (flags.post && flags.post !== postId) {
+    return { ok: false, code: 'AUTHORITY_DENIED', message: '当前命令只维护所绑定的项目主岗。' }
+  }
+  const deps = { config: { stateDir } }
+  if (!flags.segment) {
+    const context = readPostContext({ book, postId, actorSessionId: actorId })
+    if (!context.ok) return context
+    const detail = buildDeskPost(null, deps, { postId, sessionId: actorId, context, subject: { ok: true } })
+    if (!detail.ok) return detail
+    const { duty, project, own } = detail.segments
+    return {
+      ok: true, postId, revision: detail.post.revision,
+      duty, projectGoal: { ...project.sections['项目共同目标'], fileVersion: project.version },
+      longTerm: { ...own.longTerm, fileVersion: own.version }, shortTasks: { ...own.shortTasks, fileVersion: own.version },
+    }
+  }
+  if (typeof flags.text !== 'string' || !flags['operation-id'] || !revision.given) {
+    return { ok: false, code: 'RELAY_CONTENT_ARGS_REQUIRED', message: '保存需要正文、操作号和读到的岗位版本。' }
+  }
+  const operationId = flags['operation-id']
+  if (flags.segment === 'duty') {
+    return setDuty(stateDir, { postId, actorSessionId: actorId, note: flags.text, expectedRevision: revision.value, operationId })
+  }
+  if (book.posts[postId].revision !== revision.value) {
+    return { ok: false, code: 'REVISION_CONFLICT', message: '岗位已更新，请重读内容后保存。' }
+  }
+  return saveSegment(deps, {
+    postId, sessionId: actorId, operationId, segment: flags.segment, text: flags.text,
+    expectedFileSha: flags['expected-file-sha'], expectedSectionSha: flags['expected-section-sha'],
+  })
+}
+
 function main() {
   const parsed = parseArgv(process.argv.slice(2))
   const command = parsed.command
@@ -134,12 +280,44 @@ function main() {
   if (!stateDir) usage('拿不到账本目录：请传 --state-dir 或设置 DSH_DOMAIN_BRIDGE_HOME')
 
   const sessionId = String(f.session ?? '').trim()
+  if (command === 'relay-send') {
+    const binding = desktopBindingOf(readBook(stateDir).book)
+    if (!binding || !f.post || typeof f.message !== 'string' || typeof f['operation-id'] !== 'string') {
+      print({ ok: false, message: '请在已指派到项目主岗的 Codex 聊天中提供目标岗位、消息和操作号。' })
+      return
+    }
+    print(queueRelayMessage(stateDir, binding, 'codex', {
+      targetPostId: f.post, senderId: binding.actorId, message: f.message, operationId: f['operation-id'],
+    }))
+    return
+  }
+  /* 预期版本**先在这里校验一次**（只认正整数），再进 common。
+     非法值直接拒绝：不然它会被原语归一成 `null`，等于"没给版本"，而本人退出那条根本不看版本，
+     命令就带着一个从未被校验过的数字跑完了。 */
+  const revision = readExpectedRevision(f)
+  if (revision.reason === 'invalid-expected-revision') {
+    print({
+      ok: false,
+      code: 'REVISION_CONFLICT',
+      message:
+        `\`--expected-revision\` 必须是正整数（收到 ${JSON.stringify(String(f['expected-revision']))}）。` +
+        '先 `status` 看一眼岗位当前版本；不是数字的值不会被当成"没给"而放行——那等于假装校验过了。',
+      operationId: null,
+      detail: { reason: 'invalid-expected-revision', received: String(f['expected-revision']) },
+    })
+    return
+  }
+  if (command === 'relay-content') {
+    print(relayContent(stateDir, f, revision))
+    return
+  }
   const common = {
     postId: f.post,
     name: f.name,
     project: f.project,
     operationId: f['operation-id'],
-    expectedRevision: f['expected-revision'] === undefined ? undefined : Number(f['expected-revision']),
+    expectedRevision: revision.value,
+    expectedOwnerSessionId: f['expected-owner'],
     actorSessionId: sessionId,
     kind: 'command',
   }
@@ -254,20 +432,111 @@ function main() {
     return
   }
 
+  // ── 本机维护：**既有空缺体系主岗**的代认领（2026-11-15 用户裁定 Q6 + B2 §本地维护入口）。
+  //
+  // 三条纪律（缺一条就拒绝，且**零写盘**）：
+  //   ① 目标会话必须有存在性证据（`findSessionEvidence`）——一串编出来的 id 不许拿到体系主权限；
+  //   ② 必须写 `--post` 与 `--expected-revision`：岗位在"人看图 → 敲参数"之间可能已经变了；
+  //   ③ 身份固定为 `human:local`（本机维护），并显式带上 `localMaintenance` —— 原语据此只放行
+  //      "既有空缺体系主岗"这一种形状，别的动作一概不认这个标记。
+  if (command === 'recover-system-post') {
+    const target = String(f.to ?? '').trim()
+    const postId = String(f.post ?? '').trim()
+    if (!postId) usage('recover-system-post 需要 --post <项目>:system')
+    if (!target) usage('recover-system-post 需要 --to <会话id>（要恢复给哪条会话）')
+    if (f['expected-revision'] === undefined) {
+      print({
+        ok: false,
+        code: 'REVISION_CONFLICT',
+        message: '恢复既有空缺体系主岗必须带 `--expected-revision <n>`（先 `status` 看一眼当前版本，再提交）',
+        operationId: null,
+        detail: { reason: 'missing-expected-revision' },
+      })
+      return
+    }
+    const evidence = findSessionEvidence(target, resolveSessionStore(f))
+    if (!evidence.ok) {
+      print(evidenceFailure(command, target, evidence))
+      return
+    }
+    const receipt = claimPost(stateDir, {
+      postId,
+      targetSessionId: target,
+      actorSessionId: 'human:local',
+      localMaintenance: true,
+      expectedRevision: revision.value,
+      operationId: f['operation-id'],
+      kind: 'command',
+    })
+    print({
+      ...receipt,
+      message:
+        `${receipt && receipt.message ? receipt.message : '已完成'}` +
+        `（本机维护入口；目标会话的证据仅限「曾由该宿主落盘」：${evidence.bucket}/${evidence.log}）`,
+      detail: {
+        ...(receipt && receipt.detail ? receipt.detail : {}),
+        entry: 'local-maintenance',
+        // 回执只承诺到这一步：这条会话**曾由该宿主落盘**。它证明不了在线、未归档，也证明不了操作者是谁。
+        targetEvidence: { ...evidence, proves: 'persisted-by-host' },
+      },
+    })
+    return
+  }
+
   if (!command) usage('缺少命令')
 
   // 写命令：身份必填（CLI 没有宿主注入，只能由操作者声明「我是谁」）
   if (!sessionId) usage(`命令 ${command} 需要 --session（操作者身份）`)
+  /* ── 2026-11-15（首批补修）：**普通命令不许自报保留身份**。
+     `human:local` 是"本机维护"这个动作的专用身份，只由 `recover-system-post` 内部使用。
+     如果 `claim` / `handoff` / `post` 也能 `--session human:local`，那枚徽章就成了通用代操作通道
+     （例如把任意普通岗代认领给任意会话，绕开 `canManage` 的会话侧判定）。
+     所以普通命令显式拒绝它：要用维护能力，就走那条只办"既有空缺体系主岗"的专用子命令。 */
+  if (String(sessionId).toLowerCase() === 'human:local') {
+    usage('普通命令不接受保留身份 `human:local`：它只用于 `recover-system-post`（本机维护恢复空缺体系主岗）')
+  }
 
   let receipt
   if (command === 'post') {
     receipt = openPost(stateDir, { ...common, note: f.note, confirmReuseName: f.confirmReuseName === true })
   } else if (command === 'claim') {
+    // 代认领给某个会话时也要证据：否则 CLI 就成了"用一串 id 换权限"的入口。
+    if (String(f.to ?? '').trim()) {
+      const evidence = findSessionEvidence(f.to, resolveSessionStore(f))
+      if (!evidence.ok) {
+        print(evidenceFailure(command, f.to, evidence))
+        return
+      }
+    }
     receipt = claimPost(stateDir, { ...common, targetSessionId: f.to })
   } else if (command === 'handoff') {
+    // 换任把权限交给 `--to`：同样必须有存在性证据（B2：目标资格由宿主适配层提供证据）。
+    const evidence = findSessionEvidence(f.to, resolveSessionStore(f))
+    if (!evidence.ok) {
+      print(evidenceFailure(command, f.to, evidence))
+      return
+    }
     receipt = handoffPost(stateDir, { ...common, toSessionId: f.to, reason: f.reason })
   } else if (command === 'release') {
-    receipt = releasePost(stateDir, { ...common })
+    /* ── 2026-11-16（收尾）：**CLI 的写请求必须带 `--expected-revision`**。
+       上一版允许"只给 `--expected-owner`"，那是不够的：同一个会话可以离岗再上岗，
+       两段任职的负责人 id **一模一样**，只有版本能区分。只给 id 的旧请求在重新上岗后会命中现任、
+       退掉**新**那段任职，而回执看起来完全正常。
+       `--expected-owner` 仍然有用，但它只是**附加**校验（对不上回 STALE_HOLDER）。 */
+    if (!revision.given) {
+      print({
+        ok: false,
+        code: 'REVISION_CONFLICT',
+        message:
+          '退出必须带 `--expected-revision <n>`（先 `status` 看一眼当前版本再提交）。' +
+          '只给 `--expected-owner` 不够：同一会话离岗再上岗时负责人 id 相同，只有版本能区分两段任职。' +
+          '重试请沿用原请求的版本与 `--operation-id`。',
+        operationId: null,
+        detail: { reason: 'missing-expected-revision' },
+      })
+      return
+    }
+    receipt = releasePost(stateDir, { ...common, expectedRevision: revision.value })
   } else if (command === 'terminate') {
     receipt = terminatePost(stateDir, { ...common, note: f.note })
   } else {

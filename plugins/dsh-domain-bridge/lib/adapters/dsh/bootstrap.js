@@ -13,8 +13,9 @@
  *
  * 设计要点（逐条对着冻结契约 §4 写）：
  *   - 默认「补全」（apply）＝**只补缺失，绝不覆盖已有文件**；`check` ＝ 只报告、**一个字节都不写**。
- *   - 项目层清单只复用体系模板 `templates/init-project.ps1` 已经确立的那几项
- *     （PROJECT.md / KNOWLEDGE.md / KNOWLEDGE\ / 提案\ / projectlog\ / .gitignore 标准条目），
+ *   - 项目层清单只保留**体系真要的两项**：`PROJECT.md`（项目共同目标 / 约束 / 跨岗事项）+ `提案\`，
+ *     外加 `.gitignore` 的缺失条目追加。知识库（`KNOWLEDGE.md` / `KNOWLEDGE\`）与 `projectlog\`
+ *     **已按 B6 退出默认初始化与检查**（旧文件保留，仍可按材料权限读取）。
  *     **不调用 powershell**、**不重写模板正文**：模板能复制就整份复制，模板缺失才退到最小骨架并标「需人工」。
  *   - 体系层（SYSTEM-OVERVIEW.md / PROJECT.md / templates\ / _registry\ / tools\）**只检查、不创建**。
  *   - 写盘一律绝对路径（path.resolve(root, rel)），绝不依赖进程 cwd；读模板先做存在性检查，缺失不许抛。
@@ -122,8 +123,8 @@ const NO_DECLARATION_REASONS = new Set([...CWD_FALLBACK_REASONS, 'no-project', '
  *        a. 这个 cwd 被某条未解绑的绑定覆盖（最长祖先匹配）⇒ 用它自己的 `binding.path`（那**就是**项目根目录，
  *           不再拿 systemRoot 拼一次：绑定是主人写下的声明，拼一次等于"声明说的不算"）。
  *        b. cwd 没被覆盖、但调用方给了项目名（`config.project`）、账本里恰好一个同名项目、且它恰好一条
- *           未解绑绑定 ⇒ 用那条绑定的目录。这档专治"会话开在父目录、项目在子目录"（`D:\study` vs
- *           `D:\study\cpp-learning`）：**不按目录名猜，按账本声明走**。
+ *           未解绑绑定 ⇒ 用那条绑定的目录。这档专治"会话开在父目录、项目在子目录"（如根 `study`
+ *           与材料 `study/cpp-learning`）：**不按目录名猜，按账本声明走**。
  *   3. `system-root-project-dir` —— `<systemRoot>/<project>`，**只有该目录已存在且是目录**时才用。
  *      不存在**绝不新建**：那是"凭名字造一个项目根"，正是今天建错位置的来源。
  *   4. `cwd` —— 本会话 cwd（最终兜底，今天的行为逐字保留：后面 `runInitialize` 该建目录还是会建）。
@@ -208,8 +209,21 @@ export function resolveProjectRootDetail({
   })
 
   // 2a. cwd 被绑定覆盖 ⇒ 绑定的那个目录就是项目根。
+  /* ── B6（2026-11-16）：**账本里"人确认过的材料根"必须和绑定目录一致**。
+     两者都是账本里的声明，但写下的时间与来源不同（绑定 = "这个目录属于这个项目"，
+     `projects[].root` = "这个项目的人确认过材料根在这里"）。冲突时**不挑一个**：
+     挑哪个都会让"材料到底在哪"出现第二个答案，而 B6 的要求正是唯一、可核对。 */
+  const declaredEntry = declared ? projectByDeclaredName(ledger.book, declared) : null
+  const declaredRoot = resolveRoot(declaredEntry && declaredEntry.root)
   if (resolution.ok === true && resolution.source === 'binding') {
     const boundPath = resolveRoot(resolution.binding && resolution.binding.path)
+    if (boundPath && declaredRoot && boundPath !== declaredRoot) {
+      return refused(
+        'project-root-conflict',
+        `project-root-conflict: 项目 ${declared} 的绑定目录是 ${boundPath}，而账本里确认的材料根是 ${declaredRoot}` +
+          ' ⇒ 两个声明不一致，先核对并用 `/project link` 重新确认（不挑一个凑数）',
+      )
+    }
     if (boundPath) {
       return {
         ...base,
@@ -239,6 +253,30 @@ export function resolveProjectRootDetail({
   if (declared) {
     const known = projectByDeclaredName(ledger.book, declared)
     if (known) {
+      // 2b-0（B6）：**人确认过的材料根优先于绑定目录**（它才是"材料在这里"的正式声明）。
+      // 根失效时**不退回 cwd**：向一个猜出来的目录补材料，正是 B6 要消灭的那类错误。
+      const recordedRoot = resolveRoot(known.root || '')
+      if (recordedRoot) {
+        if (exists(recordedRoot) && isDirectory(recordedRoot)) {
+          return {
+            ...base,
+            ok: true,
+            root: recordedRoot,
+            source: 'ledger-project-root',
+            project: known.name,
+            projectId: known.projectId,
+            binding: null,
+            reconciliation,
+            bookError: resolution.bookError ?? null,
+            error: null,
+          }
+        }
+        return refused(
+          'project-root-missing',
+          `项目 ${declared} 在账本里确认的材料根是 ${recordedRoot}，但它现在不存在` +
+            '（盘符变了 / 目录被搬走了？）⇒ 不向猜测目录写材料；确认新位置后再 `/project link`',
+        )
+      }
       const rows = activeBindingsOfProject(ledger.book, known.projectId)
       if (rows.length === 1) {
         return {
@@ -270,6 +308,35 @@ export function resolveProjectRootDetail({
         }
       }
       // 项目在账本里但没有任何目录（纯账本项目是合法状态）⇒ 落到第 3 档。
+    }
+  }
+
+  // 2e（B6）：没点名项目，但 cwd 落在某个项目的目录里，而那个项目已确认过材料根
+  //     ⇒ 用**确认的根**（换工作目录 / 换子目录仍定位同一份材料，B6 §目录与最小模板）。
+  if (!declared && resolution.projectId) {
+    const projects = ledger.book && ledger.book.projects ? ledger.book.projects : {}
+    const entry = projects[resolution.projectId] || null
+    const recordedRoot = resolveRoot(entry && entry.root)
+    if (recordedRoot) {
+      if (exists(recordedRoot) && isDirectory(recordedRoot)) {
+        return {
+          ...base,
+          ok: true,
+          root: recordedRoot,
+          source: 'ledger-project-root',
+          project: entry.name ?? resolution.project ?? null,
+          projectId: resolution.projectId,
+          binding: null,
+          reconciliation,
+          bookError: resolution.bookError ?? null,
+          error: null,
+        }
+      }
+      return refused(
+        'project-root-missing',
+        `项目 ${entry.name ?? resolution.project ?? resolution.projectId} 在账本里确认的材料根是 ${recordedRoot}，但它现在不存在` +
+          ' ⇒ 不向猜测目录写材料；确认新位置后再 `/project link`',
+      )
     }
   }
 
@@ -373,11 +440,21 @@ function writeText(file, text) {
  * 两个 `- （…）` 占位条目是**故意的**：骨架本来就要给人一条起手项，解析后就是一条待办。
  */
 function projectSkeleton(name) {
-  return `# ${name}\n\n> 唯一写者：本项目主会话。\n\n## 当前状态\n\n- （做到哪了、卡在哪；一条一行）\n\n## 下一步\n\n- （接下来做什么）\n\n## 已知坑\n`
-}
-
-function knowledgeSkeleton(name) {
-  return `# ${name} — Project Knowledge (总纲/索引)\n\n> 本文件是指引/索引，只由主会话写。各岗位文档放 KNOWLEDGE\\<岗位>.md，由负责该岗位的会话自己写\n> （模板见 templates\\KNOWLEDGE-岗位文档.template.md）。没拆岗位时照旧在本文件里写；两种布局并存，不必强行迁移。\n\n## 一、岗位清单（谁负责哪块、往哪个文件写）\n\n| 岗位 | 负责窗口 | 岗位文档 | 最后更新 |\n|---|---|---|---|\n| (待拆岗位时填) | — | KNOWLEDGE/<岗位>.md | — |\n\n## 二、跨岗位通用条目\n\n(empty)\n\n## 三、判重 / 合并记录\n\n(empty)\n\n## 四、分发记录\n\n(empty)\n\n## 五、待提炼（[可复用]）\n\n(empty)\n`
+  /* B6（2026-11-16）：新项目的 `PROJECT.md` 用 B1/B6 的三节（项目共同目标 / 项目约束 / 跨岗事项），
+     同时保留旧自动出卡仍在读的「当前状态」「下一步」。两份读者的口径不同：
+       · 岗位正文读取（`core/post-context.js`）读前三节；
+       · 未给 `task`/`brief` 的会话创建（旧出卡）读后两节。
+     两节都写进最小骨架，是为了让"新建的项目"同时满足两条已有读取路径——不是要人维护两份状态：
+     状态与下一步本来就该由项目主会话更新，而前三节变化频率低。 */
+  return (
+    `# ${name}\n\n> 唯一写者：本项目主会话。\n\n` +
+    '## 项目共同目标\n\n- （这个项目长期要达成什么；一条一行）\n\n' +
+    '## 项目约束\n\n- （不能违反的边界：技术、合规、资源）\n\n' +
+    '## 跨岗事项\n\n- （哪个岗位给哪个岗位提供什么；没有就留空）\n\n' +
+    '## 当前状态\n\n- （做到哪了、卡在哪；一条一行。旧自动出卡读这一节，保留兼容）\n\n' +
+    '## 下一步\n\n- （接下来做什么。旧自动出卡读这一节，保留兼容）\n\n' +
+    '## 已知坑\n'
+  )
 }
 
 /**
@@ -409,6 +486,14 @@ function templateFirstBuild(templatesDir, candidates, skeleton) {
  * 于是"`PROJECT.md` 在 `model-manager-package/` 下"这种项目会去**那里**检查/补全，而不是在项目根
  * 再造一份空骨架（事故正是这么来的）。不给 `facts` ⇒ 用标准位置，**与旧行为逐字一致**（老调用方不受影响）。
  *
+ * B6（2026-11-16，用户裁定）：**默认清单只剩"项目共同目标 + 提案目录 + .gitignore"**。
+ * 移出默认补全的三项及理由：
+ *   · `KNOWLEDGE.md` / `KNOWLEDGE/` —— 知识库退出默认初始化、开场和交接的必读清单（B6 §初始化与材料边界）。
+ *     旧文件保留，已有任务的明确引用继续有效；只是不再**要求**每个项目先建知识库才能起步。
+ *   · `projectlog/` —— 归 DSH skill 管理（审计日志），不是体系骨架。它的 `.gitignore` 忽略项保留
+ *     （skill 仍会往那里写），但体系不再"默认创建、默认检查"。
+ * `changelog/` 从来不在默认清单里：它是项目变更记录，按项目自己的约定与实际需要创建。
+ *
  * `.gitignore` 永远在**项目根**：它是版本控制的东西，跟着仓库走，不跟着骨架走。
  */
 export function buildProjectInventory(templatesDir, facts) {
@@ -420,18 +505,10 @@ export function buildProjectInventory(templatesDir, facts) {
     {
       path: rel((skeleton && skeleton.projectFile) || 'PROJECT.md'),
       kind: 'file',
-      note: '主会话唯一写者的项目状态文档',
+      note: '主会话唯一写者的项目状态文档（项目共同目标 / 约束 / 跨岗事项）',
       build: templateFirstBuild(templatesDir, ['PROJECT-模板.md', 'PROJECT.md', 'PROJECT.template.md'], projectSkeleton),
     },
-    {
-      path: rel((skeleton && skeleton.knowledgeFile) || 'KNOWLEDGE.md'),
-      kind: 'file',
-      note: '项目知识总纲 / 索引',
-      build: templateFirstBuild(templatesDir, ['KNOWLEDGE-模板.md', 'KNOWLEDGE.md'], knowledgeSkeleton),
-    },
-    { path: rel(dirs.knowledge), kind: 'dir', note: '岗位文档目录（KNOWLEDGE-岗位文档.template.md 的落地处）' },
-    { path: rel(dirs.proposals), kind: 'dir', note: '提案机制目录' },
-    { path: rel(dirs.projectlog), kind: 'dir', note: 'AI 开发审计日志（三段式日志 + TraceID）落盘处' },
+    { path: rel(dirs.proposals), kind: 'dir', note: '提案机制目录（项目既有约定，保留）' },
   ]
 }
 
@@ -867,8 +944,14 @@ export async function runInitialize(args, exec, config = {}) {
     // 为什么是 `/initialize` 补全档：这是**人主动跑**、而且刚刚真的按这个位置写了骨架的动作。
     // 反过来（只读的 `/state` 或"发现到一个候选"）**绝不**自动记账 —— 那是 C 方案的原话。
     // 记账失败不影响本次补全结果（回执里如实带 `factsRecorded`），因为骨架已经写好了。
+    /* 2026-11-16（B6 真机验收抓到的）：**已确认的位置不许被"发现"出来的位置覆盖**。
+       上一版无条件记账，于是对一个已用 `/project link` 确认过 `PROJECT.md` 在子目录的项目跑
+       `/project fill`，会把账本里的骨架位置从 `model-manager-package` 改写回 `.`——一次补全就把
+       人确认过的事实抹掉了，而回执还写"已登记"。
+       现在的判据：只有骨架位置**不是账本给的**（`ledger`）时才记账（那是"人确认一次"的第一次）；
+       已经由账本确认过 ⇒ 本轮只补文件，不动记录。 */
     let factsRecorded = null
-    if (!check && facts.root) {
+    if (!check && facts.root && facts.skeletonSource !== 'ledger') {
       try {
         factsRecorded = rememberProjectFacts(config?.stateDir, {
           project: name,
@@ -952,9 +1035,10 @@ export function buildInitializeTool(ctx, config = {}) {
   return {
     name: 'initialize_project',
     description:
-      '**按契约 §4 检查 / 补全一个项目的初始化清单**（宿主斜杠命令 `/initialize` 的执行体）。默认「补全」：' +
-      'PROJECT.md、KNOWLEDGE.md、KNOWLEDGE\\、提案\\、projectlog\\、.gitignore 标准条目，**只补缺失、绝不覆盖已有文件**' +
-      '（.gitignore 只追加缺失的标准条目，不动已有内容）。`check:true` ＝ 只报告、**一个字节都不写**。' +
+      '**检查 / 补全一个项目的初始化清单**（项目材料补全的唯一实现，`/project fill` 与内部测试共用）。默认「补全」：' +
+      '`PROJECT.md`（项目共同目标 / 约束 / 跨岗事项，兼容旧「当前状态」「下一步」）、`提案\\`、`.gitignore` 缺失条目，' +
+      '**只补缺失、绝不覆盖已有文件**（.gitignore 只追加缺失的标准条目，不动已有内容）。`check:true` ＝ 只报告、**一个字节都不写**。' +
+      '**知识库（KNOWLEDGE.md / KNOWLEDGE\\）与 projectlog\\ 已退出默认清单**（B6：知识库不是起步必需，projectlog 归 DSH skill）。' +
       '体系层（SYSTEM-OVERVIEW.md / PROJECT.md / templates\\ / _registry\\ / tools\\）**只检查、不创建**，缺什么报什么。' +
       '回执固定三栏：existed（已存在，一字未改）/ created（已创建）/ manual（需人工）。' +
       '模板一律按绝对路径复制（`<systemRoot>\\templates\\...`），模板缺失退最小骨架并标「需人工」；本工具**永不抛**。',

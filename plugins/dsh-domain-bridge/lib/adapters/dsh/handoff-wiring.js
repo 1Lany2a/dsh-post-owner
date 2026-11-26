@@ -17,7 +17,7 @@
  * 其余三步（ack / confirmOld / broadcast）默认**跳过并如实回报**：它们需要人的节奏或额外接口，
  * 这里不假装做了（`skipped:true` 会进 flow 的 steps 记录）。
  *
- * 纪律（与 `重启后待验.md` 一致）：本模块的测试只证明 ② 层（磁盘上的代码行为），
+ * Verification boundary: 本模块的测试只证明 ② 层（磁盘上的代码行为），
  * 真机效果（"新会话真的被建出来并读到卡"）要在重启后的活进程里验。
  */
 import { runHandoffFlow } from '../../core/handoff-flow.js'

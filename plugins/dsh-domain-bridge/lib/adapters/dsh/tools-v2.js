@@ -27,13 +27,13 @@
 import { tool, warn } from './tools.js'
 import { hostIdentity, projectFromCwd, forgedIdentityHints } from '../../core/identity.js'
 import { resolveProjectForState } from '../../core/project-resolver.js'
-import { claimPost, handoffPost, openPost, releasePost, terminatePost } from '../../core/primitives.js'
+import { claimPost, handoffPost, openPost, releasePost, setDuty, terminatePost } from '../../core/primitives.js'
 import { readBoard, refreshBoard } from '../../core/board.js'
-import { stateRoot, SCOPE_SESSION } from '../../core/shared.js'
-// 2026-11-11「退役可逆」：认领成功后要清退役标记。判据（retire.js 的 `retiredStateOf`）
-// 与写入口（session-records.js 的原子写）**都复用现成的**，工具层只做"把两件事接起来"。
-import { readSessionRecord, retiredStateOf } from '../../core/retire.js'
-import { writeDomainStateAtomic } from '../../core/session-records.js'
+import { readBook, heldPostOf } from '../../core/posts.js'
+import { readPostContext } from '../../core/post-context.js'
+import { stateRoot } from '../../core/shared.js'
+import { deliverPostContext } from './context-delivery.js'
+import { withTenureTitle } from './session-title.js'
 
 function textOf(value) {
   return value === undefined || value === null ? '' : String(value).trim()
@@ -71,52 +71,30 @@ function withIdentityNote(result, args) {
 }
 
 /**
- * 退役可逆（2026-11-11 用户拍板）：退役者**认领成功**后自动解除退役。
+ * 任职提交成功后**自动交付岗位上下文**（B1 D3 第 2、4 条）。
  *
- * 为什么放在工具层而不是 `core/primitives.js`：`claimPost` 只认账本，不该知道
- * "会话状态文件"这种东西（core 层连 `session-records.js` 都不 import，见 `retire.js` 头注释）。
- * 工具层是宿主适配层，正好夹在"账本变了"和"会话状态要跟着变"之间。
- *
- * 三条判据全中才写（缺一都不写，也不报错）：
- *   ① 这次 claim 真的成功了（回执 `ok`）；
- *   ② 认领的**目标会话就是调用者自己**——代别人认领不许动别人的退役状态；
- *   ③ 它当前处于"生效中的退役"（`retiredAt` 有值且没被 `retiredClearedAt` 解除过）。
- * 已经解除过的不再写：幂等，不刷新时间戳。
- *
- * 写失败**绝不**把一次成功的认领变成失败（账本已经变了）：如实挂 `reentry` 字段，
- * 让人看见"岗位拿到了、但闸仍按退役算"。
+ * 只对**成功且真的换了人**的回执动手：拒绝回执、重放、没有变更一律原样返回（连 `contextDelivery`
+ * 这个键都不加——它的出现就意味着"我们考虑过通知"，不该在没发生的事上留痕）。
+ * 交付失败**不影响** `ok`/`wrote`：归属已经在账本里了，摘要可以重读（B1 D3 第 4 条）。
  */
-function clearRetiredAfterSelfClaim(receipt, sessionId, stateDir) {
-  if (!receipt || receipt.ok !== true) return receipt
-  const detail = receipt.detail || {}
-  const newOwner = textOf(detail.newOwner)
-  const actor = textOf(sessionId)
-  if (!newOwner || !actor || newOwner !== actor) return receipt
-  const read = readSessionRecord(stateDir, actor)
-  if (!retiredStateOf(read).retired) return receipt
-  const at = new Date().toISOString()
-  let written = null
-  try {
-    written = writeDomainStateAtomic(
-      stateDir,
-      actor,
-      {
-        retiredClearedAt: at,
-        retiredClearedBy: actor,
-        retiredClearedNote: '认领岗位后自动回到体系（退役可逆，2026-11-11）',
-      },
-      SCOPE_SESSION,
-    )
-  } catch (error) {
-    warn(`[retire-reentry] traceId=${textOf(receipt.operationId) || 'none'} 异常：清 ${actor} 的退役标记时抛错（${error && error.message ? error.message : String(error)}）；岗位已认领成功，闸仍按退役算。`)
-    return { ...receipt, reentry: { retiredCleared: false, reason: 'threw', error: error && error.message ? error.message : String(error) } }
-  }
-  if (written && written.ok) {
-    warn(`[retire-reentry] traceId=${textOf(receipt.operationId) || 'none'} 结果：${actor} 认领成功后退役标记已解除（retiredClearedAt=${at}）。`)
-    return { ...receipt, reentry: { retiredCleared: true, retiredClearedAt: at } }
-  }
-  warn(`[retire-reentry] traceId=${textOf(receipt.operationId) || 'none'} 异常：${actor} 的退役标记**没清掉**（${(written && written.reason) || 'unknown'}）；岗位已认领成功，但闸仍按退役算。`)
-  return { ...receipt, reentry: { retiredCleared: false, reason: (written && written.reason) || 'unknown' } }
+async function withDelivery(result, receipt, { ctx, config, exec, actorSessionId }) {
+  if (exec?.deferPostContextDelivery === true) return result
+  if (!receipt || receipt.ok !== true || !result || result.ok !== true) return result
+  const detail = (receipt && receipt.detail) || {}
+  const postId = textOf(receipt.postId)
+  if (!postId) return result
+  const delivery = await deliverPostContext({
+    ctx,
+    config,
+    exec,
+    actorSessionId,
+    postId,
+    operationId: receipt.operationId,
+    expectOwner: textOf(detail.newOwner),
+    replayed: receipt.replayed === true,
+    changed: detail.changed === false ? false : true,
+  })
+  return { ...result, contextDelivery: delivery }
 }
 
 // ---------------------------------------------------------------- D2：代退役后的 inject 通知
@@ -166,6 +144,13 @@ async function withReleaseNotify(receipt, { ctx, config, exec, actorSessionId })
   // 拒绝路径**零通知**：没成功就一个 send 都不许试（回执原样返回，多一个键都不加）。
   if (!receipt || receipt.ok !== true) return receipt
   const detail = (receipt && receipt.detail) || {}
+  // **重放**（同一个 operationId 同载荷再提交）：账本没有再变，通知也不许再发一遍。
+  // 回放回执里 `replayed:true`，这里必须比它更早返回——否则"重试一次"就会给同一个人重复发消息。
+  if (receipt.replayed === true) return { ...receipt, notify: { attempted: false, reason: 'replayed' } }
+  // **没有变更**（无岗 `/exit`，2026-11-15 起是成功回执）：更不该发"你的岗位已被释放"——
+  // 它本来就没有岗位，这条通知只会制造一次无意义的唤醒。连 `notify` 字段都不加：
+  // 回执里出现 notify 就意味着"这件事发生过、我们考虑过通知"。
+  if (detail.changed === false) return receipt
   const previousOwner = textOf(detail.previousOwner)
   const actor = textOf(actorSessionId)
 
@@ -289,8 +274,15 @@ export function buildPostOwnerTools(ctx, config) {
           kind: 'work',
           securityEnabled,
         })
+        /* p4（2026-11-25）：认领成功后给**当事会话**（target，含宿主代领与新建后认领）写【在岗】标题。
+           放在任何 await 之前：账本提交与标题写入之间不给别的请求插队的机会（同进程内无交错）。
+           只加 `sessionTitle` 字段，`ok`/`wrote`/`replayed` 一个不动；失败也只在字段里说原因。 */
+        const titled = withTenureTitle(ctx, { stateDir: stateDir(), kind: 'claim', receipt })
         // 退役可逆：自己认领成功后自动解除退役（判据与写入口都在现成模块里）。
-        return withIdentityNote(clearRetiredAfterSelfClaim(receipt, who.sessionId, stateDir()), src)
+        // 2026-11-15（首批补修）：**不再写「本人认领成功后清退役旗」**。
+        // 旧标记已不是任何授权来源（门禁已停用）；继续写等于维护一个没人读的字段，
+        // 还会让「账本在岗 / 入口当退役」这种不一致看起来像被修好了。
+        return withDelivery(withIdentityNote(titled, src), receipt, { ctx, config, exec, actorSessionId: who.sessionId })
       },
     ),
 
@@ -306,7 +298,8 @@ export function buildPostOwnerTools(ctx, config) {
         project: { type: 'string', description: '项目名（消歧/缺省取 cwd）' },
         toSessionId: { type: 'string', description: '接任会话 id（目标，不是身份）' },
         reason: { type: 'string', description: '交接原因（写进历任链，可选）' },
-        expectedRevision: { type: 'number', description: '乐观锁' },
+        expectedRevision: { type: 'number', description: '乐观锁：岗位 revision 不等于它时拒绝（REVISION_CONFLICT）' },
+        expectedOwnerSessionId: { type: 'string', description: '预期现任：与它不符说明你看到的那段任职已经结束，拒绝（STALE_HOLDER）' },
         operationId: { type: 'string', description: '幂等键' },
       },
       async (args, exec) => {
@@ -314,44 +307,96 @@ export function buildPostOwnerTools(ctx, config) {
         if (!who.ok) return who.receipt
         const src = args || {}
         if (!textOf(src.postId) && !resolveProject(src, who.cwd)) return projectRequired()
-        return withIdentityNote(
-          handoffPost(stateDir(), {
-            postId: src.postId,
-            name: src.name,
-            project: resolveProject(src, who.cwd),
-            toSessionId: src.toSessionId,
-            reason: src.reason,
-            expectedRevision: src.expectedRevision,
-            actorSessionId: who.sessionId,
-            operationId: src.operationId,
-            kind: 'work',
-            securityEnabled,
-          }),
-          src,
-        )
+        const receipt = handoffPost(stateDir(), {
+          postId: src.postId,
+          name: src.name,
+          project: resolveProject(src, who.cwd),
+          toSessionId: src.toSessionId,
+          reason: src.reason,
+          expectedRevision: src.expectedRevision,
+          expectedOwnerSessionId: src.expectedOwnerSessionId,
+          actorSessionId: who.sessionId,
+          operationId: src.operationId,
+          kind: 'work',
+          securityEnabled,
+        })
+        /* p4（2026-11-25）：换任是**一件**账本事件、**两条**会话的任职变化——
+           前任按【离岗】、继任按【在岗】各更新一次，两边的标题时间都用这一次换任的账本时间。 */
+        const titled = withTenureTitle(ctx, { stateDir: stateDir(), kind: 'handoff', receipt })
+        return withDelivery(withIdentityNote(titled, src), receipt, { ctx, config, exec, actorSessionId: who.sessionId })
       },
     ),
 
     release: tool(
       'release',
-      '**退役**（五原语之一）：交出**你自己那个岗位**，岗位留成空岗，会话继续存在、仍能收发消息。' +
-        '**一个业务参数都不需要**（不传 postId 就是交出自己的岗）。' +
-        '传 postId ＝ 代退役，需要覆盖该岗位的权限（system / 同项目 main）。**没有 force。**',
+      '**退出任职**（五原语之一，命令面是 `/exit`）：交出**你自己那个岗位**，岗位留成空岗，' +
+        '会话继续存在、仍能收发消息。不传 postId 就是退出自己的岗（工具会自己读账本、绑定当前版本；无岗时如实回"没有变更"，不算错）。' +
+        '传 postId ＝ 代退出，**必须带 `expectedRevision`**（只给负责人 id 不够：同一会话离岗再上岗时 id 不变，' +
+        '只有版本能区分两段任职；`expectedOwnerSessionId` 只能作为附加校验）。' +
+        '带 postId 的授权按 B2 权限表判定（体系主三层、项目主本项目普通岗）。**没有 force。**',
       {
-        postId: { type: 'string', description: '代退役时指定岗位 id；不传＝交出自己当前持有的岗位' },
+        postId: { type: 'string', description: '代退出时指定岗位 id；不传＝退出自己当前持有的岗位' },
+        expectedRevision: { type: 'number', description: '预期版本（代退出必填）：岗位 revision 不等于它时拒绝（REVISION_CONFLICT）' },
+        expectedOwnerSessionId: { type: 'string', description: '预期现任（附加校验）：与它不符时拒绝（STALE_HOLDER）' },
         operationId: { type: 'string', description: '幂等键' },
       },
       async (args, exec) => {
         const who = hostIdentity(exec)
         if (!who.ok) return who.receipt
         const src = args || {}
+        /* 2026-11-16（收尾）：**带目标的退出必须校验版本，光有负责人 id 不算数**。
+           为什么不能拿 `expectedOwnerSessionId` 顶替版本：同一个会话可以离岗再上岗，
+           两段任职的 `ownerSessionId` **一模一样**，能把它们分开的只有 `revision`。
+           只给 id 的旧请求在"重新上岗"之后会命中现任、顺利退掉**新**那段任职——正是要防的事。
+           所以这里的分工是：
+             · 带 `postId`（代退出）⇒ 必须给 `expectedRevision`（数字）；`expectedOwnerSessionId` 只是附加校验；
+             · 不带 `postId`（本人退出）⇒ 工具读一次账本，把当前岗位的版本与现任绑进请求（"派出时读到什么就校验什么"）。
+           重试沿用原请求的版本与 operationId，幂等键回放旧回执、不会再退一次。 */
+        const revisionOf = (value) =>
+          value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : null
+        const declaredRevision = revisionOf(src.expectedRevision)
+        const postIdGiven = textOf(src.postId) !== ''
+        if (postIdGiven && declaredRevision === null) {
+          return {
+            ok: false,
+            code: 'REVISION_CONFLICT',
+            message:
+              '代退出必须带 `expectedRevision`（你现在看到的岗位版本）：只给 `expectedOwnerSessionId` 不够——' +
+              '同一会话离岗再上岗时负责人 id 相同，只有版本能区分两段任职。先 `board` / `/status` 看一眼版本再提交。',
+            operationId: src.operationId ?? null,
+            detail: { reason: 'missing-expected-revision' },
+            wrote: false,
+            zeroWrite: true,
+          }
+        }
+        let bound = { ...src }
+        if (!postIdGiven && declaredRevision === null) {
+          try {
+            const stateDirNow = stateDir()
+            const read = readBook(stateDirNow)
+            if (read && read.ok === true) {
+              const held = heldPostOf(read.book, who.sessionId)
+              if (held.post) {
+                bound = { ...bound, expectedRevision: held.post.revision, expectedOwnerSessionId: held.post.ownerSessionId || null }
+              }
+            }
+          } catch (error) {
+            warn(`release: 绑定本人任职时读账本失败（${error && error.message ? error.message : String(error)}）⇒ 交给原语按无前提处理`)
+          }
+        }
         const receipt = withIdentityNote(
-          releasePost(stateDir(), {
-            postId: src.postId,
-            actorSessionId: who.sessionId,
-            operationId: src.operationId,
-            kind: 'work',
-            securityEnabled,
+          withTenureTitle(ctx, {
+            stateDir: stateDir(),
+            kind: 'release',
+            receipt: releasePost(stateDir(), {
+              postId: bound.postId,
+              expectedRevision: bound.expectedRevision,
+              expectedOwnerSessionId: bound.expectedOwnerSessionId,
+              actorSessionId: who.sessionId,
+              operationId: src.operationId,
+              kind: 'work',
+              securityEnabled,
+            }),
           }),
           src,
         )
@@ -395,19 +440,85 @@ export function buildPostOwnerTools(ctx, config) {
       },
     ),
 
+    // B1 D2：显式职责维护（账本 `post.note`）。**不是换人、不改任职**，走同一把事务锁。
+    set_duty: tool(
+      'set_duty',
+      '**维护岗位职责**（B1 D2，账本 `post.note`）：改的是"这个岗该管什么、边界在哪"，不是任职、不是任务。' +
+        '前置：岗位存在且未终结、**必须带 `expectedRevision`**（职责是你读到的那一版）、没有进行中的交接窗口。' +
+        '授权：体系主、同项目项目主和本机维护。主会话可按用户指示更新自己的岗位职责，普通岗位负责人可提出修改建议。' +
+        '正文与现状相同 ⇒ 回 `changed:false`，不写盘、不涨版本。',
+      {
+        postId: { type: 'string', description: '岗位 id；与 name 二选一' },
+        name: { type: 'string', description: '岗位名' },
+        project: { type: 'string', description: '项目名（消歧/缺省取 cwd）' },
+        note: { type: 'string', description: '新的职责正文（Markdown 原文，长期保留）' },
+        expectedRevision: { type: 'number', description: '预期版本（必填）：岗位 revision 不等于它时拒绝（REVISION_CONFLICT）' },
+        operationId: { type: 'string', description: '幂等键' },
+      },
+      async (args, exec) => {
+        const who = hostIdentity(exec)
+        if (!who.ok) return who.receipt
+        const src = args || {}
+        if (!textOf(src.postId) && !resolveProject(src, who.cwd)) return projectRequired()
+        return withIdentityNote(
+          setDuty(stateDir(), {
+            postId: src.postId,
+            name: src.name,
+            project: resolveProject(src, who.cwd),
+            note: src.note,
+            expectedRevision: src.expectedRevision,
+            actorSessionId: who.sessionId,
+            operationId: src.operationId,
+            kind: 'work',
+            securityEnabled,
+          }),
+          src,
+        )
+      },
+    ),
+
     // T11：告示板（只读视图 + 可按需重建）。无岗/退役会话也能看（T9）。
+    // B1 D3：加 `postId` 就是**读那个岗位的正文**（职责 / 项目目标 / 本岗目标与短期任务）；
+    // 权限按"现任或有管理权限的主体"，与 `/context` 共用 `core/post-context.js` 这一条路径。
     board: tool(
       'board',
       '**看告示板**（T11）：返回全体系岗位表（三态）、计数与最近事件摘要。' +
-        '只读；`refresh:true` 时先按账本重建 `board.json` 再读。**任何会话都能看**（含无岗/退役）。',
+        '只读；`refresh:true` 时先按账本重建 `board.json` 再读。**任何会话都能看**（含无岗/退役）。' +
+        '给 `postId` ＝ 读**那个岗位的正文**（职责、项目共同目标、本岗长期目标、短期任务及各自来源与缺项）：' +
+        '只对现任和有权管理它的主体现任（体系主 / 同项目项目主）开放；无岗、前任、他岗会被拒。',
       {
         refresh: { type: 'boolean', description: 'true＝先按当前账本重建告示板文件再读（默认只读现有文件，没有就重建）' },
+        postId: { type: 'string', description: '岗位 id：给了就读这个岗位的正文（与 `refresh` 可同时用）' },
       },
       async (args, exec) => {
         const who = hostIdentity(exec)
         if (!who.ok) return who.receipt
         const src = args || {}
         const dir = stateDir()
+        const postId = textOf(src.postId)
+        if (postId) {
+          const context = readPostContext({ stateDir: dir, postId, actorSessionId: who.sessionId })
+          if (context.ok !== true) {
+            return {
+              ok: false,
+              code: context.code || null,
+              message: context.message,
+              operationId: null,
+              detail: { reason: (context.detail && context.detail.reason) || null, gaps: context.gaps || [] },
+              wrote: false,
+              zeroWrite: true,
+            }
+          }
+          return {
+            ok: true,
+            code: null,
+            message: `已读取岗位 ${postId} 的正文（只读）`,
+            operationId: null,
+            detail: { context },
+            wrote: false,
+            zeroWrite: true,
+          }
+        }
         const existing = readBoard(dir)
         const result = src.refresh === true || !existing.board ? refreshBoard(dir) : { ok: true, board: existing.board, error: null }
         // F6（2026-11-06）：**删掉了 `pendingNotices` 字段。**
@@ -432,7 +543,7 @@ export function buildPostOwnerTools(ctx, config) {
 
 /**
  * 1.0 工具面清单（顺序即注册顺序）。
- * 五条身份原语 + 两个运行面工具（`send` 在 bridge 里从旧投递包装出来，`board` 在这里）。
+ * 六条身份原语（`set_duty` 是职责维护，不是身份原语）+ 两个运行面工具（`send` 在 bridge 里从旧投递包装出来，`board` 在这里）。
  * J11（SPEC §9）：5 是「身份/治理工具」的数量，不是插件工具总数。
  */
-export const POST_OWNER_TOOL_NAMES = ['post', 'claim', 'handoff', 'release', 'terminate', 'board']
+export const POST_OWNER_TOOL_NAMES = ['post', 'claim', 'handoff', 'release', 'terminate', 'set_duty', 'board']

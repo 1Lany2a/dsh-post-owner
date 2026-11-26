@@ -1,19 +1,19 @@
-﻿/**
+/**
  * dsh-post-owner — 岗位、在任与通讯的宿主侧入口（1.0）。
  *
- * 模型面（11 个工具，**这就是全部**）：
- *   ① 五原语（`core/tools-v2.js` + `core/primitives.js`，身份只认宿主注入的 `exec.agent.id`）：
+ * 模型面（12 个工具，**这就是全部**）：
+ *   ① 五原语（`adapters/dsh/tools-v2.js` + `core/primitives.js`，身份只认宿主注入的 `exec.agent.id`）：
  *      post（开一个**空岗**）· claim（认领空岗）· handoff（同一把锁里换人）· release（交出**自己**的岗，
  *      岗位留成空岗）· terminate（终结**空岗**，成墓碑、postId 永不复用）
- *   ② 告示板：board（三态岗位表 + 计数 + 最近事件；只读，任何会话都能看）
- *   ③ 通讯：send（按岗位或会话投递；目标离线如实报不可达；**没有 force**）
- *   ④ 会话工厂：create_domain_session（建真会话并排开工任务）
- *   ⑤ 模型：list_models / set_model / set_default_model
+ *   ② 职责维护：set_duty（改账本 `post.note`；有管理权限的主体才能改，现任只能提建议）
+ *   ③ 告示板：board（三态岗位表 + 计数 + 最近事件；只读，任何会话都能看；给 `postId` 读岗位正文）
+ *   ④ 通讯：send（按岗位或会话投递；目标离线如实报不可达；**没有 force**）
+ *   ⑤ 会话工厂：create_domain_session（建真会话并排开工任务）
+ *   ⑥ 模型：list_models / set_model / set_default_model
  *
- * 命令面（9 条宿主斜杠命令，见 `core/commands.js`）：
- *   岗位动作 /post · /register · /release · /unpost · /handoff
- *   会话动作 /newpost · /retire · /deretire
- *   项目动作 /initialize
+ * 命令面（9 条宿主斜杠命令，见 `adapters/dsh/commands.js`）：
+ *   查看 /status · /context · /project
+ *   岗位 /post · /claim · /duty · /handoff · /exit · /terminate
  *
  * 数据面只有一份真值：`<stateDir>/posts.json`（v2 账本）。旧的两本账
  * （`domains.json` 的 owners / registrations 两节、`state/domains/*.json` 的暂停记录）
@@ -23,8 +23,12 @@
  */
 
 import { VERSION, resolveRuntime, stateRoot } from './core/shared.js'
+import path from 'node:path'
+import { ensureSystemPost } from './core/primitives.js'
 import { warn, registerTool } from './adapters/dsh/tools.js'
 import { buildSendTool } from './adapters/dsh/messaging.js'
+import { createDshCodexRelay } from './adapters/dsh/codex-relay.js'
+import { verifyDesktopThread } from './adapters/codex/desktop.js'
 // v1.0（T4）：五条原语的宿主工具面（身份只认 exec.agent.id；没有 force）。
 import { buildPostOwnerTools } from './adapters/dsh/tools-v2.js'
 import { buildListModelsTool, buildSetModelTool, buildSetDefaultModelTool, buildCreateSessionTool } from './adapters/dsh/session-factory.js'
@@ -32,6 +36,8 @@ import { runInitialize } from './adapters/dsh/bootstrap.js'
 import { buildCommandDefs, registerCommandDefinitions } from './adapters/dsh/commands.js'
 import { registerMenuRoutes } from './adapters/dsh/menu.js'
 import { registerHubRoutes } from './adapters/dsh/hub.js'
+import { registerDeskRoutes } from './adapters/dsh/desk.js'
+import { registerDeskSaveTool } from './adapters/dsh/desk-save.js'
 
 export * from './core/shared.js'
 export * from './core/fsx.js'
@@ -120,8 +126,15 @@ export default {
       // ── 1.0（体系主 2026-11-02）：这里**不放 claim / release / post / owners**。
       // 那四个旧实现写 `domains.json`，而五原语写 `posts.json` —— 同名不同物，
       // 谁在同一个 `defs` 里看到 `claim` 都会以为那是认领。命令层走独立通道 `primitives`。
+      const boot = ensureSystemPost(stateRoot(config.stateDir), {
+        name: path.basename(config.systemRoot || '') || '体系', securityEnabled: config.securityLog,
+      })
+      if (!boot.ok) warn(`System post provisioning unavailable: ${boot.message}`)
+      const codexRelay = createDshCodexRelay(ctx, config, {
+        allowLegacy: rawConfig?.codexRelay === true || process.env.DSH_DOMAIN_BRIDGE_CODEX_RELAY === '1',
+      })
       const defs = {
-        send: buildSendTool(ctx, config),
+        send: buildSendTool(ctx, config, codexRelay),
         create: buildCreateSessionTool(ctx, config),
         listModels: buildListModelsTool(ctx, config),
         setModel: buildSetModelTool(ctx, config),
@@ -209,9 +222,12 @@ export default {
           warn(`command registration failed: ${error?.message || String(error)}`)
         }
         try {
-          const dispose = registerMenuRoutes(bridgeCtx, { config, defs, runInitialize, commandDefs })
+          const dispose = registerMenuRoutes(bridgeCtx, {
+            config, defs, runInitialize, commandDefs, primitives: postOwnerTools,
+            verifyCodexThread: verifyDesktopThread, startCodexRelay: codexRelay.start,
+          })
           if (typeof dispose === 'function') disposers.push(dispose)
-          warn('command menu routes registered (/api/dsh-domain-bridge/{health,menu,run})')
+          warn('command routes registered (/api/dsh-domain-bridge/{health,run,state,ui-open})')
         } catch (error) {
           warn(`menu routes failed: ${error?.message || String(error)}`)
         }
@@ -222,6 +238,23 @@ export default {
           warn('hub routes registered (/api/dsh-domain-bridge/hub[,/view/*])')
         } catch (error) {
           warn(`hub routes failed: ${error?.message || String(error)}`)
+        }
+        /* 2026-11-17（前端阶段）：**岗位台**路由。
+           `/desk` 发页面，`/desk/me` 与 `/desk/post` 给数据（概况复用 `/state` 的同一份投影，
+           正文在宿主可信执行上下文里跑 `board({postId})` 取得，见 desk.js 的注释）。
+           `/desk/segment` 是**受控写入口**：路由自己不写文件，只把请求交给
+           `desk_save_segment` 工具，由宿主注入的执行主体判权限 + 校验读版本 + 操作号幂等。 */
+        try {
+          if (typeof registerDeskSaveTool === 'function') {
+            const disposeTool = registerDeskSaveTool(bridgeCtx, { config })
+            if (typeof disposeTool === 'function') disposers.push(disposeTool)
+            warn('desk save tool registered (desk_save_segment)')
+          }
+          const dispose = registerDeskRoutes(bridgeCtx, { config })
+          if (typeof dispose === 'function') disposers.push(dispose)
+          warn('desk routes registered (/api/dsh-domain-bridge/{desk,desk/me,desk/ticket,desk/post,desk/segment}; read+save need a host-issued session ticket from /desk; the overview detail edit at POST /hub/post is host-owner only and needs no ticket)')
+        } catch (error) {
+          warn(`desk routes failed: ${error?.message || String(error)}`)
         }
         return () => {
           for (const dispose of disposers) {
@@ -236,7 +269,7 @@ export default {
       warn(
         // 1.0 工具面：**逐条点名**，不许只报个数字（数字对了但漏注册某个工具，没人看得出来）。
         `loaded v${VERSION} (tools: create_domain_session, list_models, set_model, set_default_model, ` +
-          `post, claim, handoff, release, terminate, board, send; ` +
+          `post, claim, handoff, release, terminate, set_duty, board, send; ` +
           `home: ${config.home || '(none)'}; ` +
           `config: ${runtime.configFile || '(none)'}${runtime.configError ? ` [read failed: ${runtime.configError}]` : ''}; ` +
           `indexFile: ${config.indexFile} [${runtime.indexFileSource}]; ` +
@@ -252,6 +285,8 @@ export default {
           `systemRoot: ${config.systemRoot || '(unset)'} [${runtime.systemRootSource}]; ` +
           `stateDir: ${stateRoot(config.stateDir)})`,
       )
+      codexRelay.resume()
+      return codexRelay.stop
     } catch (error) {
       // apply 永不抛错：宁可少几个工具，也不能让加载器硬失败。
       warn(`apply failed: ${error?.message || String(error)}`)

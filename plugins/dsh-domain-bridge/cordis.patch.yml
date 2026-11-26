@@ -1,5 +1,6 @@
 # dsh-post-owner bundle patch — 岗位治理（五条身份原语 + 单一账本 + 通讯面）。
-# 安装：dsh plugin --profile <profile> add link:<this-package-directory>
+# 安装：dsh plugin --profile <profile> add <dsh-post-owner-<version>.tgz>（发布包）
+#       开发调试也可以用 add link:<this-package-directory>（会链接整个目录，含 test/ 与 scripts/）
 # 工具清单、原语参数、错误码见 README.md；变更史见 CHANGELOG.md。
 #
 # 全新安装不需要任何外部台账：下面两个历史台账路径留 '' ＝ 按

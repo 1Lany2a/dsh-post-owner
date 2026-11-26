@@ -73,6 +73,16 @@ export const CODES = Object.freeze({
   HANDOFF_PENDING: 'HANDOFF_PENDING',
   HANDOFF_EXPIRED: 'HANDOFF_EXPIRED',
   REVISION_CONFLICT: 'REVISION_CONFLICT',
+  /**
+   * 1.0 首批（2026-11-15）：**预期任职不符**。
+   *
+   * 为什么不能只靠 `REVISION_CONFLICT`：换任后 `revision` 会变，两者常常同时成立，
+   * 所以单靠版本也能挡住；但反过来说不成立 —— 一次 `release` 之后再 `claim` 回到同一个人，
+   * 版本已经变了、而"上一段任职的退出请求"和现在这段任职**指向的是同一个人**，
+   * 只比版本会把它报成"版本冲突"，读回执的人看不出真正的问题是"这段任职已经结束了"。
+   * 分开一个码，回执才能说人话（"你预期的是 A 的那段任职，现在是 B 的"）。
+   */
+  STALE_HOLDER: 'STALE_HOLDER',
   OPERATION_DUPLICATED: 'OPERATION_DUPLICATED',
   LEDGER_CORRUPTED: 'LEDGER_CORRUPTED',
   SCHEMA_TOO_NEW: 'SCHEMA_TOO_NEW',
@@ -101,28 +111,27 @@ export const RESERVED_NAMES = Object.freeze({ system: 'system', main: 'project' 
 // ---------------------------------------------------------------- 保留操作者：「人」/ GUI 前端
 
 /**
- * 保留的操作者 id：**「人」＝GUI 前端本身，不是账本里的任何会话**（2026-11-12 用户口径）。
+ * 保留的操作者 id：**本机维护入口**，不是账本里的任何会话（1.0 首批，2026-11-15 用户裁定）。
  *
- * 为什么需要一个保留 id：「对体系」的动作（开岗 / 终结空岗 / 建会话并认领 / 认领）本来是
- * **用户在界面上点按钮**做的，但改之前这些动作借用「卡片所属会话的 id」当操作人
- * —— 于是体系里一条活会话都没有时，界面上那四个按钮全部点不动（拿不到会话 id 就早退）。
- * 人不是会话，这件事该在数据里说出来，而不是继续找一条会话代为署名。
+ * 1.0 之前这里叫 `human:gui`，由 `/run` 的 `actorKind:'human'` 注入 —— 那是**前端**通道。
+ * 首批把工作台直办链路整个关掉（前端冻结），于是"人"只剩一个入口：**用户在本机终端跑
+ * `post-owner` CLI**。id 随之改名，因为旧名字承诺的是"GUI 里点按钮"，而那个能力已经不存在了；
+ * 留着旧名字会让下一个人以为界面还能写账本。
  *
  * 三条纪律（改动它需要单独评审）：
  *   1. 它**永远不会**出现在任何岗位的 `ownerSessionId` / `history[].sessionId` 里 ——
  *      人没有"自己"，不能拥有岗位（见 `primitives.js` 的 `claimPost`：人当代认领目标就拒）；
- *   2. 它只从**命令层**注入（`commands.js` 的 human 分支），工具面永远不会产生它：
- *      工具身份只认宿主注入的 `exec.agent.id`（`identity.js` 的 `hostIdentity`）；
- *   3. 它能做什么由 `authorityOf()` 里那**一条**豁免决定，别在别处再给它加权限。
+ *   2. 它只从 **CLI**（`bin/post-owner.mjs`）注入。命令层、工具层、`/run` 一律产生不出来：
+ *      会话入口的身份只认宿主注入的 `agent.id` / `exec.agent.id`；
+ *   3. 它能做什么由 `authority.js` 的 `canManage()` 按动作决定，别在别处再给它加权限。
  *
- * ⚠️ 这不是鉴权：本机进程之间没有身份校验，这些端点的边界是「本机」，不是"验证过的人"。
- * 写在这里是因为下一个人一定会问"凭什么是人"——答案是"因为这台机器上的人点了按钮"。
+ * ⚠️ 这不是鉴权：本机进程之间没有身份校验，这条通道的边界是「本机」，不是"验证过的人"。
  */
-export const HUMAN_ACTOR_ID = 'human:gui'
+export const LOCAL_ACTOR_ID = 'human:local'
 
-/** 是不是那个保留的「人」id（大小写不敏感；空值一律 false）。 */
-export function isHumanActor(id) {
-  return textOf(id).toLowerCase() === HUMAN_ACTOR_ID
+/** 是不是那个保留的本机维护 id（大小写不敏感；空值一律 false）。 */
+export function isLocalActor(id) {
+  return textOf(id).toLowerCase() === LOCAL_ACTOR_ID
 }
 
 // ---------------------------------------------------------------- 小工具
@@ -528,23 +537,22 @@ export function heldPostOf(book, sessionId) {
  * 返回 `null`（无岗＝无权限）或 `{layer, project, postId, name, human?}`。
  */
 export function authorityOf(book, sessionId) {
-  // ── 「人」的权限：**全仓唯一一条不从账本推导出来的权限**（2026-11-12）。
+  // ── 本机维护入口的权限：**全仓唯一一条不从账本推导出来的权限**（2026-11-15 收窄）。
   //
-  // 为什么需要这条豁免：本模块的权限一律「由持有的岗位推导」，而「人」不持有任何岗位
-  // （它永远不可能是 `ownerSessionId`，见 `HUMAN_ACTOR_ID` 的三条纪律）。用户要的是
-  // 「对体系的操作＝用户本人直接操作，不借某个会话的身份」，所以必须有一条出口。
+  // 为什么还需要这条豁免：「人」不持有任何岗位（永远不可能是 `ownerSessionId`），
+  // 而 B2 要求"有权用户可代认领/代退出/换任三层岗位、可恢复空缺体系主岗"。
+  // The local CLI and the authenticated workspace owner adapter may supply this reserved ID.
+  // Session commands and tools still derive their callers from the host execution context.
   //
   // 为什么写成 `if` 而不是查表、也不新造 `layer:'human'`：
   //   · 写成 if —— 让人一眼看见"这里是边界"，而不是在某个表里隐形；
-  //   · 不新造 layer —— 全仓有大量 `authority.layer === 'system'` 的分支
-  //     （`coversProject` / `coversPost` / 原语里的各处 gate），加第四个枚举值会**静默**破坏它们。
-  // 语义：按 system 全通（能管任何项目、任何岗位），额外带 `human:true` 供调用方**收紧**——
-  // 收紧必须做在原语里（`openPost` 不许人开体系主岗、`claimPost` 不许人当认领目标），
-  // 因为本条豁免**不区分动作**。
+  //   · 不新造 layer —— 全仓有大量 `authority.layer === 'system'` 的分支，
+  //     加第四个枚举值会**静默**破坏它们。
+  // 语义：按 system 全通，额外带 `human:true` 供 `canManage()` 按动作收紧。
   //
   // ⚠️ 改动这一段需要单独评审：它是这套账本里唯一一处「不是从账本推出来的权限」。
-  if (isHumanActor(sessionId)) {
-    return { layer: 'system', project: '*', postId: null, name: '__human__', human: true }
+  if (isLocalActor(sessionId)) {
+    return { layer: 'system', project: '*', postId: null, name: '__local__', human: true }
   }
   const { post } = heldPostOf(book, sessionId)
   if (!post) return null
@@ -940,6 +948,13 @@ export function transact(stateDir, spec) {
     //    **行为逐字不变**：所有既有判定仍然走 cwd 推算；这三段今天没有任何读侧消费者。
     //    老版本插件读到新账本只会忽略它们（normalizeBook 的 {...src} 会原样保留未知顶层键）。
     ensureIdentity(book, { actorSessionId: meta.actorSessionId })
+    // ── 「没有变更」：`plan()` 可以返回 `noop:true` 表示"这件事成立，但没有可写的变化"
+    //    （例：无岗会话 `/exit`）。它**不是错误**，也不该产生一次写盘、一条事件、一个幂等记录：
+    //    写进去就等于给账本留一条"什么也没发生"的操作，还会让"同一 operationId 重放"退化成
+    //    回放一条虚假的成功。所以在这里直接返回，连 `writeBookAtomic` 都不调。
+    if (planned.noop === true) {
+      return { ok: true, noop: true, receipt: planned.receipt }
+    }
     // ── 5. 提交：一次原子替换（真值）→ 再追加事件与操作表（可重建的记录）。
     const written = writeBookAtomic(postsFile(stateDir), book)
     const event = isPlainObject(planned.event) ? planned.event : null
@@ -987,6 +1002,10 @@ export function transact(stateDir, spec) {
     }
   }
   const outcome = locked.value || {}
+  // 「没有变更」：计划成立但无可写内容（见锁内那段注释）。回执如实，`wrote:false`。
+  if (outcome.noop === true) {
+    return { ...(isPlainObject(outcome.receipt) ? outcome.receipt : {}), wrote: false, zeroWrite: true, changed: false }
+  }
   // 锁内回放：形状与锁外回放**逐字相同**（只带上次回执 + replayed / wrote / zeroWrite）。
   if (outcome.replayed === true) {
     return { ...(isPlainObject(outcome.receipt) ? outcome.receipt : {}), replayed: true, wrote: false, zeroWrite: true }

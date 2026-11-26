@@ -1,37 +1,19 @@
-/**
- * ⚠️ 本文件属于 **L3 宿主适配层**（内核解耦 wave5，2026-11-06 从 `lib/core/` 整文件搬来）。
- *
- * 为什么它不在 core：它需要宿主能力（`ctx`），而 `lib/core/` 是**只认账本与规则**的内核。
- * 搬家方式：**纯移动、零逻辑改动**——只重写相对 import 路径，其余逐字保留。
- *
- * 依赖方向：adapters → core 允许；**core → adapters 一行都不许**。
- * 原位置 `lib/core/menu.js` 保留了一个转发层，等最后的收口波把它删掉。
- */
-/**
- * dsh-domain-bridge — v0.8.0 command menu bridge.
- *
- * Why this file exists: the six slash commands work as typed lines, but a typed line is hard to
- * remember. This module serves the two popup endpoints the client half needs:
- *   POST /api/dsh-domain-bridge/menu  {command, sessionId} -> {ok, options:[...]}
- *   POST /api/dsh-domain-bridge/run   {command, sessionId, input} -> {ok, kind, text}
- *
- * The menu is computed HOST-side from the same governance data the commands read (the ledger's duty
- * table via `dutiesOf` / the cwd), so the popup never invents state. A choice is executed by calling
- * the very same command definition — one implementation, two entry points.
- */
+/** DSH workbench routes for health, state, window focus, and session queries. */
 
-import { dutiesOf, projectOfCwd } from '../../core/identity.js'
-import { resolveProjectForState } from '../../core/project-resolver.js'
-import { dutyVerdictOf } from '../../core/shared.js'
-import { callerCwd } from './commands.js'
-import { wizardData, wizardHtml, runWizard } from './wizard.js'
+import { callerCwd, COMMAND_NAMES, formatReceipt } from './commands.js'
+import { hostOwnerAdmission } from './desk-auth.js'
 import { buildStateSnapshot } from './state.js'
-import { buildUiOpenPayload } from '../../core/ui-open.js'
-import { warn } from './tools.js'
-import { commandRetireGate } from '../../core/retire.js'
-import { activePosts, readBook, HUMAN_ACTOR_ID } from '../../core/posts.js'
-import { eventFromCommandCall, noteEvent } from '../../core/ledger.js'
+import { LOCAL_ACTOR_ID, readBook, resolvePost } from '../../core/posts.js'
+import { claimPost } from '../../core/primitives.js'
+import { isCodexThreadId } from '../codex/relay-store.js'
+import { createOwnerSession, readOwnerSessionView, resolveOwnerSessionTarget } from './owner-sessions.js'
+import { readPostContext } from '../../core/post-context.js'
 import { stateRoot } from '../../core/shared.js'
+import { buildUiOpenPayload } from '../../core/ui-open.js'
+import { createProjectWithMaterials, describeOpenResult, needsWorkFile, normalizeFields, readProjectGoal, writeWorkFile } from './post-fields.js'
+import { requestPostDraft } from './post-drafts.js'
+import { withTenureTitle } from './session-title.js'
+import { warn } from './tools.js'
 
 const ROUTE_PREFIX = '/api/dsh-domain-bridge'
 
@@ -56,690 +38,64 @@ function serviceOf(ctx, name) {
   }
 }
 
-function shortId(value) {
-  const text = String(value || '')
-  return text.startsWith('session-') ? `sess-${text.slice(8, 16)}` : text || '(未知)'
-}
-
-/** 层序：体系 → 项目 → 岗位 → 未知殿后（与旧 `identityOf()` 的 `compareRows` 同一口径），层内按 key。 */
-const LAYER_RANK = { system: 0, project: 1, domain: 2 }
-
-function compareDutyRow(a, b) {
-  const ra = LAYER_RANK[a.layer] ?? 9
-  const rb = LAYER_RANK[b.layer] ?? 9
-  if (ra !== rb) return ra - rb
-  return String(a.key).localeCompare(String(b.key))
-}
-
 /**
- * 菜单要的身份视图 —— **只读 `dutiesOf(config)`**：账本 `posts.json` 是唯一真值，旧册只在迁移窗口里
- * 由 `dutiesOf` 内部兜底。
+ * 执行**一行命令**。1.0 首批（2026-11-15）起这里只有**一条**执行路径：
  *
- * 为什么不再直接读 `domains.json`（`readRegistrations` / `identityOf` / `loadDeclarations`）：两本账
- * 早会不同步，直接读旧册给出的是**错答案**（`/release` 曾因此退错人）；1.0 起身份只有一个读出口。
- * 这里的在任判定交给 `dutyVerdictOf()`（与工具回执同一份），菜单里的「我是谁」不会和回执打架。
+ *   · 有活 Agent ⇒ 交给宿主 `commands.execute(agent, line, …)`，它自己记 `command/run`、
+ *     自己跑 handler、自己校验命令名与参数；
+ *   · 宿主返回 `undefined` ⇒ **它根本没进 handler**（命令名/语法没解析到，`commands` 侧明确
+ *     记录"admission miss 不产生任何日志、不进入 handler"）⇒ 这时才允许进程内再跑一次，安全；
+ *   · 宿主抛错 ⇒ **它可能已经提交**（`command/run` 已写、handler 已经动过账本）⇒ **绝不重跑**，
+ *     如实回"结果未知，请核对"。
  *
- * 返回：
- *   · `domains`  所有会话的**岗位层**行（菜单列表/交出/退役只看岗位层；体系/项目主会话另有两行）；
- *   · `mine`     这个会话自己的岗位层行；
- *   · `byKey`    `项目:岗位名` → 行（判「谁在任这个键」用，等价于旧 `registrations[key]` 的味道）；
- *   · `identity` 与旧 `identityOf(doc, sessionId)` 同形状（`roles` / `systemMain` / `projectMains`）——
- *                GUI 契约只加不改，所以字段名一个都不动。
+ * 为什么删掉旧的两段式：旧实现是"宿主失败 ⇒ 继续走 in-process 兜底"，两段用的是**同一个**
+ * operationId（菜单里是常量 `'menu'`）以外的两套身份与两套副作用。宿主其实已经把动作做了一半、
+ * 我们再用进程内实现做一遍 —— 用户裁定"绝不能在同一件事上执行两遍"，这里就是那个点。
  */
-function dutyIndex(config, sessionId) {
-  const book = dutiesOf(config)
-  const all = []
-  for (const rows of book.values()) {
-    if (Array.isArray(rows)) all.push(...rows)
-  }
-  all.sort(compareDutyRow)
-
-  const id = String(sessionId ?? '').trim()
-  const own = id ? all.filter((row) => String(row.sessionId ?? '') === id) : []
-  const verdict = dutyVerdictOf(own)
-  const roles = verdict.dutyMatches.map(({ layer, key, project, domain }) => ({ layer, key, project, domain }))
-  const projectMains = []
-  for (const role of roles) {
-    if (role.layer !== 'project') continue
-    const project = String(role.project ?? '').trim().toLowerCase()
-    if (project && !projectMains.includes(project)) projectMains.push(project)
-  }
-  const byKey = new Map()
-  for (const row of all) byKey.set(row.key, row)
-  const domainsOnly = (rows) => rows.filter((row) => (row.layer || 'domain') === 'domain')
-  return {
-    domains: domainsOnly(all),
-    mine: domainsOnly(own),
-    byKey,
-    identity: { roles, systemMain: verdict.dutyLayers.includes('system'), projectMains },
-  }
-}
-
-/** One menu: {ok, options:[{id,label,detail,badge,active,group,confirmation,openPanel?}]} */
-/* 2026-11-11：`path` ＝ 二级内部的"我在第几屏"标记（客户端回传的字符串数组），缺省第一屏。
-   2026-11-12（用户）：交接改成直接呼出换届面板后，**已经没有任何分支用它**（交接的那几屏
-   整段删了）。协议字段保留：客户端仍会回传它、路由仍会把它规整成字符串数组，
-   以后真要再加分屏时不用重开协议。 */
-export function buildMenuOptions(ctx, deps, { command, sessionId, cwd, path = [] }) {
-  const config = deps.config
-  // 阶段 2：项目名走「绑定优先、cwd 兜底」；isSystemRoot 仍然只看 cwd 里有没有口径源文件
-  // （那是"这个目录是不是体系根"的事实判断，与项目身份是两件事）。
-  const cwdResolved = projectOfCwd(cwd)
-  const projectName = resolveProjectForState(deps && deps.config ? deps.config.stateDir : '', cwd).project || null
-  const project = { project: projectName, isSystemRoot: cwdResolved.isSystemRoot }
-  // 身份/在任表只有一个出口：dutiesOf(config)（账本优先；旧册只在迁移窗口里兜底）。
-  const duties = dutyIndex(config, sessionId)
-  const identity = duties.identity
-  const domains = duties.domains
-  const byKey = duties.byKey
-
-  /**
-   * 账本里的**活跃岗位**（含空岗）。
-   *
-   * 为什么不能复用上面的 `duties`：`dutiesOf()` 是"谁在任"的表，**空岗天然不在里面**
-   * （没人持有的岗位没有 sessionId 可挂）。而 /newpost /unpost 的整个意义就是"对空岗做事"，
-   * 所以这两处必须直接读账本。读不懂就当没有（并 warn），绝不让菜单崩。
-   */
-  const activePostRows = (() => {
-    try {
-      const read = readBook(stateRoot(deps && deps.config ? deps.config.stateDir : ''))
-      if (!read || read.ok !== true || !read.book) return []
-      return activePosts(read.book).map((post) => ({
-        postId: post.postId,
-        key: `${post.project}:${post.name}`,
-        project: post.project,
-        name: post.name,
-        layer: post.layer,
-        sessionId: post.ownerSessionId || null,
-      }))
-    } catch (error) {
-      warn(`menu: 读活跃岗位失败（${error?.message || String(error)}）⇒ 空岗类菜单按"没有空岗"呈现`)
-      return []
-    }
-  })()
-  const vacantPosts = activePostRows.filter((row) => !row.sessionId)
-
-  const group = (name, label) => ({ name, label })
-  /**
-   * 一行菜单项。
-   *
-   * ★ v1.4（2026-11-07 快捷菜单并入）★ `action` 字段：把"这行点下去有没有动作"从 `id` 里解耦出来。
-   *
-   * 为什么必须加：以前 `id === ''` 同时表示两件事——
-   *   ① 只读信息（「看我现在是谁」「体系主已由 sess-xxx 在任」）；
-   *   ② 执行裸命令（「退役当前会话」「补全骨架」＝ `/cmd` 不带参数）。
-   * 页面**没法从 id 区分**这两类，快捷菜单只能保守地把 id==='' 全当只读 ⇒
-   * 「退役当前会话」这类真动作被误伤成不可点。
-   *
-   * 现在：`action` 显式声明可执行性，缺省按 `id !== ''` 推（**向后兼容**，老调用点一字不改）。
-   * 页面按 `action` 判，不再猜 id。
-   *
-   * ⚠️ 加字段不改 id：`/run` 仍然拿 id 当 rawInput，`id:''` 仍然等于"执行裸命令"。
-   */
-  const option = (id, label, detail, extra = {}) => {
-    const act = extra && typeof extra.action === 'boolean' ? extra.action : String(id ?? '') !== ''
-    const rest = { ...extra }
-    delete rest.action
-    return { id, label, ...(detail ? { detail } : {}), action: act, ...rest }
-  }
-
-  // ── v0.8.5（菜单 A）：每条命令**零键入**——参数全部由宿主侧按真实状态算成行；
-  // 需要"再问一次"的地方用宿主原生的 confirmation 浮层（第二级），不再要求人打参数。
-  if (command === 'register') {
-    const systemKey = projectName ? `${projectName}:system` : null
-    const isSystemRoot = !!(project && project.isSystemRoot)
-    // 在任者一律从账本的在任表里查（旧代码读 `registrations[key]`；1.0 主会话也是账本里的一个岗）。
-    const ownerOfKey = (key) => (key && byKey.get(key) ? byKey.get(key).sessionId : null)
-    const systemOwner = ownerOfKey(systemKey)
-    const projectKey = projectName ? `${projectName}:main` : null
-    const projectOwner = ownerOfKey(projectKey)
-    const myDomains = duties.mine
-
-    const options = [
-      option('', '看我现在是谁', identity.roles.length || myDomains.length ? `已注册：${identity.roles.length} 个身份 / ${myDomains.length} 个岗位` : '还没注册任何身份', {
-        group: group('identity', '身份 · 只读'),
-        /* 只读：点它等于 `/register` 裸跑（读一屏身份）。**有动作**（会真的执行一次），
-           但产出只是信息，所以归到"可执行"，不做成灰行。 */
-        action: true,
-      }),
-    ]
-
-    // 顺序约定：注册在前、初始化在后。目录里没有 SYSTEM-OVERVIEW.md 时不再拒绝，
-    // 改成走一次确认（id 带 --confirm），用于"新体系根还没建骨架"的引导期。
-    // v1.2（2026-10-29 · 奥卡姆）：删除一切「接手 / takeover」快捷。体系主已有人时只显示谁在任，
-    // 换人一律走正规 /handoff（换届），不再提供"成为体系主（接手 X）"这类强制接手。
-    /* 2026-11-11（用户）：「查看身份与所在岗位」里**不许有认领动作**。
-       以前这里的 id 是 `system` / `project` / `domain <key>`，点一下就真执行认领 ——
-       "只读面板"里混进了写动作。现在一律 `action:false`，只回答"谁在任"；
-       认领走 `/claim`，换人走 `/handoff`。 */
-    options.push(
-      option('', systemOwner === sessionId ? '体系主：是我' : systemOwner ? `体系主：${shortId(systemOwner)} 在任` : '体系主：无主',
-        systemOwner === sessionId ? '' : systemOwner ? '换人走 /handoff' : isSystemRoot ? '空着；认领用 `/claim system`' : '空着；这个目录还不是体系根（缺 SYSTEM-OVERVIEW.md）', {
-          group: group('system', '体系层'),
-          action: false,
-          active: systemOwner === sessionId,
-        }),
-    )
-    options.push(
-      option('', projectOwner === sessionId ? `项目主：是我（${projectName || '?'}）` : projectOwner ? `项目主：${shortId(projectOwner)} 在任` : `项目主：无主（${projectName || '推不出项目'}）`,
-        projectOwner === sessionId ? '' : projectOwner ? '换人走 /handoff' : '空着；认领用 `/claim main`', {
-          group: group('project', '项目层'),
-          action: false,
-          active: projectOwner === sessionId,
-        }),
-    )
-
-    for (const row of domains) {
-      const mine = row.sessionId === sessionId
-      options.push(
-        option('', mine ? `${row.key}：我在任` : `${row.key}：${shortId(row.sessionId)} 在任`, '', {
-          group: group('domain', '岗位层 · 已有岗位'),
-          action: false,
-          active: mine,
-        }),
-      )
-    }
-    /* 2026-11-11（用户）：「开一个新岗位」这一行也没必要留 —— 它是 `/post` 的职责。
-       摆进"查看身份"里属于**混入别的选项**：左边问"我是谁"，右边却给"去开个岗"，
-       走的是另一条命令。开岗有一级目录的「开新岗位」，或直接 `/post`。 */
-    return { ok: true, options }
-  }
-
-  if (command === 'initialize') {
-    return {
-      ok: true,
-      options: [
-        option('check', '先检查（只报告，不写盘）', cwd || '', { group: group('check', '第一步 · 只读') }),
-        option('', '补全骨架（只补不改）', '缺什么建什么；已有文件一字不动', {
-          group: group('build', '第二步 · 写盘'),
-          /* 裸命令（`/initialize` 不带参数）—— id 是空的，但它**有动作** */
-          action: true,
-          confirmation: {
-            title: '确认在这个目录补全骨架？',
-            description: `${cwd || '(cwd 未知)'}：会补齐 PROJECT.md / KNOWLEDGE.md / KNOWLEDGE\\ / 提案\\ / projectlog\\ / .gitignore。已有文件一个字都不改。`,
-            confirmLabel: '确认补全',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道缺什么建什么',
-          },
-        }),
-      ],
-    }
-  }
-
-  if (command === 'retire') {
-    const mine = duties.mine
-    return {
-      ok: true,
-      options: [
-        option('', '退役当前会话', '交出它那个岗位 + 写退役记录 + 标题加（已退役）；**不降沙箱权限**，不删历史。要回来再认领一个岗位就行', {
-          group: group('retire', '退役'),
-          /* 裸命令：`/retire` 不带参数。这一行必须 action:true ——
-             快捷菜单靠它区分"只读信息"和"真能点的动作"。 */
-          action: true,
-          confirmation: {
-            title: '确认退役？',
-            description: '退役后插件介导的投递会被拦下；要找回这个窗口需要人工点开。退役≠删除，历史仍在。',
-            confirmLabel: '确认退役',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道退役≠删除，历史仍在',
-          },
-        }),
-      ],
-    }
-  }
-
-  if (command === 'release') {
-    // v0.8.20：岗位级释放（`/release <项目:岗位>`）。只列**我持有的**岗位——别人的岗位点了必被拒，
-    // 列出来只会让人以为面板坏了；要换人的路在 claim（交接）那一边。
-    // 每行的 id 就是 `/release` 的 rawInput（岗位键），`/run` 会原样拼成 `/release <岗位键>`。
-    const mine = duties.mine
-    if (mine.length === 0) {
-      return {
-        ok: true,
-        options: [
-          option('', '你现在没有可交出的岗位', '只有岗位负责人本人能交出自己持有的岗位；别人的岗位只能由对方自己 /release（或走 claim 交接）', {
-            group: group('release', '交出岗位 · 只读'),
-            /* 纯提示行：id 为空且**没有动作**，快捷菜单会跳过它 */
-            action: false,
-          }),
-        ],
-      }
-    }
-    return {
-      ok: true,
-      options: mine.map((row) =>
-        option(row.key, `交出 ${row.key}`, '只交出这个岗位，会话继续：不撤注册、不按会话暂停、不改标题（会写墓碑）', {
-          group: group('release', '交出岗位 · 只交出这一个，会话继续'),
-          confirmation: {
-            title: `确认只交出 ${row.key}？`,
-            description:
-              '只会删掉这一条在任声明并写下墓碑（terminatedAt / terminatedBy）。**你的会话继续在岗**：' +
-              '不撤注册、不按 session 级暂停、标题不改。要连会话一起收掉请用 /retire。',
-            confirmLabel: '确认只交出这个岗位',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道会话会继续在岗',
-          },
-        }),
-      ),
-    }
-  }
-
-  // ── v1.3（2026-11-07 快捷菜单适配）：下面三条以前**没有菜单面**。
-  //    指令面十条、菜单面只有五条 ⇒ `/newpost` `/unpost` `/deretire` 只能手打命令，
-  //    点击式入口里根本不存在。菜单是"同一条命令的第二个入口"，缺一条就等于用户必须背一条命令的拼写。
-  //
-  //    ⚠️ 三条的形状都是**"拿一个已存在的岗位键当唯一参数"**，所以菜单能完美覆盖：
-  //    每行的 `id` 就是岗位键，`/run` 会原样拼成 `/<命令> <岗位键>`。
-  //    **`/post` 刻意不在这里**：它要一个"还不存在的岗位名"，菜单无从选择；
-  //    给它编一排假选项只会让点击后的回执全是用法错误。它保持"直接执行"（hub 带 input 调 /run）。
-  if (command === 'newpost') {
-    const vacant = vacantPosts
-    if (!vacant.length) {
-      return {
-        ok: true,
-        options: [
-          option('', '现在没有空岗可接', '先 /post 开一个空岗，再用这条新建会话去认领它（建会话本身不记账，认领才记账）', {
-            group: group('vacant', '空岗 · 只读'),
-            /* 纯提示行：没有可执行对象 */
-            action: false,
-          }),
-        ],
-      }
-    }
-    return {
-      ok: true,
-      options: vacant.map((row) =>
-        option(row.key, `建会话并认领 ${row.key}`, '新建一条会话、把开工任务排给它，再由这条命令以你的身份代它认领这个空岗', {
-          group: group('vacant', '空岗 · 需要一条新会话'),
-          confirmation: {
-            title: `确认新开一条会话去接 ${row.key}？`,
-            description: '会新建会话并把开工任务排进去，然后代它认领这个空岗。建会话失败则什么都不动（不会留下半个状态）。',
-            confirmLabel: '确认新建并认领',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道会多一条会话',
-          },
-        }),
-      ),
-    }
-  }
-
-  // ── 2026-11-11：一级目录的「认领岗位」独立分支。
-  //
-  // 二级每行的 id 是**岗位键**，点它＝执行 `/claim <岗位键>`（`commands.js` 的 `claimCommand`；
-  // 2026-11-11 才补上这条命令 —— 在此之前从这一行点下去执行的是一条不存在的命令，是死入口）。
-  // 一级目录的 id 用 `claim` 而不是 `register domain`：它必须是命令名
-  // （menu.test 14-8 会拿它回跑 buildMenuOptions）。
-  if (command === 'claim') {
-    const vacant = vacantPosts
-    if (!vacant.length) {
-      return {
-        ok: true,
-        options: [
-          option('', '现在没有空岗可认领', '所有岗位都有人在任。要先开岗（对体系 · 开新岗位），才能认领', {
-            group: group('claim', '空岗 · 只读'),
-            action: false,
-          }),
-        ],
-      }
-    }
-    return {
-      ok: true,
-      options: vacant.map((row) =>
-        option(row.key, `认领 ${row.key}`, '把这个空岗认领到自己名下（1.0：认领即写账本，立即生效）', {
-          group: group('claim', '可认领的空岗'),
-          confirmation: {
-            title: `确认认领 ${row.key}？`,
-            description: '认领后你就成为这个岗位的负责人。一个会话最多占一个岗位（公理二）——你若有在任岗位，认领会失败。',
-            confirmLabel: '确认认领',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道认领后要在岗履职',
-          },
-        }),
-      ),
-    }
-  }
-
-  // ── 2026-11-11（用户点名）：「让岗位换人」与「让某个会话交接」是**同一条命令的两个入口**。
-  //
-  // 与「交接」的区别（用户原话把两者分属两块）：
-  //   交接           = 对我自己：**新建**一条会话，把在任身份转给它
-  //   让岗位换人     = 对体系：先选**岗位**，再指定目标会话，不建新会话
-  //   让某个会话交接 = 对体系：先选**来源会话**，再指定目标会话（同一个动作，切入顺序反过来）
-  // 命令层落地＝ `/transfer <岗位键> <目标>` 与 `/transfer by-session <来源> <目标>`
-  // （底层都是 `handoffPost` 原语；旧注释里写的 `/handoff target=<id>` 那条路在 1.0 是明确拒绝的）。
-  if (command === 'transfer' || command === 'transfer:session') {
-    const bySession = command === 'transfer:session'
-    const held = activePostRows.filter((row) => row.sessionId)
-    if (!held.length) {
-      return {
-        ok: true,
-        options: [
-          option(
-            '',
-            bySession ? '现在没有会话在任，没有可交接的对象' : '现在没有在任的岗位可转',
-            bySession
-              ? '「让某个会话交接」需要先有会话在任；空岗请用「认领岗位」'
-              : '「让岗位换人」转的是**有负责人**的岗位；空岗请用「认领岗位」',
-            { group: group('transfer', '在任岗位 · 只读'), action: false },
-          ),
-        ],
-      }
-    }
-    if (bySession) {
-      /* 按来源会话归并。公理二下一个会话只有一个岗；真出现多个就如实列出来
-         （命令层遇到多岗会拒绝并让人逐条转，不替人挑一个）。 */
-      const bySid = new Map()
-      for (const row of held) {
-        const sid = String(row.sessionId)
-        if (!bySid.has(sid)) bySid.set(sid, [])
-        bySid.get(sid).push(row)
-      }
-      return {
-        ok: true,
-        options: [...bySid.entries()].map(([sid, rows]) =>
-          option(`by-session ${sid}`, `让 ${shortId(sid)} 交出 ${rows.map((r) => r.key).join('、')}`, '选中后还需要指定目标会话；同一个会话最多一个岗位', {
-            group: group('transfer', '选一个来源会话'),
-            confirmation: {
-              title: `确认让 ${shortId(sid)} 的岗位换人？`,
-              description: '会把该会话持有的岗位改成你指定的负责人。目标会话必须**没有**在任岗位（公理二）。原负责人不会被退役。',
-              confirmLabel: '继续选目标会话',
-              cancelLabel: '取消',
-              acknowledgeLabel: '我知道这会改账本里的负责人',
-            },
-          }),
-        ),
-      }
-    }
-    return {
-      ok: true,
-      options: held.map((row) =>
-        option(`${row.key}`, `把 ${row.key} 转给别的会话`, `现负责人 ${shortId(row.sessionId)}；选中后指定目标会话（不新建会话）`, {
-          group: group('transfer', '选一个在任岗位'),
-          confirmation: {
-            title: `确认让 ${row.key} 换人？`,
-            description: '会把该岗位的负责人改成你指定的会话。目标会话必须**没有**在任岗位（公理二）。原负责人不会被退役。',
-            confirmLabel: '继续选目标会话',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道这会改账本里的负责人',
-          },
-        }),
-      ),
-    }
-  }
-
-  if (command === 'unpost') {
-    const vacant = vacantPosts
-    if (!vacant.length) {
-      return {
-        ok: true,
-        options: [
-          option('', '现在没有空岗可终结', '终结只对**空岗**生效；有负责人的岗位要先让它 release 成空岗', {
-            group: group('vacant', '空岗 · 只读'),
-            /* 纯提示行：没有可终结的对象 */
-            action: false,
-          }),
-        ],
-      }
-    }
-    return {
-      ok: true,
-      options: vacant.map((row) =>
-        option(row.key, `终结空岗 ${row.key}`, '写墓碑：名字退出活跃集合，postId 永不复用，历史保留', {
-          group: group('vacant', '终结 · 不可撤销'),
-          confirmation: {
-            title: `确认终结 ${row.key}？`,
-            description: '终结之后不可撤销：这个名字会退出活跃岗位，同一个 id 也不会再被分配。同名要重新开必须显式确认。体系主岗一律不许终结。',
-            confirmLabel: '确认终结',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道这是不可逆的',
-          },
-        }),
-      ),
-    }
-  }
-
-  /* 2026-11-11（用户）：面上不说「代退役 / 代操作」——那是后端名字。
-     label 从"对谁做了什么"写：让某个会话退出体系。 */
-  if (command === 'deretire') {
-    const mineId = String(sessionId ?? '')
-    const others = activePostRows.filter((row) => row && row.sessionId && String(row.sessionId) !== mineId)
-    if (!others.length) {
-      return {
-        ok: true,
-        options: [
-          option('', '现在没有可以让别人退役的岗位', '这个动作只对「别人持有的岗位」生效；你自己退役用 `/retire`', {
-            group: group('others', '让某个会话退役 · 只读'),
-            action: false,
-          }),
-        ],
-      }
-    }
-    return {
-      ok: true,
-      options: others.map((row) =>
-        option(row.key, `让 ${shortId(row.sessionId)} 退出体系`, `它现在是 ${row.key} 的负责人；会交出这个岗位，并给它记一条退役记录`, {
-          group: group('others', '让某个会话退役 · 需要覆盖权限'),
-          confirmation: {
-            title: `确认让 ${shortId(row.sessionId)} 退出体系？`,
-            description: '靠权限判定（体系主 / 同项目项目主），**没有 force**。无权限会被原语拒绝，届时不会改动任何东西。',
-            confirmLabel: '确认让它退役',
-            cancelLabel: '取消',
-            acknowledgeLabel: '我知道这会影响另一个会话的任职',
-          },
-        }),
-      ),
-    }
-  }
-
-  // 1.0（2026-11-03）：`/pause` / `/resume` / `/pause-all` 三条命令已随「暂停」能力一起下线
-  // （`buildCommandDefs` 现在是十条：register/initialize/handoff/retire/release/post/spawn/newpost/unpost/deretire；
-  //   2026-11-09 起 `/spawn` 加入、`/newpost` 保留成它的别名），
-  // 没有任何命令能呼出下面那几段菜单 ⇒ 整段删除；不是"忘了搬"，是能力本身不存在了。
-
-  // ── v1.4（2026-11-07 快捷菜单并入本分支）：`command` 为空 ⇒ 返回**一级目录**
-  //
-  // 为什么放在后端而不是前端硬编码：目录里有"这条命令有没有菜单分支""当前身份能不能用"
-  // 这些只有后端知道的事实。前端写死一份清单，后端一改就又变成两套口径（这项目已经踩过）。
-  //
-  // 每一条 = 一个入口。**2026-11-11 用户拍板改分组轴**：
-  // 从"管什么"（身份/换届/离职/骨架/空岗）改成**"对谁"**——`session`（管我这个会话）
-  // 与 `system`（管岗位本身和别的会话）。旧轴的问题：同一个「对体系」的动作被拆到
-  // 换届、空岗两处，而「对别人」和「对自己」又混在同一个"离职"里。
-  if (!command) {
-    const layerWord = identity.roles.length
-      ? { system: '体系主', project: '项目主' }[identity.roles[0].layer] || '岗位负责人'
-      : '无在任身份'
-    const catalog = [
-      // ── 对会话 ────────────────────────────────────────────────────
-      { cmd: 'register', label: '查看身份与所在岗位', detail: `现在：${layerWord}`, group: group('session', '对会话') },
-      { cmd: 'claim', label: '认领岗位', detail: '把一个空岗认领到自己名下', group: group('session', '对会话') },
-      /* ★ 2026-11-12（用户）：交接**不在这里造第二套多级菜单**。
-         这一项声明 `openPanel:'handoff'`，客户端见到字段就直接呼出与 `/handoff` 裸命令、
-         hub「交接」按钮**同一个**换届面板实例（overlay.host，@handoff-panel 那段手风琴）。
-         为什么用字段而不是按命令名判断：命令名是"要执行什么"，"用哪种 UI 呈现"是另一件事，
-         混在名字里就又变成两处口径。 */
-      { cmd: 'handoff', label: '交接', detail: '打开换届面板：身份 / 模式 / 模型 / 权限 / 标题逐项选，最后一屏确认才建', group: group('session', '对会话'), openPanel: 'handoff' },
-      { cmd: 'retire', label: '退役', detail: '交出它那个岗位 + 写退役记录；不降沙箱，再认领一个岗位就回来', group: group('session', '对会话') },
-      // ── 对体系 ────────────────────────────────────────────────────
-      { cmd: 'post', label: '开新岗位', detail: '建空岗，或在二级里选"建会话并认领接岗"', group: group('system', '对体系') },
-      { cmd: 'transfer', label: '让岗位换人', detail: '先选岗位，再指定目标会话（不建新会话）', group: group('system', '对体系') },
-      /* 同一个命令的**第二个入口**，视角反过来：先选来源会话，再选目标会话。
-         用 `alias` 区分（一级目录的 id 是 `transfer:session`，客户端拿 alias 做去重键）。
-         为什么必须有两个入口：用户九条清单里它们分属两处——「让岗位换人」是先有岗位，
-         「让某个会话交接」是先有会话；同一条命令、两种切入顺序，不是两个功能。 */
-      { cmd: 'transfer', alias: 'session', label: '让某个会话交接', detail: '先选来源会话，再把它持有的岗位转给目标会话', group: group('system', '对体系') },
-      { cmd: 'unpost', label: '终结空岗', detail: '永久移除空岗并写墓碑，不可撤销', group: group('system', '对体系') },
-      { cmd: 'deretire', label: '让某个会话退役', detail: '让指定的会话退出体系（需体系主 / 同项目项目主）', group: group('system', '对体系') },
-      { cmd: 'initialize', label: '检查 / 补全文件骨架', detail: '只补缺失文件，已有内容一字不动', group: group('system', '对体系') },
-    ]
-    // 只保留**真有菜单分支**的命令：拿它再跑一次本函数，unknown-command 的直接剔掉。
-    // 这样以后补了新分支，目录自动出现，不需要改这里。
-    const options = []
-    for (const item of catalog) {
-      // 同一命令可能在一级里出现两次（如 transfer 的两个视角）——
-      // id 仍用命令名，靠 `alias` 区分；客户端拿 alias 做去重键，别名与裸名一样能展开。
-      const optId = item.alias ? `${item.cmd}:${item.alias}` : item.cmd
-      /* ★ 2026-11-12（用户）：声明了 `openPanel` 的入口**没有二级菜单**，所以不跑 probe。
-         交接的多级分支（①身份 → ②模式 → ③权限 → ④模型 → ⑤标题 → ⑥确认）已整段删除；
-         再 probe 只会拿到 unknown-command，然后被下面那行"没有分支就剔掉"悄悄丢掉。
-         声明字段本身就是"点它会打开什么"的事实，客户端按字段派发（不靠命令名硬编码）。 */
-      if (item.openPanel) {
-        options.push(
-          option(optId, item.label, item.detail, {
-            group: item.group,
-            /* 可点，但**不是**"进下一级"：enter:false ＋ openPanel 声明。
-               客户端见 openPanel 就调面板入口，不再拉 /menu 的第二级。 */
-            action: true,
-            enter: false,
-            openPanel: item.openPanel,
-            /* 0 项＝没有可展开的二级；客户端只拿它当徽标位，不会显示"0 项"。 */
-            count: 0,
-            badge: '呼出面板',
-          }),
-        )
-        continue
-      }
-      const probe = buildMenuOptions(ctx, deps, { command: item.cmd, sessionId, cwd })
-      if (!probe || probe.ok !== true) continue
-      options.push(
-        option(optId, item.label, item.detail, {
-          group: item.group,
-          /* 一级目录的 id 是**命令名**（或 命令:别名），不是参数 —— 客户端点它等于"展开这条命令"。
-             `action:true` 表示可点；`enter:true` 告诉客户端这不是执行、是进下一级。 */
-          action: true,
-          enter: true,
-          ...(item.alias ? { alias: item.alias } : {}),
-          count: Array.isArray(probe.options) ? probe.options.length : 0,
-        }),
-      )
-    }
-    // 「让某个会话交接」——用户 2026-11-11 拍板"先占位、下一批做"。
-    // ⚠️ 但**不放进一级目录**：menu.test.mjs 的 14-4/14-8 明确要求一级目录每行都必须
-    // `enter:true + action:true + 非空 id`，且每条 id 都要真有菜单分支。这两条断言的原意
-    // 就是防止"幽灵项"（点不动的死入口）——把一条后端还不存在的命令摆在一级目录里，
-    // 正是它要防的东西。所以：**等后端作出代交接原语后再上桌**，而不是现在挂一个假项。
-    // 记账见 projectlog：2026-11-11 菜单重构（待补：代交接原语）。
-    return { ok: true, level: 'root', options }
-  }
-
-  // ── v1.4（2026-11-07 快捷菜单并入本分支）：`post` 补上菜单分支。
-  //
-  // 以前 `/menu` 对 post 回 unknown-command ⇒ 快捷菜单里点不出来。
-  // 为什么这里**全行只读**（action:false）：`/post` 的参试是一个"账本里还不存在的岗位名"，
-  // 菜单没有任何东西可选。硬编一个 id 塞进去（例如 `project xxx`）只会让点下去必然回用法错误——
-  // 那是"看起来能点、点了必错"的死入口。这里只提供它真能给的两样东西：
-  //   ① 账本里已有哪些项目（省得打字前先 `board` 查一遍）；
-  //   ② 一条明确的"接下来该怎么打"。
-  // ★ 2026-11-11 用户拍板：把原 `/post`（只开岗）与 `/newpost`（建会话并接岗）**合成一条**
-  // 一级入口「开新岗位」，"要不要顺手建会话接岗"退成它的二级选项。
-  //
-  // 为什么原版全行只读：`/post` 的参数是一个"账本里还不存在的岗位名"，菜单没有东西可选。
-  // 用户明确指出「可开在哪些项目」应当**放在开岗的下一步**，而不是和创建方式并列。
-  // 现在二级分三段：① 怎么开（两种方式）② 开在哪个项目（下一步，点击即把命令填进输入框）
-  // ③ 已有空岗可直接接（来自 newpost 的能力）。
-  if (command === 'post') {
-    const projectOptions = []
-    const known = new Set()
-    for (const row of activePostRows) {
-      const p = String(row.project || '').trim()
-      if (!p || known.has(p)) continue
-      known.add(p)
-      projectOptions.push(p)
-    }
-    // 当前 cwd 推出来的项目排最前（最可能是想开在这里）
-    if (projectName && !known.has(projectName)) projectOptions.unshift(projectName)
-    const whereRows = projectOptions.length
-      ? projectOptions.slice(0, 8).map((p) => ({
-          id: '',
-          label: `开在 ${p}`,
-          detail: `点一下把 \`/post ${p}:<岗位名>\` 填进输入框，改掉岗位名再回车`,
-          action: false,
-          fill: `/post ${p}:`,
-          group: group('where', '② 开在哪个项目'),
-        }))
-      : [
-          {
-            id: '',
-            label: '账本里还没有任何项目',
-            detail: `第一次开岗直接打：\`/post ${projectName || '<项目>'}:<岗位名>\``,
-            action: false,
-            fill: `/post ${projectName || ''}:`,
-            group: group('where', '② 开在哪个项目'),
-          },
-        ]
-    return {
-      ok: true,
-      options: [
-        {
-          id: '',
-          label: '只开岗（先建坑，稍后再认领）',
-          detail: `在输入框打：\`/post ${projectName || '<项目>'}:<岗位名>\``,
-          action: false,
-          group: group('how', '① 怎么开'),
-        },
-        {
-          id: '',
-          label: '开岗 + 建会话 + 代它认领',
-          detail: '一步到位：建坑、建一条会话、再把坑认领给它（第 ③ 步失败会保留会话并明写"没给出去"）',
-          action: false,
-          group: group('how', '① 怎么开'),
-        },
-        ...whereRows,
-        /* 2026-11-11（用户）：删掉「③ 或直接接一个现有的空岗」整组。
-           它与「认领岗位」（`/claim`）和「建会话并开岗」（`/spawn`）重复，
-           而且"接已有空岗"这个说法本身意义不明。`/post` 只该管"开一个新岗位"。 */
-      ],
-    }
-  }
-
-  return { ok: false, error: `unknown-command: ${command}`, options: [] }
-}
-
-/**
- * Run ONE slash-command tail through the host executor (preferred: it logs command/run + command/done,
- * so the receipt renders as a persistent flow node) with the in-process fallback.
- *
- * `opts`（2026-11-12「人」操作专用，老调用点不传 ⇒ 行为逐字不变）：
- *   · `human:true` —— **强制** in-process。理由：宿主的 `commands.execute(agent, line)` 需要
- *     一个真 Agent，而人的 agent 只是常量壳 `{id:'human:gui'}`；把人塞给宿主执行器要么报错、
- *     要么在宿主那边造出一个不存在的会话。
- *   · `cwd` —— 原样放进 `invocation.cwd`。只有 `/spawn` 用得上（建会话必须有绝对工作目录），
- *     而人没有会话 ⇒ cwd 只能由 `/run` 透传。
- */
-async function runCommandLine(ctx, definition, agent, line, rawInput, params, opts) {
-  const o = opts || {}
+async function runCommandLine(ctx, definition, agent, line, rawInput) {
   const commands = serviceOf(ctx, 'commands')
-  /* 2026-11-11（用户要「标题也能在逐项设置里填」）：
-     带结构化 `params` 时**必须**走 in-process，不能用宿主执行器。
-     因为宿主执行器只吃一行命令文本（`commands.execute(agent, line, ...)`），
-     而 `handoffCommand` 解析 flag 用的是 `parseFlags(words(...))` —— 按空白切、不解释引号。
-     标题这种自由文本一旦进那行字符串，`title=我的 标题` 会被切成两段。
-     代价：这条命令在宿主看来不是一个 flow 节点（少了 command/run 日志），
-     但它照样执行、回执一样返回；比"把用户输入的标题悄悄改写掉"更能接受。 */
-  if (!o.human && !params && commands && typeof commands.execute === 'function') {
+  const live = Boolean(agent && agent.id && agent.session)
+
+  if (live && commands && typeof commands.execute === 'function') {
+    let execution
     try {
-      const execution = await commands.execute(agent, line, [], new AbortController().signal)
-      if (execution && execution.result) {
-        return {
-          ok: execution.result.kind === 'success',
-          kind: execution.result.kind,
-          text: execution.result.text || '',
-        }
-      }
+      execution = await commands.execute(agent, line, [], new AbortController().signal)
     } catch (error) {
-      // 宿主执行器不可用（例如插件实例已失效）⇒ 不吞掉，继续走 in-process 兜底，并把原因带进回执。
-      warn(`menu: commands.execute failed for ${line}: ${error?.message || String(error)}`)
+      warn(`menu: commands.execute threw for ${line}: ${error?.message || String(error)}`)
+      return {
+        ok: false,
+        kind: 'error',
+        text:
+          `「${line}」在宿主里执行时抛错：结果**未知**（可能已经提交）。` +
+          '先 `/status` 核对任职，再决定要不要重来——不要重复点。',
+      }
+    }
+    if (execution && execution.result) {
+      return {
+        ok: execution.result.kind === 'success',
+        kind: execution.result.kind,
+        text: execution.result.text || '',
+        commandId: execution.commandId || null,
+      }
+    }
+    // 走到这里 = 宿主没解析到这条命令（没有进入 handler、没有副作用）⇒ 进程内兜底是安全的。
+    warn(`menu: commands.execute 未解析到 ${line} ⇒ 进程内执行一次（宿主未进入 handler，无副作用）`)
+  }
+
+  // 只读命令（`/status`）在会话没有活 Agent 时也允许：它不写账本，也不需要宿主执行器。
+  if (!live && definition.name !== 'status') {
+    return {
+      ok: false,
+      kind: 'error',
+      text: '这条会话现在没有活 Agent（窗口已关或刚重启过）⇒ 菜单不做写操作。请在自己的会话窗口里输入命令。',
     }
   }
-  // Fallback: run the definition in-process (no flow node, but the action still happens).
+
   try {
     const result = await definition.handler({
       agent,
       rawInput: String(rawInput ?? ''),
-      commandId: 'menu',
-      ...(params ? { params } : {}),
-      ...(o.cwd ? { cwd: String(o.cwd) } : {}),
-      ...(o.human ? { actorKind: 'human' } : {}),
+      commandId: `menu-${Date.now().toString(36)}`,
     })
     return { ok: result.kind === 'success', kind: result.kind, text: result.text }
   } catch (error) {
@@ -748,81 +104,56 @@ async function runCommandLine(ctx, definition, agent, line, rawInput, params, op
 }
 
 /**
- * 人能直接执行的命令白名单（2026-11-12 用户口径）。
+ * **写入口已关闭的命令**（1.0 首批，2026-11-15 用户裁定）。
  *
- * 只列**「对体系」的四个动作**：开岗 / 终结空岗 / 建会话并认领（`spawn`，`newpost` 是它的别名）/ 认领。
- * 其余命令（`handoff` `retire` `release` `claim` `transfer` `deretire` `initialize`）**代表某个会话自己**，
- * 人不能代它执行 —— 那句话得由那个会话自己说，否则账本里会出现"一个不存在的会话干了这件事"。
+ * 判定的不是"这个人有没有权力"，而是"这个入口能不能表达出是谁在操作"：
+ * 旧工作台把操作者身份写进**请求体**（`sessionId` / `actorKind`），而请求体里的身份
+ * 谁都能填 —— 那不是身份，那是自报。首批因此把**所有写动作**从菜单直办里摘掉，
+ * 让它们只从会话命令（宿主注入 `agent.id`）、模型工具（`exec.agent.id`）和本机 CLI 走。
+ *
+ * 保留 `status`：只读、零写盘、不需要身份。
  */
-const HUMAN_COMMANDS = new Set(['post', 'spawn', 'newpost', 'unpost', 'register'])
+const MENU_WRITE_COMMANDS = new Set(['post', 'claim', 'handoff', 'exit', 'terminate', 'release', 'retire', 'transfer', 'spawn', 'newpost', 'unpost', 'register', 'deretire', 'initialize'])
 
-/**
- * 「人」操作的一条留痕。**必须自己记**，原因是结构性的：
- * `runCommandLine` 的 in-process 兜底是**直调 `definition.handler`**，绕过
- * `registerCommandDefinitions` 的包装（退役闸与 `noteLedgerCommand` 都在那个包装里）——
- * 人操作永远走 in-process ⇒ 不补这一条，界面上点出来的每一次开岗/终结/认领在事件流里都是空白。
- *
- * 事件形状与命令收口**同一份**（`eventFromCommandCall`），只加两个字段把"这是人点的"写死：
- * `kind:'gui'`（界面写）与 `detail.actorKind:'human'` / `detail.actorSessionId:'human:gui'`。
- * 记账失败只 warn，绝不改回执（与 68 的纪律一致）。
- */
-function noteHumanCommand(stateDir, { command, input, result }) {
-  try {
-    const base = eventFromCommandCall({
-      name: command,
-      invocation: { agent: { id: HUMAN_ACTOR_ID }, rawInput: String(input || '') },
-      result,
-    })
-    noteEvent(stateDir, {
-      ...base,
-      kind: 'gui',
-      // 成功＝那次动作确实写了账本；失败一律 null（"不确定写没写"，别替它下结论）。
-      wrote: result && result.kind === 'success' ? true : null,
-      detail: {
-        ...(base && base.detail ? base.detail : {}),
-        actorKind: 'human',
-        actorSessionId: HUMAN_ACTOR_ID,
-        command: `/${command}`,
-      },
-    })
-  } catch (error) {
-    warn(`menu: 人操作留痕失败（不影响回执）：${error?.message || String(error)}`)
+function closedWriteReceipt(command) {
+  const name = String(command || '')
+  const hint =
+    name === 'exit' || name === 'release' || name === 'retire'
+      ? '`/exit`（你现在持有哪个岗，就在哪个会话里发）'
+      : name === 'handoff' || name === 'transfer'
+        ? '`/handoff <岗位> --to <会话id>`'
+        : name === 'terminate' || name === 'unpost'
+          ? '`/terminate <岗位>`'
+          : name === 'claim' || name === 'register'
+            ? '`/claim <项目:岗位>`'
+            : '`/post <项目:岗位>`'
+  return {
+    ok: false,
+    kind: 'error',
+    text:
+      `「/${name}」的界面直办入口在 1.0 首批**已关闭**（改名叫 ${hint}）。` +
+      '写入只从会话命令、模型工具和本机 CLI 走 —— 界面上不再有能代表某条会话写账本的按钮。' +
+      '（工作台改成"填入命令"的那一版属于前端阶段。）',
   }
 }
 
 /** Execute one menu choice through the very same command definition the typed line uses. */
-export async function runMenuChoice(ctx, deps, { command, sessionId, input, params, actorKind, cwd }) {
-  const definition = (deps.commandDefs || []).find((item) => item.name === command)
-  if (!definition) return { ok: false, kind: 'error', text: `未知命令：${command}` }
+export async function runMenuChoice(ctx, deps, { command, sessionId, input }) {
+  // 旧工作台的「查看身份」按钮这一轮仍然按 `register`（无参数）发请求，而页面是**冻结**的。
+  // 这条请求是**只读**的（旧实现裸 `/register` 只列身份）⇒ 映射到 `/status`，
+  // 让"查看"在工作台里继续可用；带参数的 `/register` 仍然是写动作，照样拒绝。
+  const requested = String(command || '')
+  const effective = requested === 'register' && !String(input || '').trim() ? 'status' : requested
 
-  /* ── 2026-11-12「人」分支：界面上点的按钮＝用户本人在操作，**不借任何会话**。
-     这里跳过三样东西，每一样都只在**白名单命令**上跳，且都有理由：
-       ① 「这条会话现在没有活 Agent」—— 人没有会话；而空体系（一条在岗会话都没有）
-          正是这条能力要服务的主场景，旧逻辑在这里把整个界面钉死；
-       ② 退役闸 —— 它问的是"这个会话退役了吗"，人没有退役状态；
-       ③ 宿主的 `commands.execute(agent, …)` —— 它要一个真 Agent（见 runCommandLine）。
-     **不跳**的是：命令层的参数解析、原语的权限判定（`authorityOf` 的唯一豁免 + 两条收紧），
-     以及留痕（下面的 noteHumanCommand，因为 in-process 绕过了命令收口）。
-     ⚠️ 这不是鉴权：边界是"本机"，不是"验证过的人"。 */
-  if (actorKind === 'human') {
-    if (!HUMAN_COMMANDS.has(command)) {
-      warn(`[human-op] 拒绝：/${command} 不在人能直接执行的名单里`)
-      return {
-        ok: false,
-        kind: 'error',
-        text:
-          `「/${command}」代表**某个会话自己**在做事（交接 / 退役 / 让岗位换人 / 初始化这类），人不能代它执行。` +
-          '人在界面上能直接做的是：开岗、终结空岗、建会话并认领、认领。',
-      }
-    }
-    const line = `/${command}${input ? ` ${input}` : ''}`
-    warn(
-      `[human-op] 入口：${line}（操作人=${HUMAN_ACTOR_ID}，sessionId=${sessionId || '(空)'}，cwd=${cwd || '(未给)'}）`,
-    )
-    const out = await runCommandLine(ctx, definition, { id: HUMAN_ACTOR_ID }, line, input, params, { human: true, cwd })
-    noteHumanCommand(deps && deps.config ? deps.config.stateDir : null, { command, input, result: out })
-    return out
+  // ── 1.0 首批（2026-11-15）：**界面直办写入口关闭**。
+  // 旧工作台把"谁在操作"写在请求体里（`sessionId` / `actorKind`），那只是自报，不是身份。
+  // 写动作现在只从会话命令、模型工具、本机 CLI 走；这里如实拒绝，并且**一个字节都不写**。
+  if (MENU_WRITE_COMMANDS.has(effective)) {
+    warn(`[menu] 拒绝界面直办写命令 /${requested}（首批已关闭，改用会话命令）`)
+    return closedWriteReceipt(requested)
   }
+  const definition = (deps.commandDefs || []).find((item) => item.name === effective)
+  if (!definition) return { ok: false, kind: 'error', text: `未知命令：${requested}` }
 
   let agent = null
   const agentsService = serviceOf(ctx, 'agents')
@@ -831,37 +162,20 @@ export async function runMenuChoice(ctx, deps, { command, sessionId, input, para
   } catch {
     agent = null
   }
-  if (!agent) {
+  if (!agent && effective !== 'status') {
     return { ok: false, kind: 'error', text: '这条会话现在没有活 Agent（窗口已关或刚重启过）⇒ 菜单动作不执行。请在自己的窗口里操作。' }
   }
+  // 只读的 `/status` 不需要活 Agent：给它一个只有 id 的最小壳，让它能回答"你现在持有什么岗位"
+  // （没有 cwd 就推不出项目，所以它在回执里只说岗位、不说项目）。
+  if (!agent && effective === 'status' && sessionId) agent = { id: String(sessionId) }
 
-  const line = `/${command}${input ? ` ${input}` : ''}`
+  const line = `/${effective}${input ? ` ${input}` : ''}`
 
-  // ── v0.9.0（D3）：菜单路由是命令的**第二个入口**（宿主 execute 不可用时还会 in-process 直跑
-  //    definition.handler）。命令闸如果只加在 registerCommandDefinitions，退役者从菜单点一下就绕过去了，
-  //    所以这里用**同一个判据**再判一次（一处判据、两个收口）。
-  {
-    let gate = null
-    try {
-      gate = commandRetireGate({
-        name: command,
-        rawInput: input,
-        sessionId: agent.id ? String(agent.id) : null,
-        stateDir: deps && deps.config ? deps.config.stateDir : null,
-      })
-    } catch (error) {
-      warn(`menu: 退役闸判据异常（${line}）⇒ 放行：${error?.message || String(error)}`)
-    }
-    if (gate && gate.warn) warn(gate.warn)
-    if (gate && gate.allow === false) {
-      warn(`menu: 退役闸拒绝 ${line}（${gate.reason}）—— 调用者已退役。`)
-      return { ok: false, kind: 'error', text: gate.text }
-    }
-  }
-
-  // 1.0（2026-11-03）：`/pause-all` 的「写待确认 → 带 --confirm 执行」两步协议随该命令一起下线，
-  // 菜单里这段一次点选走两步的补丁没有命令能触发 ⇒ 删除（能力不存在了，不是忘了搬）。
-  return runCommandLine(ctx, definition, agent, line, input, params)
+  /* ── 2026-11-15（首批补修）：**菜单侧的旧退役门禁也停用**。
+     菜单只是命令的第二个入口，判定应当只有一份（原语里的 `canManage` 按当前任职）。
+     以前这里为了"防止从菜单绕过去"又判了一次退役标记——门禁停用后，这里再判就成了
+     唯一一道还在按旧标记拒人的地方。 */
+  return runCommandLine(ctx, definition, agent, line, input)
 }
 
 /**
@@ -869,8 +183,10 @@ export async function runMenuChoice(ctx, deps, { command, sessionId, input, para
  * IPv6 字面量在 Host 里带方括号（`[::1]:8652`）——以前只认前两种，于是从 `[::1]` 打开页面时
  * 所有 /api/dsh-domain-bridge/* 直接被 403（本机被误当成外部主机）。这里只补上 `[::1]`，
  * 其余判据不变（别的主机名一律拒绝）。
+ *
+ * 2026-11-17（前端阶段）：`desk.js` 的只读路由复用同一个判据，所以导出。
  */
-function localOnly(req) {
+export function localOnly(req) {
   const host = String(req.headers.host || '').trim().toLowerCase()
   if (!host) return false
   if (host === '[::1]' || host.startsWith('[::1]:')) return true
@@ -981,7 +297,7 @@ function rejectWrite(res, status, reason, message) {
  * 写端点的统一入口闸（F-06）：Host（本机）→ 来源（Origin/Referer）→ Content-Type（application/json）。
  * 返回 true 才允许继续读 body / 调 handler；任何一步失败都只在 HTTP 层回绝，零副作用。
  */
-function guardWrite(req, res) {
+export function guardWrite(req, res) {
   if (!localOnly(req)) {
     warn(`menu: 拒绝非本机写请求（Host 不是回环地址）：${String((req.headers || {}).host || '(none)')}`)
     rejectWrite(res, 403, 'local-only', '只接受本机访问（Host 不是回环地址）')
@@ -1023,7 +339,7 @@ const MAX_BODY_BYTES = 65536
  * 其它读取/解析失败保持旧行为：解析失败退化成空对象（命令层自己会回「未知命令」），
  * 只有 `req` 级错误才给 `body-read-failed`。
  */
-function readBody(req) {
+export function readBody(req) {
   return new Promise((resolve) => {
     const chunks = []
     let size = 0
@@ -1063,12 +379,13 @@ function readBody(req) {
 }
 
 /** 请求体不可用时的统一回执：超限 ⇒ 413（F-12），其它读取失败 ⇒ 400。 */
-function rejectBody(res, parsed) {
+export function rejectBody(res, parsed) {
   const status = parsed.reason === 'body-too-large' ? 413 : 400
   writeJson(res, status, { ok: false, reason: parsed.reason, error: parsed.error })
 }
 
-function writeJson(res, status, value) {
+/** 统一的 JSON 回执写出（`desk.js` 也用它，保证两个路由族的回执形状一致）。 */
+export function writeJson(res, status, value) {
   try {
     const body = JSON.stringify(value)
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -1076,19 +393,6 @@ function writeJson(res, status, value) {
   } catch {
     try {
       res.end('{}')
-    } catch {
-      /* nothing left to do */
-    }
-  }
-}
-
-function writeHtml(res, status, body) {
-  try {
-    res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-    res.end(body)
-  } catch {
-    try {
-      res.end('')
     } catch {
       /* nothing left to do */
     }
@@ -1103,6 +407,235 @@ function liveAgentOf(ctx, sessionId) {
   } catch {
     return null
   }
+}
+
+const OWNER_POST_ACTIONS = new Map([
+  ['post', 'post'], ['claim', 'claim'], ['handoff', 'handoff'], ['exit', 'release'], ['terminate', 'terminate'],
+])
+
+async function managePostAsOwner(ctx, deps, req, res) {
+  /* 同一个地址两种方法：**GET = 开岗表单要显示的项目现状（只读）**，POST = 岗位管理。
+     这样公开路由面一条都不多——`/hub/manage` 本来就是"宿主所有者办理岗位事务"的那扇门。 */
+  if (String(req.method || 'GET').toUpperCase() === 'GET') return readNewPostForm(ctx, deps, req, res)
+  if (!guardWrite(req, res)) return
+  if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: '岗位管理只接受 POST。' })
+  const admission = hostOwnerAdmission(ctx, req)
+  if (!admission.ok) return writeJson(res, admission.status, {
+    ok: false, code: 'HOST_OWNER_REQUIRED', error: '请通过已登录的 DSH 宿主办理岗位管理操作。',
+  })
+  const parsed = await readBody(req)
+  if (!parsed.ok) return rejectBody(res, parsed)
+  const { action, postKey, postId, revision, targetSessionId, operationId } = parsed.body || {}
+  const primitiveName = OWNER_POST_ACTIONS.get(action)
+  const newProject = action === 'create-project'
+  const systemClaim = action === 'claim-system'
+  const codexClaim = action === 'claim-codex'
+  const postDraft = action === 'draft-post'
+  const createSession = action === 'claim-new' || action === 'handoff-new'
+  if ((!primitiveName && !newProject && !systemClaim && !codexClaim && !postDraft && !createSession) || typeof operationId !== 'string' || !/^ui-owner-[a-z0-9-]{1,96}$/i.test(operationId)) {
+    return writeJson(res, 400, { ok: false, error: '岗位管理操作或操作号无效。' })
+  }
+  if (postDraft) {
+    const result = await requestPostDraft(ctx, deps, { postKey, brief: parsed.body.brief, operationId })
+    return writeJson(res, result.code === 'INVALID_DRAFT' ? 400 : 200, result)
+  }
+
+  /* 开岗时手动填写的三处内容（9916）：职责进账本 note，另外两段进岗位工作文件。
+     三者都可以留空 —— "只填岗位名"的老用法必须逐字成立。校验不过 ⇒ 400 且零写盘。 */
+  const fields = normalizeFields(parsed.body || {}, newProject)
+  if (!fields.ok) {
+    return writeJson(res, 400, { ok: false, code: 'INVALID_FIELDS', error: `岗位内容不合法：${fields.problems.join('；')}` })
+  }
+  if (newProject) {
+    const result = createProjectWithMaterials(deps, { name: parsed.body.name, fields, actorSessionId: LOCAL_ACTOR_ID, operationId })
+    return writeJson(res, result.code === 'INVALID_PROJECT' ? 400 : 200, result)
+  }
+  let project = ''
+
+  let args
+  if (action === 'post') {
+    if (typeof postKey !== 'string' || postKey.length > 200 || !/^[^\s:|]+:[^\s:|]+$/u.test(postKey)) {
+      return writeJson(res, 400, { ok: false, error: '请输入完整的项目:岗位。' })
+    }
+    const [keyProject, name] = postKey.split(':')
+    project = keyProject
+    /* 职责就是 `openPost` 本来就在收的 `note`（`set_duty` 维护的同一字段），没有第二个字段。 */
+    args = { project, name, operationId, note: fields.note, confirmReuseName: true }
+  } else {
+    if (typeof postId !== 'string' || postId.length > 200 || !/^[^\s:|]+:[^\s:|]+$/u.test(postId) || !Number.isSafeInteger(revision) || revision < 1) {
+      return writeJson(res, 400, { ok: false, error: '岗位或版本无效，请刷新总览。' })
+    }
+    if (createSession) {
+      const result = await createOwnerSession(ctx, deps, parsed.body)
+      return writeJson(res, result.status, result.body)
+    }
+    const dir = stateRoot(deps.config?.stateDir)
+    const ledger = dir ? readBook(dir) : null
+    if (!ledger?.ok) return writeJson(res, 503, { ok: false, error: '暂时读不到岗位账本。' })
+    if (codexClaim) {
+      const threadId = parsed.body.threadId
+      if (!isCodexThreadId(threadId) || ledger.book?.posts[postId]?.layer !== 'project') {
+        return writeJson(res, 400, { ok: false, error: '请选择项目主岗并输入完整的 Codex 聊天 ID。' })
+      }
+      if (!await deps.verifyCodexThread?.(threadId)) {
+        return writeJson(res, 400, { ok: false, code: 'CODEX_THREAD_UNVERIFIED', error: '本机 Codex 无法验证这条聊天，请核对聊天 ID 和归档状态。' })
+      }
+      const result = claimPost(dir, {
+        postId, targetSessionId: 'codex-' + threadId, verifiedCodexThreadId: threadId,
+        expectedRevision: revision, operationId, actorSessionId: LOCAL_ACTOR_ID,
+        securityEnabled: deps.config?.securityLog !== false,
+      })
+      /* p4：外部 Codex 会话没有 DSH Session 句柄 ⇒ 这里只会如实回 `external-session`，绝不拉活它。 */
+      const titled = withTenureTitle(ctx, { stateDir: dir, kind: 'claim', receipt: result })
+      if (result.ok) deps.startCodexRelay?.()
+      return writeJson(res, 200, { ok: result.ok === true, text: formatReceipt(result).join('\n'), sessionTitle: titled.sessionTitle ?? null })
+    }
+    if (systemClaim) {
+      const target = await resolveOwnerSessionTarget(ctx, deps, targetSessionId)
+      if (!target.ok) return writeJson(res, 400, { ok: false, error: target.text })
+      const result = claimPost(dir, {
+        postId, targetSessionId: target.id, expectedRevision: revision, operationId,
+        actorSessionId: LOCAL_ACTOR_ID, localMaintenance: true, securityEnabled: deps.config?.securityLog !== false,
+      })
+      /* p4：本机维护把体系主岗恢复给一条**已有会话**时，同样按账本时间写【在岗】标题。 */
+      const titled = withTenureTitle(ctx, { stateDir: dir, kind: 'claim', receipt: result })
+      return writeJson(res, 200, { ok: result.ok === true, text: formatReceipt(result).join('\n'), sessionTitle: titled.sessionTitle ?? null })
+    }
+    if (ledger.book?.posts[postId]?.layer === 'system') {
+      return writeJson(res, 403, { ok: false, error: '体系主岗的任职管理请使用既有的专用入口。' })
+    }
+    args = { postId, expectedRevision: revision, operationId }
+    if (action === 'claim' || action === 'handoff') {
+      const target = await resolveOwnerSessionTarget(ctx, deps, targetSessionId)
+      if (!target.ok) return writeJson(res, 400, { ok: false, error: target.text })
+      args[action === 'claim' ? 'targetSessionId' : 'toSessionId'] = target.id
+    }
+  }
+
+  const primitive = deps.primitives?.[primitiveName]
+  if (typeof primitive?.execute !== 'function') return writeJson(res, 503, { ok: false, error: '岗位管理暂不可用。' })
+  let result
+  try {
+    result = await primitive.execute(args, { agent: { id: LOCAL_ACTOR_ID } })
+  } catch {
+    return writeJson(res, 503, { ok: false, retryable: true, error: '操作结果暂未知。可用同一操作号重试核对。' })
+  }
+  /* 账本这一步已经定案（成功/重放/失败），下面只谈**文件**那一步。
+     两段分开汇报是这一轮的重点：用户要能看出"岗开了、职责写了，但文件没写成"。 */
+  const lines = formatReceipt(result).join('\n')
+  if (action !== 'post' || result?.ok !== true) {
+    const payload = { ok: result?.ok === true, text: lines }
+    /* p4 回执补齐（DEF-2）：普通办理路径（claim / handoff / exit）的成功回执上，
+       `withTenureTitle()` 已经挂了结构化 `sessionTitle`（成功/跳过/失败原因都在里面）。
+       这里只把**已经存在的字段**原样交给页面：标题没改成功时页面也能看到 reason，
+       不用另造一套文案。非任职操作（post / terminate 等）根本没有这个字段 ⇒ 响应形状不变。 */
+    if (result && typeof result === 'object' && Object.prototype.hasOwnProperty.call(result, 'sessionTitle')) {
+      payload.sessionTitle = result.sessionTitle
+    }
+    return writeJson(res, 200, payload)
+  }
+
+  const openedPostId = typeof result.postId === 'string' ? result.postId : ''
+  const material = needsWorkFile(fields)
+    ? writeWorkFile(deps, { project, postId: openedPostId, longTerm: fields.longTerm, shortTasks: fields.shortTasks })
+    : { status: 'skipped' }
+  const fieldLines = describeOpenResult(fields, material)
+
+  /* 写完立刻按**当前账本 + 已落盘文件**重读一次，把"读回来是什么"一并给页面：
+     否则页面只能显示"提交成功"，而真正决定它是否可用的是详情能不能读到这三段。 */
+  const reread = openedPostId ? rereadFields(deps, openedPostId) : null
+  const payload = {
+    ok: true,
+    text: [lines, fieldLines].join('\n'),
+    postId: openedPostId || null,
+    fields: {
+      duty: { saved: true, empty: fields.note === '' },
+      longTerm: fieldState(material, fields.longTerm),
+      shortTasks: fieldState(material, fields.shortTasks),
+    },
+    material: material && material.status ? { status: material.status, relPath: material.relPath || null, reason: material.reason || null } : null,
+  }
+  if (reread) payload.reread = reread
+  return writeJson(res, 200, payload)
+}
+
+/** 单个文件段这次的结果（页面据它决定提示"已保存 / 文件已存在 / 没写成"）。 */
+function fieldState(material, value) {
+  if (!value) return { requested: false, saved: true, empty: true }
+  const status = material && material.status ? material.status : 'skipped'
+  return {
+    requested: true,
+    saved: status === 'written',
+    existing: status === 'exists',
+    reason: status === 'written' || status === 'exists' ? null : (material && (material.reason || status)) || 'skipped',
+  }
+}
+
+/** 用宿主用户身份重读该岗的三段正文（`readPostContext` 的唯一读取路径）。失败不抛，返回 null。 */
+function rereadFields(deps, postId) {
+  try {
+    const dir = stateRoot(deps.config?.stateDir)
+    if (!dir) return null
+    const ledger = readBook(dir)
+    if (!ledger?.ok) return null
+    const found = resolvePost(ledger.book, { postId })
+    if (!found.post) return null
+    const context = readPostContext({ book: ledger.book, postId, actorSessionId: LOCAL_ACTOR_ID })
+    if (!context || context.ok !== true) return null
+    return {
+      revision: context.revision,
+      duty: context.duty.text,
+      longTerm: context.own.longTerm ? context.own.longTerm.text : null,
+      shortTasks: context.own.shortTasks ? context.own.shortTasks.text : null,
+      workFile: context.own.status,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * `GET /hub/newpost?project=…` —— 开岗表单要**显示**的项目现状（只读）。
+ *
+ * 只给三样，且都不改任何东西：
+ *   · `goal`：项目现有的「项目共同目标」正文（表单把它当**只读参考**显示在下方，
+ *     开岗不会写它 —— 用户明确要求避免"开岗顺手改整个项目"）；
+ *   · `hasGoal`：读不到/空的时候页面要能说清"还没写"，而不是显示一个空框让人以为可以填；
+ *   · `reason`：读不到的原因（项目根没确认、PROJECT.md 缺失等）。
+ *
+ * 门禁与 `/hub/post` 同一把尺子：本机 + 宿主承认的登录所有者。字段本身不含任何身份。
+ */
+async function readNewPostForm(ctx, deps, req, res) {
+  if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+  if (String(req.method || 'GET').toUpperCase() !== 'GET') {
+    return writeJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: '开岗表单的现状查询只接受 GET。' })
+  }
+  const admission = hostOwnerAdmission(ctx || null, req)
+  if (!admission.ok) {
+    return writeJson(res, admission.status || 403, { ok: false, code: 'HOST_OWNER_REQUIRED', error: '请通过已登录的 DSH 宿主打开体系总览。' })
+  }
+  let query = null
+  try {
+    query = new URL(String(req.url || '/'), 'http://127.0.0.1').searchParams
+  } catch {
+    query = new URLSearchParams()
+  }
+  if (query.get('view') === 'sessions' || query.get('view') === 'session-create') {
+    const result = await readOwnerSessionView(ctx, deps, query)
+    return writeJson(res, result.status, result.body)
+  }
+  const project = String(query.get('project') || '').trim()
+  if (!project) return writeJson(res, 400, { ok: false, code: 'INVALID_PROJECT', error: '没有给项目名。' })
+  if (!/^[^\s:|]+$/u.test(project)) return writeJson(res, 400, { ok: false, code: 'INVALID_PROJECT', error: '项目名不合法。' })
+  const goal = readProjectGoal(deps, project)
+  return writeJson(res, 200, {
+    ok: true,
+    project,
+    goal: goal.goal || null,
+    hasGoal: Boolean(goal.goal),
+    source: goal.source || null,
+    reason: goal.reason || null,
+  })
 }
 
 /** Register the two routes; a missing webServer degrades to "no popup transport" (typed commands still work). */
@@ -1134,28 +667,10 @@ export function registerMenuRoutes(ctx, deps) {
         if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
         const commands = serviceOf(ctx, 'commands')
         const agentsService = serviceOf(ctx, 'agents')
-        // 1.0（2026-11-03）：与 `buildCommandDefs` 的命令表逐字对齐（原来还挂着已下线的
-        // pause / resume / pause-all，那三项在 /health 里永远 false，反而掩盖真问题）。
-        // 2026-11-09（施工清单 C1/C2）：`/spawn` 新增、`/newpost` 保留成它的别名。
-        // 2026-11-11（用户九条清单）：补上 `/claim` 与 `/transfer` —— 菜单早就有
-        // 「认领岗位」「让岗位换人」两个入口，命令层却没有这两条，点进去必然执行失败。
-        // 名单必须**逐字**跟着走，否则 /health 会把新增命令报成永远 false（"没注册"），
-        // 而那正是这条注释开头说的"掩盖真问题"。顺序与 `buildCommandDefs` 的注册顺序无关，
-        // 但 `test/menu.test.mjs` 是排序后比的，所以这里按字母序对齐起来更好读。
-        const names = [
-          'register',
-          'initialize',
-          'handoff',
-          'retire',
-          'release',
-          'post',
-          'spawn',
-          'newpost',
-          'unpost',
-          'claim',
-          'transfer',
-          'deretire',
-        ]
+        // 1.0 首批（2026-11-15）：名单来自 `commands.js` 导出的 `COMMAND_NAMES`，
+        // **不再在这里手抄一份**。手抄的那一份已经错过两次（`/claim` `/transfer` 补齐、
+        // 旧命令删掉后忘了跟着删），而症状都是同一种：`/health` 把真实命令报成 `false`。
+        const names = [...COMMAND_NAMES]
         const present = {}
         for (const name of names) present[name] = false
         let checked = 0
@@ -1181,6 +696,12 @@ export function registerMenuRoutes(ctx, deps) {
           ok: true,
           plugin: 'dsh-domain-bridge',
           commandsRegistered: typeof commands?.register === 'function',
+          /* `registered` 与 `hostCommandsPresent` 是**两件事**，别混读（2026-11-15 隔离验收踩过）：
+             · `registered`   —— 本插件**声明并注册**了哪几条（事实，与有没有活会话无关）；
+             · `hostCommandsPresent` —— 在**活会话的命令作用域**里能不能 find 到。
+               隔离实例里可能一条活会话都没有（`agentsChecked:0`），那时它全是 false，
+               意思是"没会话可查"，**不是**"没注册上"。 */
+          registered: Array.isArray(deps.commandDefs) ? deps.commandDefs.map((d) => d.name) : [],
           hostCommandsPresent: present,
           agentsChecked: checked,
           toolsRegistered: Boolean(tools),
@@ -1193,78 +714,37 @@ export function registerMenuRoutes(ctx, deps) {
   })
   register({
     kind: 'exact',
-    path: `${ROUTE_PREFIX}/menu`,
-    handler: async (req, res) => {
-      // F-06：Host / Origin(或 Referer) / Content-Type 三闸，全部在 readBody 与 handler 之前。
-      if (!guardWrite(req, res)) return
-      const parsed = await readBody(req)
-      if (!parsed.ok) return rejectBody(res, parsed)
-      const body = parsed.body
-      const sessionId = String(body.sessionId || '')
-      let cwd = null
-      try {
-        const agentsService = serviceOf(ctx, 'agents')
-        const agent = agentsService && typeof agentsService.get === 'function' ? agentsService.get(sessionId) : null
-        cwd = agent ? callerCwd(ctx, agent) : null
-      } catch {
-        cwd = null
-      }
-      /* 2026-11-11：`path` 是二级内部的下一屏标记（客户端回传）。只收字符串数组，
-         其余一律当第一屏——坏请求不该把菜单推进到一个不存在的层级。 */
-      const path = Array.isArray(body.path) ? body.path.filter((seg) => typeof seg === 'string') : []
-      /* 2026-11-12：模型目录以前是给交接菜单「④ 用哪个模型」那一屏准备的（async 取、塞进 deps）。
-         多级分支删掉后**没有任何分支读它** ⇒ 整段移除，别在每次开菜单时白跑一次宿主模型目录。
-         真要再加模型选择，再按当时的真实来源重新接（别恢复这份只为一个屏存在的管道）。 */
-      const built = buildMenuOptions(ctx, deps, { command: String(body.command || ''), sessionId, cwd, path })
-      writeJson(res, 200, built)
-    },
-  })
-  register({
-    kind: 'exact',
     path: `${ROUTE_PREFIX}/run`,
     handler: async (req, res) => {
-      // F-06：这是危害最大的写端点（会执行 /handoff、/post、/retire 等命令）——来源闸必须先于 readBody。
+      // Check the request source before reading the body.
       if (!guardWrite(req, res)) return
       const parsed = await readBody(req)
       if (!parsed.ok) return rejectBody(res, parsed)
       const body = parsed.body
       try {
-        /* 2026-11-11：结构化参数透传（目前只开 `title` 一个键）。
-           为什么只开一个：`params` 会被原样交进命令 handler 的 `invocation.params`，
-           那是「分步表单」的通道。开成通用字典等于让前端能绕过命令行直接设任意 flag ——
-           现在唯一需要它的是「标题里有空格」这一种情况，所以只放 title。 */
-        const params = {}
-        const rawParams = body.params
-        if (rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams)) {
-          const title = typeof rawParams.title === 'string' ? rawParams.title.trim() : ''
-          if (title) params.title = title
-        }
-        /* ── 2026-11-12「对体系」＝人直接操作（用户口径）。
-           `actorKind` **只认字面量 `'human'`**：请求体只能声明"这一次是人在点"，
-           **不能**声明"我是谁" —— 人的身份是常量 `HUMAN_ACTOR_ID`，不是任何会话 id。
-           传别的值（含任意会话 id）一律当没传，走老的"按会话执行"路径。
-
-           `cwd` 只给「人」用且只在 human 分支里透传（建会话必须有绝对工作目录，
-           而人没有会话）。不传 human 的请求带 cwd 也不生效 ⇒ 老路径行为逐字不变。
-
-           ⚠️ 本端点**仍然没有鉴权**（也不打算假装有）：Host 回环 + Origin 回环 + JSON 才收，
-           缺 Origin/Referer 时放行（writeSourceOk 的既有口径）。边界是「本机」。 */
-        const actorKind = body.actorKind === 'human' ? 'human' : ''
-        const cwd = typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd.trim() : ''
+        // Resolve the named session for queries. Request fields do not grant write authority.
         const out = await runMenuChoice(ctx, deps, {
           command: String(body.command || ''),
           sessionId: String(body.sessionId || ''),
           input: body.input ?? '',
-          ...(Object.keys(params).length ? { params } : {}),
-          ...(actorKind ? { actorKind } : {}),
-          ...(actorKind && cwd ? { cwd } : {}),
         })
         writeJson(res, 200, out)
       } catch (error) {
+        // 2026-11-15（隔离实例验收教训）：这类 handler 内异常以前只进 HTTP 回执、**不进日志**，
+        // 于是"日志干净"被误读成"没问题"（实际是错误被静默转成了回执）。补一条 warn。
+        warn(`menu: /run 内部异常（命令=${String(body && body.command || '')}）⇒ 回错误回执：${error?.message || String(error)}`)
         writeJson(res, 200, { ok: false, kind: 'error', text: error?.message || String(error) })
       }
     },
   })
+  const sessionIdQuery = (req) => {
+    try {
+      const url = new URL(String(req.url || '/'), 'http://127.0.0.1')
+      return String(url.searchParams.get('sessionId') || '')
+    } catch {
+      return ''
+    }
+  }
   // ── v0.8.8 只读状态快照：侧栏「会话状态」块的唯一数据源（只读、不写盘、不唤醒任何人）。
   register({
     kind: 'exact',
@@ -1272,7 +752,7 @@ export function registerMenuRoutes(ctx, deps) {
     handler: async (req, res) => {
       if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
       try {
-        const sessionId = wizardQuery(req)
+        const sessionId = sessionIdQuery(req)
         const agent = sessionId ? liveAgentOf(ctx, sessionId) : null
         const cwd = agent ? callerCwd(ctx, agent) : null
         writeJson(res, 200, buildStateSnapshot(ctx, deps, { cwd }))
@@ -1296,82 +776,7 @@ export function registerMenuRoutes(ctx, deps) {
       }
     },
   })
-  // ── v0.8.7 换届向导（本地分步表单）：宿主弹窗壳不支持链式多级，多级只能落在这里。
-  // 三个路由都是 local-only；页面本身不联网，最后一步调的还是同一条 /handoff 实现。
-  const wizardQuery = (req) => {
-    try {
-      const url = new URL(String(req.url || '/'), 'http://127.0.0.1')
-      return String(url.searchParams.get('sessionId') || '')
-    } catch {
-      return ''
-    }
-  }
-  register({
-    kind: 'exact',
-    path: `${ROUTE_PREFIX}/handoff-wizard`,
-    handler: async (req, res) => {
-      if (!localOnly(req)) return writeHtml(res, 403, '<p>local-only</p>')
-      try {
-        const sessionId = wizardQuery(req)
-        const agent = sessionId ? liveAgentOf(ctx, sessionId) : null
-        if (!agent) {
-          return writeHtml(
-            res,
-            400,
-            '<!doctype html><meta charset="utf-8"><p style="font:15px system-ui;padding:24px">这条会话现在没有活 Agent（窗口已关或刚重启过）⇒ 表单不能建会话。请在自己的窗口里执行 <code>/handoff</code>。</p>',
-          )
-        }
-        const data = await wizardData(ctx, deps, { sessionId, cwd: callerCwd(ctx, agent) })
-        writeHtml(res, 200, wizardHtml(data))
-      } catch (error) {
-        writeHtml(res, 500, `<!doctype html><meta charset="utf-8"><p>向导生成失败：${String(error?.message || error).replace(/[<&]/g, '')}</p>`)
-      }
-    },
-  })
-  register({
-    kind: 'exact',
-    path: `${ROUTE_PREFIX}/handoff-wizard/data`,
-    handler: async (req, res) => {
-      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
-      try {
-        const sessionId = wizardQuery(req)
-        const agent = sessionId ? liveAgentOf(ctx, sessionId) : null
-        if (!agent) return writeJson(res, 200, { ok: false, error: 'no-live-agent' })
-        writeJson(res, 200, await wizardData(ctx, deps, { sessionId, cwd: callerCwd(ctx, agent) }))
-      } catch (error) {
-        writeJson(res, 200, { ok: false, error: error?.message || String(error) })
-      }
-    },
-  })
-  register({
-    kind: 'exact',
-    path: `${ROUTE_PREFIX}/handoff-wizard/run`,
-    handler: async (req, res) => {
-      // F-06：向导提交也会真的建会话，同样先过三闸再读 body。
-      if (!guardWrite(req, res)) return
-      const parsed = await readBody(req)
-      if (!parsed.ok) return rejectBody(res, parsed)
-      const body = parsed.body
-      try {
-        // ── v0.9.0（D3）：向导提交也是**建会话**这条写路径（第三个入口），与 `/handoff` 同一个判据。
-        //    只读形态 `handoff wizard`（打开页面）在上面那条 GET 里放行；真正 submit 这里按写动作判。
-        const gate = commandRetireGate({
-          name: 'handoff',
-          rawInput: 'target=new',
-          sessionId: String(body.sessionId || ''),
-          stateDir: deps && deps.config ? deps.config.stateDir : null,
-        })
-        if (gate && gate.warn) warn(gate.warn)
-        if (gate && gate.allow === false) {
-          warn(`menu: 退役闸拒绝 handoff-wizard/run（${gate.reason}）—— 调用者已退役。`)
-          return writeJson(res, 200, { ok: false, text: gate.text })
-        }
-        writeJson(res, 200, await runWizard(ctx, deps, { sessionId: String(body.sessionId || ''), params: body }))
-      } catch (error) {
-        writeJson(res, 200, { ok: false, text: error?.message || String(error) })
-      }
-    },
-  })
+  register({ kind: 'exact', path: `${ROUTE_PREFIX}/hub/manage`, handler: (req, res) => managePostAsOwner(ctx, deps, req, res) })
   return () => {
     for (const dispose of disposers) {
       try {

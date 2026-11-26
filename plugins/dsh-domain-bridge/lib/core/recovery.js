@@ -329,7 +329,7 @@ export function systemGovernanceOf(stateDir) {
     summary:
       `**体系已失去顶层治理且无法再自举**：体系主岗全是墓碑（${terminated.join('、') || '无'}）、` +
       `自举闸已关（bootstrappedAt=${bootstrappedAt}）、postId 不复用 ⇒ 再也开不出体系主岗。` +
-      '需要受控恢复：`post-owner doctor --reset-bootstrap --session <谁> --reason <为什么>`。',
+      '需要受控恢复：`post-owner reset-bootstrap --session <谁> --reason <为什么> --confirm RESET-BOOTSTRAP`。',
   }
 }
 

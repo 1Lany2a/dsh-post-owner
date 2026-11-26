@@ -210,6 +210,210 @@ export function discoverSkeleton(root, options = {}) {
   return { ok: true, source: 'ambiguous', root: null, candidates, reason: 'multiple-candidates', truncated, scanned }
 }
 
+/* ------------------------------------------------------------------ PROJECT.md 候选（B6 补办） */
+
+/**
+ * 共同目标文件的**章节标记**——只用来判断"这份像不像正文"，不参与任何业务判定。
+ * 与 `framework/templates/PROJECT.template.md` 的标题同口径；旧模板的「当前状态」「下一步」单列，
+ * 它们只是兼容标记，单独出现**不算**正文。
+ */
+export const PROJECT_FILE_HEADINGS = Object.freeze({
+  goals: ['项目共同目标', '共同目标'],
+  constraints: ['项目约束', '约束'],
+  crossPost: ['跨岗事项'],
+  legacy: ['当前状态', '下一步'],
+})
+
+/**
+ * 列出项目根下**所有** `PROJECT.md` 候选，并给出可观察的用途线索。
+ *
+ * 为什么需要它（2026-11-16 架构复核 B6 失败项）：`discoverSkeleton()` 的第一条短路是
+ * "根上有就不扫子目录"——那对**解析**是对的（标准位置优先），对**探查回执**却是错的：
+ * 真实形态是"根上放一份指针、正文在 `model-manager-package/`"，短路后 `check` 只报出根那一份，
+ * 人看不到正文，于是要么确认错位置，要么以为项目没接入。设计文档原话是
+ * 「两份 `PROJECT.md` 冲突时，先报告各自用途和候选路径」——所以这里只**列全并标线索**，
+ * 不挑、不写、不猜。
+ *
+ * 判据全部是**文件里能直接看到的事实**（大小、章节标题、有没有提到另一个候选）：
+ *   · `body`     —— 含「项目共同目标」或「跨岗事项」⇒ 像正文；
+ *   · `pointer`  —— 没正文标题，但正文里出现另一个候选的相对路径 ⇒ 像指针；
+ *   · `stub`     —— 没有任何线索且 ≤ 512 B ⇒ 像占位；
+ *   · `unknown`  —— 以上都不成立 ⇒ 用途待人工判断（**不编理由**）。
+ *
+ * @returns `[{rel, abs, bytes, purpose, purposeNote, headings, mentions}]`（按 rel 排序，`'.'` 在前）
+ */
+export function projectFileCandidates(root, options = {}) {
+  const opts = isPlainObject(options) ? options : {}
+  const base = textOf(root)
+  const file = textOf(opts.projectFile) || SKELETON_DEFAULTS.projectFile
+  const maxDepth = Number.isInteger(opts.maxDepth) && opts.maxDepth >= 0 ? opts.maxDepth : SKELETON_DISCOVERY_DEPTH
+  const maxDirs = Number.isInteger(opts.maxDirs) && opts.maxDirs > 0 ? opts.maxDirs : SKELETON_DISCOVERY_MAX_DIRS
+  if (!base || !existsDir(base)) return []
+
+  const rels = []
+  if (existsFile(path.join(base, file))) rels.push('.')
+  const queue = [{ dir: base, rel: '.', depth: 0 }]
+  let scanned = 0
+  while (queue.length) {
+    if (scanned >= maxDirs) break
+    const current = queue.shift()
+    scanned += 1
+    for (const name of childDirs(current.dir)) {
+      if (SKELETON_DISCOVERY_NOISE.includes(name.toLowerCase())) continue
+      const depth = current.depth + 1
+      if (depth > maxDepth) continue
+      const abs = path.join(current.dir, name)
+      const rel = current.rel === '.' ? name : `${current.rel}/${name}`
+      if (existsFile(path.join(abs, file))) rels.push(rel)
+      if (depth < maxDepth) queue.push({ dir: abs, rel, depth })
+    }
+  }
+  rels.sort((a, b) => (a === '.' ? -1 : b === '.' ? 1 : a.localeCompare(b)))
+
+  const texts = new Map()
+  for (const rel of rels) texts.set(rel, readHeadText(path.join(base, rel === '.' ? file : `${rel}/${file}`)))
+  return rels.map((rel) => {
+    const abs = path.join(base, rel === '.' ? file : `${rel}/${file}`)
+    const text = texts.get(rel) || ''
+    const headings = []
+    for (const [key, words] of Object.entries(PROJECT_FILE_HEADINGS)) {
+      if (hasHeading(text, words)) headings.push(key)
+    }
+    const mentions = rels.filter(
+      (other) => other !== rel && (text.includes(`${other}/${file}`) || text.includes(`${other}\\${file}`)),
+    )
+    const bytes = byteSize(abs)
+    const bodyish = headings.includes('goals') || headings.includes('crossPost')
+    let purpose = 'unknown'
+    let purposeNote = '用途待人工判断（没有正文标题、也没指向别处）'
+    if (bodyish) {
+      purpose = 'body'
+      const marks = []
+      if (headings.includes('goals')) marks.push('项目共同目标')
+      if (headings.includes('constraints')) marks.push('项目约束')
+      if (headings.includes('crossPost')) marks.push('跨岗事项')
+      purposeNote = `正文（含「${marks.join('」「')}」）`
+    } else if (mentions.length) {
+      purpose = 'pointer'
+      purposeNote = `指针（正文里指向 ${mentions.map((other) => `${other}/${file}`).join('、')}）`
+    } else if (bytes !== null && bytes <= 512) {
+      purpose = 'stub'
+      purposeNote = `占位（${bytes} B，没有共同目标标题）`
+    }
+    return { rel, abs, bytes, purpose, purposeNote, headings, mentions }
+  })
+}
+
+/**
+ * 这一份文件里有没有**以标题形式**出现的某个词。
+ *
+ * 为什么必须按标题判（2026-11-16 自测抓到）：指针那份写的是"本项目的共同目标与约束见 …"——
+ * 一句话里就带着"共同目标"四个字，用 `includes` 判会把它判成正文，正好把要区分的那两种文件判反。
+ * 只认行首 `#` 标题或整行加粗，才对应"这份文件有没有这一节"。
+ */
+function hasHeading(text, words) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .some((line) => {
+      const t = line.trim()
+      if (!/^#{1,6}\s/.test(t) && !/^\*\*/.test(t)) return false
+      return words.some((word) => t.includes(word))
+    })
+}
+
+/** 读文件开头（只判标题与引用，读全份没有意义；上限 16 KB）。 */function readHeadText(file, limit = 16 * 1024) {
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const buffer = Buffer.alloc(limit)
+      const read = fs.readSync(fd, buffer, 0, limit, 0)
+      return buffer.subarray(0, read).toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return ''
+  }
+}
+
+/** 文件字节数（拿不到就 null）。 */
+function byteSize(file) {
+  try {
+    const stat = fs.statSync(file)
+    return stat.isFile() ? stat.size : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 一份材料清单的**快照指纹**（登记/补缺前后对照用）。
+ *
+ * 只用于"证明某个动作没动材料"：按相对路径排序，逐个记 `路径:字节:内容 sha256`，再整体 sha1。
+ * 跳过与发现同一份噪音目录；超过预算就如实标 `truncated`（**不假装扫完**）。
+ * 永不抛：读不了的文件记 `sha256:null`，仍然是"这个文件存在过"的证据。
+ */
+export function materialSnapshot(root, options = {}) {
+  const opts = isPlainObject(options) ? options : {}
+  const base = textOf(root)
+  const maxFiles = Number.isInteger(opts.maxFiles) && opts.maxFiles > 0 ? opts.maxFiles : 2000
+  const maxBytes = Number.isInteger(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : 2 * 1024 * 1024
+  if (!base || !existsDir(base)) return { ok: false, reason: 'root-unavailable', root: null, files: 0, digest: null, truncated: false, entries: [] }
+
+  const entries = []
+  let truncated = false
+  const walk = (dir, rel, depth) => {
+    if (entries.length >= maxFiles) {
+      truncated = true
+      return
+    }
+    if (depth > 8) return
+    let rows = []
+    try {
+      rows = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    rows.sort((a, b) => a.name.localeCompare(b.name))
+    for (const row of rows) {
+      if (entries.length >= maxFiles) {
+        truncated = true
+        return
+      }
+      const abs = path.join(dir, row.name)
+      const next = rel ? `${rel}/${row.name}` : row.name
+      if (row.isDirectory()) {
+        if (SKELETON_DISCOVERY_NOISE.includes(row.name.toLowerCase())) continue
+        walk(abs, next, depth + 1)
+        continue
+      }
+      if (!row.isFile()) continue
+      let bytes = null
+      let hash = null
+      try {
+        const stat = fs.statSync(abs)
+        bytes = stat.size
+        if (bytes <= maxBytes) hash = sha256Of(abs)
+      } catch {
+        /* 读不了也记一行：它存在过 */
+      }
+      entries.push({ rel: next, bytes, sha256: hash })
+    }
+  }
+  walk(base, '', 0)
+  entries.sort((a, b) => a.rel.localeCompare(b.rel))
+  const digest = sha1(entries.map((entry) => `${entry.rel}:${entry.bytes}:${entry.sha256 || ''}`).join('\n'))
+  return { ok: true, reason: null, root: base, files: entries.length, digest, truncated, entries }
+}
+
+function sha256Of(file) {
+  try {
+    return createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+  } catch {
+    return null
+  }
+}
+
 /* ------------------------------------------------------------------ 项目条目 / 项目根 */
 
 /**
@@ -272,6 +476,7 @@ function normalizeBindingsSafe(book) {
  *   `root`      **已经解析好的项目根**（`/initialize` 会先按四档解析再传进来，避免第二套根判定）
  *   `cwd`       会话目录：只有前几档都拿不到根时，才用它（且必须 `resolveProject()` 也认为它属于这个项目）
  *    `discover`  false ＝ 不做发现（只有账本说了算；`/initialize check` 之外的只读场景可用）
+ *    `scanBelow` true ＝ 连子目录里的 PROJECT.md 也展开成候选清单（`/project check` 用；默认不扫）
  *
  * 返回（`ok` 恒 true —— "没找到"是**事实**，不是错误；坏入参折成 `notes`）：
  * ```
@@ -282,6 +487,7 @@ function normalizeBindingsSafe(book) {
  *   skeleton: { root, absRoot, projectFile, knowledgeFile, dirs, paths:{...}, source, needsConfirm },
  *   skeletonSource: 'ledger'|'root'|'discovered'|'ambiguous'|'absent',
  *   ambiguous: boolean, candidates: [], truncated: boolean,
+ *   projectFiles: [],                    // 仅 `scanBelow:true`：项目根下全部 PROJECT.md + 用途线索
  *   projectFileExists: boolean|null,      // null＝根都没拿到，判不出来
  *   note: string, notes: string[]
  * }
@@ -417,6 +623,20 @@ export function resolveProjectFacts(input = {}) {
 
   const projectFileExists = paths.projectFile ? existsFile(paths.projectFile) : null
 
+  /* ── PROJECT.md 候选（B6 补办，2026-11-16）──
+     只有调用方**明确要探查**时才扫子目录：`/state` 每轮都对每个项目调用本函数，多一次全树 readdir
+     不值当。`scanBelow:true` 只由 `/project check`（和 `/initialize check`）传，回执里列全并标用途。 */
+  const projectFiles = root && opts.scanBelow === true
+    ? projectFileCandidates(root, { projectFile: effective ? effective.projectFile : undefined })
+    : []
+  if (projectFiles.length > 1) {
+    notes.push(
+      `项目根下有 ${projectFiles.length} 处 ${SKELETON_DEFAULTS.projectFile}（${projectFiles
+        .map((item) => `${item.rel}：${item.purposeNote}`)
+        .join('；')}）⇒ 这是**线索全列**，不是判决；确认位置前不改任何文件`,
+    )
+  }
+
   return {
     ok: true,
     project: projectName,
@@ -440,6 +660,8 @@ export function resolveProjectFacts(input = {}) {
     skeletonSource,
     ambiguous,
     candidates,
+    // B6 补办：探查档才有的候选清单（含用途线索）；非探查档恒为空数组。
+    projectFiles,
     truncated,
     projectFileExists,
     note: describeFacts({ project: projectName, root, rootSource, skeletonSource, ambiguous, candidates, skeleton: effective, projectFileExists }),
@@ -493,6 +715,14 @@ function mergeSkeletonRaw(base, patch) {
  */
 export function rememberProjectFacts(stateDir, spec = {}) {
   const s = isPlainObject(spec) ? spec : {}
+  /* 2026-11-16（真机验收抓到的）：**必须先过 `stateRoot()`**。
+     部署配置里通常不写 `stateDir`（默认值 `<home>/state` 由 `stateRoot()` 解析），而 `transact()` 只认
+     一个已经解析好的目录 —— 直接把它原样传下去，命令会回"stateDir 未配置，无法读写账本"，
+     而单测都传真实目录所以全绿。与 `bootstrap.js` 的 G1 是同一个坑（那边 2026-11-12 就修过读侧）。 */
+  const dir = stateRoot(stateDir)
+  if (!dir) {
+    return { ok: false, reason: 'no-state-dir', message: 'stateDir 解析不出来（配置与环境都没有 home）⇒ 不写账', wrote: false }
+  }
   const name = textOf(s.project)
   const projectIdIn = textOf(s.projectId)
   if (!name && !projectIdIn) {
@@ -588,7 +818,7 @@ export function rememberProjectFacts(stateDir, spec = {}) {
 
   let outcome
   try {
-    outcome = transact(stateDir, {
+    outcome = transact(dir, {
       type: 'remember-project-facts',
       operationId,
       fingerprint: factsOperationId(payload),

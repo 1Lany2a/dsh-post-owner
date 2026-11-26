@@ -15,7 +15,6 @@
  */
 
 import { PLUGIN } from '../../core/shared.js'
-import { toolRetireGate } from '../../core/retire.js'
 import { recordUiOpen, uiOpenRequestFromReceipt } from '../../core/ui-open.js'
 import { eventFromToolCall, noteEvent } from '../../core/ledger.js'
 
@@ -30,65 +29,33 @@ export function warn(message) {
 /**
  * 两 realm 兼容注册：harness 优先（动态沙箱），否则走静态包的 ctx.tools.register。永不抛。
  *
- * v0.9.0（D3）：**退役闸**加在这一个入口上（11 个工具的唯一收口）。
- * 判据与命令闸共用一个 `isRetired()`（core/retire.js）；拿不到调用者身份 / stateDir 未配置
- * ⇒ **放行 + warn**（不能因为判据拿不到就把人全锁死）。退役者只放行只读查询（`READONLY_TOOL_NAMES`），
- * 写工具一律拒；拒绝回执可读、并指路「让体系主解除」。
+ * **2026-11-15（首批补修）：旧退役门禁已在这里停用。**
+ * B2 §最小迁移顺序第 3 条要求"停用旧退役授权门禁"，前提是"每个写入口都有按动作的授权"——
+ * 现在五个写工具全部由原语里的 `canManage()` 按**当前任职**判权，`retiredAt` 不再是授权来源。
+ * 留着旧闸会出现两种错：曾退役的会话经 `claim` 重新上岗后仍被当成"已退役"拒掉；
+ * 以及一个与任职无关的布尔变成第二套权限。
  *
- * `options.stateDir` 由 bridge.js 传（config.stateDir）；不传 ⇒ 工具闸不生效并 warn（不静默）。
+ * 仍然保留的只有两处"顺手记账"（`noteUiOpen` / `noteLedgerTool`）：它们**只记录**，不改判定。
  */
 export function registerTool(ctx, definition, options) {
   const stateDir = options && options.stateDir !== undefined ? options.stateDir : null
   if (stateDir === null || stateDir === undefined) {
-    warn(`退役闸：registerTool("${definition && definition.name}") 没拿到 stateDir ⇒ 工具侧退役判据不生效。`)
+    warn(`registerTool("${definition && definition.name}") 没拿到 stateDir ⇒ 工具事件流记账不生效（工具本身照常可用）。`)
   }
-  const gated =
-    stateDir === null || stateDir === undefined
-      ? definition
-      : {
-          ...definition,
-          async execute(...callArgs) {
-            // 判据本身**永远不许**成为新的失败点：exec.agent 可能是个会抛的 getter（smoke.mjs 有这条
-            // 既有断言），所以整段包 try/catch，判不成就放行 + warn（不因判据缺失锁人）。
-            let gate = null
-            try {
-              const exec = callArgs[1]
-              gate = toolRetireGate({
-                name: definition.name,
-                sessionId: exec && exec.agent && exec.agent.id ? String(exec.agent.id) : null,
-                stateDir,
-              })
-            } catch (error) {
-              warn(`退役闸判据异常（${definition.name}）⇒ 放行：${error?.message || String(error)}`)
-            }
-            if (gate && gate.warn) warn(gate.warn)
-            if (gate && gate.allow === false) {
-              warn(`退役闸：拒绝工具 ${definition.name}（${gate.reason}）—— 调用者已退役。`)
-              // ⚠️ 这里**刻意不记账**（2026-10-28 实测教训）：`robustness` 的 R26/R28/R29 是既有硬契约——
-              // **拒绝路径必须零写盘**（"缺 confirm ⇒ 连状态目录都不该建"）。事件流若在拒绝时也追加一行，
-              // 就会凭空造出 `ledger/<日期>.jsonl`，把这三条契约撞红。要记账先改契约，别偷偷放宽。
-              return {
-                ok: false,
-                retired: true,
-                action: definition.name,
-                outcome: 'refused',
-                reason: gate.reason,
-                wrote: false,
-                text: gate.text,
-                hint: gate.text,
-              }
-            }
-            return definition.execute.apply(this, callArgs).then((outcome) => {
-              // v0.9.x：建会话成功 ⇒ 记一条「界面该把新会话切到前台」的请求（只写一个指针文件）。
-              // 只对 create_domain_session 生效；记录失败绝不改工具回执（noteUiOpen 内部吞错）。
-              if (definition.name === 'create_domain_session') noteUiOpen(outcome, stateDir, callArgs)
-              // v0.9.x（68 写入层）：写工具各追加一行事件（只读工具不进事件流）。
-              // 与上面那条同一条纪律：**记账失败绝不改工具回执**——一次认领不该因为账本写不进去就变成失败。
-              noteLedgerTool(definition.name, callArgs, outcome, stateDir)
-              return outcome
-            })
-          },
-        }
+  const gated = {
+    ...definition,
+    async execute(...callArgs) {
+      return definition.execute.apply(this, callArgs).then((outcome) => {
+        // v0.9.x：建会话成功 ⇒ 记一条「界面该把新会话切到前台」的请求（只写一个指针文件）。
+        // 只对 create_domain_session 生效；记录失败绝不改工具回执（noteUiOpen 内部吞错）。
+        if (definition.name === 'create_domain_session') noteUiOpen(outcome, stateDir, callArgs)
+        // v0.9.x（68 写入层）：写工具各追加一行事件（只读工具不进事件流）。
+        // 与上面那条同一条纪律：**记账失败绝不改工具回执**——一次认领不该因为账本写不进去就变成失败。
+        noteLedgerTool(definition.name, callArgs, outcome, stateDir)
+        return outcome
+      })
+    },
+  }
   try {
     if (
       typeof harness !== 'undefined' &&

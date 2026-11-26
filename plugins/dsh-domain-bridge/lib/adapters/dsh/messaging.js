@@ -171,10 +171,17 @@ export function loadInbox(stateDir, key) {
  *   · 老队列不用迁移：`loadInbox()` 已按行序补齐 seq。
  * 拿不到锁 ⇒ 如实回 `{ok:false}`（绝不裸写：裸写会让两条拿到同一个 seq）。
  */
-export function appendInboxRecord(stateDir, key, record) {
+export function appendInboxRecord(stateDir, key, record, { idempotent = false } = {}) {
   const file = inboxFileFor(stateDir, key)
   const locked = withFileLock(file, () => {
     const inbox = loadInbox(stateDir, key)
+    const previous = idempotent && inbox.records.find((item) => item.id === record.id)
+    if (previous) {
+      if (previous.from !== record.from || previous.message !== record.message || previous.replyTo !== record.replyTo) {
+        return { ok: false, reason: 'operation-id-conflict' }
+      }
+      return { ok: true, file, record: previous, seq: previous.seq, replayed: true }
+    }
     const next = { ...record, seq: inbox.lastSeq + 1 }
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.appendFileSync(file, JSON.stringify(next) + '\n', 'utf8')
@@ -217,13 +224,16 @@ export function rewriteInbox(stateDir, key, records) {
  * 快照、后写覆盖先写（审计 P1-02 第二半实测：40 条只落到 31，两进程各自都回 ok:20/failed:0）。
  * 拿不到锁 ⇒ 如实回 `reason:'locked'`，**绝不绕过锁裸写**。
  */
-export function updateInboxStatus(stateDir, key, id, status, extra) {
+export function updateInboxStatus(stateDir, key, id, status, extra, expectedClaim) {
   const file = inboxFileFor(stateDir, key)
   const locked = withFileLock(file, () => {
     const inbox = loadInbox(stateDir, key)
     const index = inbox.records.findIndex((record) => record.id === id)
     if (index === -1) return { ok: false, reason: 'not-found', file: inbox.file }
     const before = inbox.records[index]
+    if (expectedClaim && (before.status !== INBOX_DELIVERING || before.deliveringBy !== expectedClaim)) {
+      return { ok: false, reason: 'claim-changed', file: inbox.file }
+    }
     const next = { ...before, ...(extra || {}), status }
     inbox.records[index] = next
     const written = rewriteInbox(stateDir, key, inbox.records)
@@ -763,7 +773,7 @@ export function resolveTargetByLedger(rows, rawTarget, book) {
   }
 }
 
-export function buildSendTool(ctx, config) {
+export function buildSendTool(ctx, config, relay) {
   return tool(
     'send',
     '把一条消息**投递**给一个在线会话。target 填**岗位**（如 asr）或**会话 id**（sess-xxxxxxxx 或完整 id）。解析顺序（1.0：**账本 `state/posts.json` 是唯一真值**）：① 会话 id 直接寻址（matchedBy="session-id"，永远优先）；② 岗位 ⇒ 在账本里查（matchedBy="ledger"）：空岗回 post-vacant、已终结回 post-terminated、裸名跨项目重名回 ambiguous-post（带候选）、有主但负责人离线回 ledger-owner-offline（默认会按 `autoWake` 先尝试拉活再投）；③ 账本里查不到 ⇒ post-not-found。**本工具不按"索引标注"或旧声明册猜人**：查不到就是查不到，请先 `post` 开岗 + `claim` 认领。默认 mode="followup"：等于往对方窗口里放一条普通消息，会唤醒对方开一轮；mode="steer" 做中途纠偏（**只在对方真在跑时才有意义**）；mode="inject" 只塞上下文不唤醒（**＝入队：不跑回合；对方要等到"下一次有人用到它"的那一轮才会看到**）。**不确定对方在不在跑就用 mode="auto"**：插件按 intent 自己判档（离线语义不变、也不会替你唤活），判成了什么/为什么这么判在回执的 resolvedMode/resolvedBy/intent/runningEvidence 里；判档表与取舍见 mode 参数说明。**目标离线不排队、明确报不可达**；要走通离线目标必须显式传 wake，且 **wake 只认完整 session id（短号 sess-xxxxxxxx 拉不活）**。dryRun=true 只解析与回报，不真投递。wake（v0.3.4 起，**默认关**＝保持「离线不排队」）：wake 传 probe 只把目标从「存档里有、但没加载」拉活并回报结果，**不投递任何消息、不跑任何一轮**（用于真机验证）；wake 传 true **已启用（v0.3.6）**＝先拉活再投，**投下去之后发生什么取决于 mode**：mode=inject ⇒ **零成本入队**（进对方 inbox、**不跑回合**，等它下一次有人用到的那一轮才被读到，可能一直没人读）；mode=followup/steer ⇒ **真唤醒并跑一轮**（有成本、当场就动）。只有显式传 wake 才生效。⚠️ **入队不持久**：未读的 inject 消息在 **dsh 退出/重启时会被整体取消**（2026-10-12 真机：三个不同会话的待读注入在同一秒全部 `canceled`、当时没有任何 turn 启动）⇒ 要保证对方真的处理，请用 `mode=followup`。⚠️⚠️ **v0.4.1 起这个坑已修（`{{model}}` 唤醒 bug）**：v0.3.4~v0.4.0 拉活时**裸传** `{resumeSessionId}`，拉起来的会话 `agent.options.model` 是 `undefined`，而 deployment persona 段写着 `{{model}}` ⇒ `turn/start` 后 **100 ms 内** `turn/end{kind:"error"}`、什么都没干。现在拉活会把接线一起接好：**provider/model 分级取源**（① 宿主全局默认模型 `ctx.agentDefaultModel.currentSelection()` ⇒ ② 该会话存档里最近一条 `request/header` 的 config ⇒ ③ 都没有就**不传、绝不猜**），并 best-effort 装 `setup`（模型选择 + 把该会话的 agentPreset 挂回去）。**回执如实报明用了哪条路**：`wakeWiring:{agentOptions:"ctx.agentDefaultModel"|"session-header"|"none", setup:"applied"|"skipped"|"failed", setupError}`（`wake:"probe"` 也带这个字段，用来预览"真拉活会用哪条路"）。**取不到接线时绝不裸拉**：要真跑回合的档（`followup`/`steer`，即 mode≠`inject`）**一律拒绝拉活**，回 `reason:"no-wake-wiring"` + hint 指替代路（`create_domain_session`，或让人在 GUI 点开那条会话）；`mode:"inject"` 不跑回合、`wake:"probe"` 只探测，两者不受这道安全门影响。`probe` 档本来就不跑回合，所以以前也发现不了那个坑。注意：重启后「列表里有」≠「在线」，只有被「用到」的会话才有活 Agent。（1.0 起「暂停」这一族能力已整体下线：set_domain_state / /pause / /resume 都不再注册，本工具也不会因为" 目标被暂停而拒绝、降级或落盘入队。）',
@@ -783,6 +793,7 @@ export function buildSendTool(ctx, config) {
           '拉活失败会如实回 `woke.reason`（如 no-wake-wiring），**不会**假装已投递。',
       },
       replyTo: { type: 'string', description: '可选：希望对方回复时使用的寻址键（默认自动填入本会话 id）' },
+      ...(relay ? { operationId: { type: 'string', description: '跨宿主岗位消息的操作号，重试沿用同一个值。' } } : {}),
       // 1.0（T17 收尾）：1.0 没有「暂停」能力，`force`（"明知已暂停仍放行"）这个开关随之删除。
       // （bridge.js 注册层原本就把它剥掉；现在连定义都不再声明，工具面与实现一致。）
     },
@@ -792,6 +803,8 @@ export function buildSendTool(ctx, config) {
       // ── 1.0（T17 收尾）：账本是**唯一**真值，一次读出、全程复用（解析 / 叫醒 / 回执都用这一份）。
       const ledger = readBook(stateRoot(config.stateDir))
       const book = ledger.ok ? ledger.book : null
+      const relayed = relay?.sendToCodex(book, wantedTarget, args, exec)
+      if (relayed) return relayed
       // ── F-04（鲁棒性审计 2026-10-23）：**所有权敏感路径必须 fail-closed**。
       // 判定源从旧声明册换成账本（1.0 的唯一真值）：账本读不懂 ⇒ 不知道谁在任 ⇒ 不做所有权判断、不投递。
       // 旧行为（册子读不懂时按索引标注猜一个人顶上）已随 0.8 兜底一起删除，所以这里只能拒绝。
