@@ -6,7 +6,7 @@
 
 ## 实施前核对
 
-- [x] **目标部署已核实。** `desktop` 生产实例的 `@deepseek-ai/dsh` 为 `0.2.2-rc.3`，实际链接到 `D:/dsh-data/plugins/dsh-domain-bridge`。`lib/` 的 44 个 JS 文件中 43 个与 `1b97fc1` 一致，部署中的 `menu.js` 与 `c522695` 同文件一致。`/health` 的 10 条命令、`/menu` 的分组和 `/state` 的生产状态目录共同佐证；没有进程加载日志，菜单文件匹配由响应与磁盘指纹交叉推断。`quickmenu` 的实际链接指向 `57b694a`，配置文本仍指向旧仓库。两个实例的包版本同为 `1.0.0`。实施用仓库基线，升级前在隔离环境复现生产组合和生产实际工作台页，再切换验证。 [DSH 报告 §0–一](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
+- [x] **目标部署已核实。** `desktop` 生产实例的 `@deepseek-ai/dsh` 为 `0.2.2-rc.3`，实际链接到 `<部署目录>/plugins/dsh-domain-bridge`。`lib/` 的 44 个 JS 文件中 43 个与 `1b97fc1` 一致，部署中的 `menu.js` 与 `c522695` 同文件一致。`/health` 的 10 条命令、`/menu` 的分组和 `/state` 的生产状态目录共同佐证；没有进程加载日志，菜单文件匹配由响应与磁盘指纹交叉推断。`quickmenu` 的实际链接指向 `57b694a`，配置文本仍指向旧仓库。两个实例的包版本同为 `1.0.0`。实施用仓库基线，升级前在隔离环境复现生产组合和生产实际工作台页，再切换验证。 [DSH 报告 §0–一](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
 - [x] **旧入口优先级已确定。** `/retire` 有 6 条历史事件，最近一条在 11 月 15 日，生产快捷菜单与外置 `hub.html` 均有入口；带目标 `/release` 有 1 条历史使用记录。事件能证实命令使用，具体从哪个页面发起仍未确认。裸 `/release`、`/deretire`、旧工具、CLI 和多屏交接面板有入口证据，实际使用未确认。实施保留兼容形状，优先验收 `/retire` 在实际启用的两个界面，以及快捷菜单中的带目标 `/release`；斜杠直输的可达性在隔离环境取证。 [DSH 报告 §二](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
 - [x] **已选验收项目 `qidongchengxu`。** 根目录的 `PROJECT.md` 是指针，子目录 `model-manager-package/PROJECT.md` 有实际内容，旧索引同时列出两处。该样本能检验显式确认、工作区切换和旧出卡的材料来源。两个普通岗都在任且离线，目前无项目主岗和空岗。 [DSH 报告 §三](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
 

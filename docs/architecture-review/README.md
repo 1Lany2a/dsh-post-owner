@@ -33,19 +33,19 @@ CODEX-DSH-FRONTEND-HANDOFF。
 
 | 主题 | 路径 |
 | --- | --- |
-| 体系设计与现状 | `D:\dsh\Generated\2026-11-13\system-abstraction\SYSTEM-ABSTRACTION.md` |
-| 原调查更正 | `D:\dsh\Generated\2026-11-13\system-abstraction\CORRECTIONS.md` |
-| 链路调查 | `D:\dsh\Generated\2026-11-13\chain-audit\CHAIN-VERIFICATION.md` |
-| 上下文装配调查 | `D:\dsh\Generated\2026-11-14\context-assembly\CONTEXT-ASSEMBLY.md` |
-| B1 定点补充 | `D:\dsh\Generated\2026-11-14\context-assembly\B1-POINTS.md` |
-| B2 人工恢复核实 | `D:\dsh\Generated\2026-11-14\context-assembly\B2-POINTS.md` |
-| B4 隔离宿主实跑 | `D:\dsh\Generated\2026-11-14\b4-live\B4-LIVE.md` |
-| B5 离线唤醒实跑 | `D:\dsh\Generated\2026-11-15\b5-live\B5-LIVE.md` |
-| B5 消息积压对照 | `D:\dsh\Generated\2026-11-15\b5-live\B5-BACKLOG.md` |
-| B6 工作区与初始化核实 | `D:\dsh\Generated\2026-11-15\b6\B6-POINTS.md` |
-| B7 目标部署核实 | `D:\dsh\Generated\2026-11-15\b7-target-check\B7-TARGET-CHECK.md` |
-| r2.1 候选验收 | `D:\CodexData\Generated\2026-11-26-dsh-demo-resumed\qa-r2.1.md` |
-| DEF-4 定论 | `D:\CodexData\Generated\2026-11-26-dsh-demo-resumed\qa-def4.md` |
+| 体系设计与现状 | `<证据目录>\2026-11-13\system-abstraction\SYSTEM-ABSTRACTION.md` |
+| 原调查更正 | `<证据目录>\2026-11-13\system-abstraction\CORRECTIONS.md` |
+| 链路调查 | `<证据目录>\2026-11-13\chain-audit\CHAIN-VERIFICATION.md` |
+| 上下文装配调查 | `<证据目录>\2026-11-14\context-assembly\CONTEXT-ASSEMBLY.md` |
+| B1 定点补充 | `<证据目录>\2026-11-14\context-assembly\B1-POINTS.md` |
+| B2 人工恢复核实 | `<证据目录>\2026-11-14\context-assembly\B2-POINTS.md` |
+| B4 隔离宿主实跑 | `<证据目录>\2026-11-14\b4-live\B4-LIVE.md` |
+| B5 离线唤醒实跑 | `<证据目录>\2026-11-15\b5-live\B5-LIVE.md` |
+| B5 消息积压对照 | `<证据目录>\2026-11-15\b5-live\B5-BACKLOG.md` |
+| B6 工作区与初始化核实 | `<证据目录>\2026-11-15\b6\B6-POINTS.md` |
+| B7 目标部署核实 | `<证据目录>\2026-11-15\b7-target-check\B7-TARGET-CHECK.md` |
+| r2.1 候选验收 | `<证据目录>\2026-11-26-dsh-demo-resumed\qa-r2.1.md` |
+| DEF-4 定论 | `<证据目录>\2026-11-26-dsh-demo-resumed\qa-def4.md` |
 
 ## 文档规则
 

@@ -14,7 +14,7 @@
   - `/unpost <项目:岗位>` → **只终结空岗**：从在任声明册删掉该空岗条目（`updateDeclarations`，原子）＋写生命周期墓碑（`writeDomainStateAtomic` 的 `terminatedAt/terminatedBy`，与 `release_domain` 同一份实现）。**有负责人时拒绝**（口径：有负责人的岗位要先让负责人退役）——拒绝与不存在一律**零写盘**。
   - 权限：三条都仅**主会话**（体系主 :system / 项目主 :main）可执行；岗位负责人被拒。命令统一受既有退役闸/记账收口约束。
 - **客户端接线（`lib/client.js`）**：`HUB_INVOKE` 增加 `/post` `/newpost` `/unpost`（直接执行、`input`＝完整「项目:岗位」，不弹菜单）。
-- **面板（GUI 静态页 `space/hub.html`，源 `D:\xiangmu\space\hub.html`）**：① 会话卡片 `actsHtml` **删除「释放」按钮**，保留 交接/退役/暂停·恢复；② ＋新岗位＝只填岗位名 → `openFill(isNew)` 走 `/post` 开空岗（不再强制选承载会话）；③ 空槽 `vacantSlotHtml` 由「填入」改为三按钮 **找会话认领（走 `/register domain`）/ 新建会话认领（走 `/newpost`）/ 终结岗位（走 `/unpost`）**，无主会话在线时后两个置灰并提示；④ `fillFormHtml`/`submitFill` 按 isNew 分流（开空岗 vs 认领）；⑤ 新增 `.vacant-acts/.vact` 样式；⑥ `HUB_UI` 白名单增三条、去 `/release`。
+- **面板（GUI 静态页 `space/hub.html`，源 `<旧体系根>\space\hub.html`）**：① 会话卡片 `actsHtml` **删除「释放」按钮**，保留 交接/退役/暂停·恢复；② ＋新岗位＝只填岗位名 → `openFill(isNew)` 走 `/post` 开空岗（不再强制选承载会话）；③ 空槽 `vacantSlotHtml` 由「填入」改为三按钮 **找会话认领（走 `/register domain`）/ 新建会话认领（走 `/newpost`）/ 终结岗位（走 `/unpost`）**，无主会话在线时后两个置灰并提示；④ `fillFormHtml`/`submitFill` 按 isNew 分流（开空岗 vs 认领）；⑤ 新增 `.vacant-acts/.vact` 样式；⑥ `HUB_UI` 白名单增三条、去 `/release`。
 - **鲁棒性（`test/handoff-notice.test.mjs` 新增 L/M/N 共 14 条）**：上下文已满（followup/inject 抛 `context_length_exceeded` 之类）时——广播某收件人失败 ⇒ 不抛、记 **queued**、落盘 **pending 不丢**、同批其他人照常 delivered（L）；强制交接时**前任上下文已满** ⇒ 交接仍成功、停机通知如实 `failed`、在任身份已转（M）；`/handoff target=new` 时同项目同伴上下文已满 ⇒ 交接成功、该同伴 queued（N）。**正是 `sess-cacba58a`（原 ui 负责人，上下文已满）→ 继任 `session-d85fc313…` 只能直接继续干那类事故。**
 - **测试**：新增 `test/post-commands.test.mjs` **26 条**（权限/开空岗/建会话认领/有主拒绝/终结空岗写墓碑/三种拒绝零写盘/短名推项目），接进 `run-all.mjs` 成第 **17** 套件。仓库跑 `node test/run-all.mjs` = **17/17 套件 · 1544 用例，exit 0**；既有 1504 条一条没放宽、没删（`handoff-notice` 由 56→70）。`space/hub.html` 内联脚本 `node --check` 通过；`data-act="release"` 已消失，`newpost/unpost/vacant-acts` 已出现。
 - **未做/边界**：① `package.json` / `VERSION` 未动（同前几批，发版口径归用户）；② **dsh 未重启** ⇒ 新斜杠命令在运行进程要重启后注册（静态面板 `hub.html` 改的是被服务的文件，刷新即生效，但按钮要真动作需重启后命令才在）；③ 「新建会话认领」/「终结空岗」按钮需要该卡有**主会话在线**（无主会话的卡片这两个按钮置灰）；④ 跨项目建会话按卡主会话的 cwd 落盘（本批以体系/项目主会话为调用者）。
@@ -52,13 +52,13 @@
 - **为什么降档不等于硬隔离**（必须写进文档的三条边界）：① 只约束走 `ctx.fs` / bash / pwsh 的工具，**插件自己用 `node:fs` 写盘绕得过去** ⇒ 两道闸不能省；② 只影响该会话**后续回合**，正在跑的那一轮不会被打断；③ 人随时能手动改回来（那就是逃生口）。⚠️ 未在静态层面验证、需真机验一次的两条：目标会话**正在跑回合时**外部改档的行为、以及**重开窗口后**是否仍只读（事件在重开时是否 replay）。
 - **写入位置不变**：仍是 `<stateDir>/domains/session-k-*.json`，仍走 `writeDomainStateAtomic()` 的同一把锁 + 同一份原子写；新增 6 个字段已进 `normalizeDomainState()`（以前会被静默丢掉）。
 - **顺手修掉的一个坑**：`create_domain_session` 写账失败时的「孤儿会话自动停用」以前借 `retireSessionAtomic()` 写暂停，判据分家后会**把一条只是停用的会话污染成退役**；现在它只写 `paused`（`writeDomainStateAtomic`），不再产生 `retiredAt`。
-- **存量回填**：`lib/core/retire-backfill.js`（纯函数，幂等）＋ 一次性 CLI（`D:\dsh\Generated\2026-10-28\retire-hard\tools\backfill-retired.mjs`，默认 `--dry-run`）。真机状态目录实测：17 条 session 暂停记录里 **14 条**判据命中（`note` 含「退役」）、**3 条**在排除表里（`session-2b511c88` R4 验收临时会话 / `session-3b7b1553` preset 建错作废 / `session-86309116` 测试误触），本轮**只跑 dry-run、没有写盘**。
+- **存量回填**：`lib/core/retire-backfill.js`（纯函数，幂等）＋ 一次性 CLI（`<证据目录>\2026-10-28\retire-hard\tools\backfill-retired.mjs`，默认 `--dry-run`）。真机状态目录实测：17 条 session 暂停记录里 **14 条**判据命中（`note` 含「退役」）、**3 条**在排除表里（`session-2b511c88` R4 验收临时会话 / `session-3b7b1553` preset 建错作废 / `session-86309116` 测试误触），本轮**只跑 dry-run、没有写盘**。
 - 验证：仓库与部署树各跑 `node test/run-all.mjs` = **11/11 套件 · 1129 用例**（新增 `test/retire.test.mjs` **189** 条，覆盖 D3 判据/幂等、命令闸逐条参数化、工具闸、身份缺失放行+warn、注册收口真的接了闸、逃生口四态、D1 降档四种结局、回填幂等与「非退役不被污染」）；既有 940 条一条没放宽、没删。
 - 未做：`package.json` 版本号 / `VERSION` 未动（发版口径归用户）；解除退役**不会**自动把权限档改回去（要放开得人手动改，回执里已写明）。
 
 ### 术语收口（2026-10-28）：域 → 岗位、域会话 → 负责人
 
-- 依据：用户 2026-10-26 定的「岗位模型收口」第 1 条；口径唯一源 `D:\xiangmu\templates\术语表.md`。
+- 依据：用户 2026-10-26 定的「岗位模型收口」第 1 条；口径唯一源 `<旧体系根>\templates\术语表.md`。
 - 范围：纯文案/注释，`lib\` 16 个文件 ＋ `test\` 11 个 ＋ `README.md`，共 **674 行 / 907 处**（域会话→负责人 41、域名册→在任声明册 106、域名→岗位名 15、域→岗位 745）。
 - **逻辑零改动**：改后每行「去掉中文字符」与改前逐字相同（28,008 行 / 差异 0 行）——标识符、字段名、命令名、键示例、正则、路径一个没动。
 - 保留（26 处）：历史叙述 11（带日期讲当时的事，改了就是篡改记录）、`作用域`（scope 的编程义）14、产品名 `域桥` 1。
@@ -109,8 +109,8 @@
   已从仓库删除（文件移到回收站，未进任何提交），并在根 `.gitignore` 里按实际 git 根写成
   `plugins/dsh-domain-bridge/space/<file>` 三项。仓库 `space/` 只留 **5 个静态壳**：
   `hub.html` / `topology.html` / `network.html` / `v9-tokens.css` / `README.md`。
-- `space/README.md` 里的 5 处 `D:\xiangmu\tools\build-space.mjs` 改成 `tools/build-space.mjs`（相对体系根），
-  使 `grep "D:\xiangmu" space/` 命中为 **0**。
+- `space/README.md` 里的 5 处 `<旧体系根>\tools\build-space.mjs` 改成 `tools/build-space.mjs`（相对体系根），
+  使 `grep "<旧体系根>" space/` 命中为 **0**。
 - **包内回退不依赖数据文件**：`hubDirOf()` 只看 `space/hub.html` 是否为普通文件，删掉数据后回退照常可用
   （`hub.test.mjs` 实测 52/52）。
 
@@ -227,7 +227,7 @@
 - 仓库与部署两棵树的 `lib/` + `test/` + 元数据逐文件 SHA256 一致（DIFF 0）。
 - 版本三处一致（`package.json` / `VERSION` / README 基线）；全部改过的 js 过 `node --check`。
 - 发布物：`npm pack --dry-run` 含 `lib/` + `LICENSE` + `CHANGELOG.md` + `README.md` + `cordis.patch.yml`；**不含 `space/`、不含 `test/`、不含 `state/`**。
-- 仓库 `space/` 只留 8 个运行时文件，与唯一源 `D:/xiangmu/space/` 同名文件 SHA256 逐个一致。
+- 仓库 `space/` 只留 8 个运行时文件，与唯一源 `<旧体系根>/space/` 同名文件 SHA256 逐个一致。
 
 ⚠️ host 侧改动，**需重启 dsh 才生效**（来源闸、`auto` 判档、队列 `seq`、体系根解析、交接/退役语义都在 host 侧；客户端面板与菜单的 HMR 不用重启）。
 
@@ -676,7 +676,7 @@ v1 起这里直接拒绝（"只能新建"），于是"换届给一个已经开�
 
 ### 新增
 
-- `lib/core/registrations.js`：`domains.json` 新增**平行节** `registrations`（`owners` 一字不动，域负责人仍只在 `owners`），键规则 `"<项目>:system"` / `"<项目>:main"`；`identityOf` 三层身份；`projectOfCwd` 以 `SYSTEM-OVERVIEW.md` 判体系根（不硬编码 `D:\xiangmu`）。
+- `lib/core/registrations.js`：`domains.json` 新增**平行节** `registrations`（`owners` 一字不动，域负责人仍只在 `owners`），键规则 `"<项目>:system"` / `"<项目>:main"`；`identityOf` 三层身份；`projectOfCwd` 以 `SYSTEM-OVERVIEW.md` 判体系根（不硬编码 `<旧体系根>`）。
 - `lib/core/commands.js`：六条命令 + **权限闸**（`self` 任何人；`project` 需项目主或体系主；`global` 需体系主；**判不出身份就拒绝**）＋ `/pause-all` 二次确认（`--confirm`）＋ 必填原因 ＋ `stateDir/audit.jsonl` 审计。命令重名只 warn 跳过，不覆盖别的插件。
 - `lib/core/bootstrap.js`：`/initialize [check]`，默认**只补不改**；复用 `init-project.ps1` 的清单与 `templates/` 下的模板文件（不调 PowerShell、不重写模板正文）；体系层只检查不创建。
 - 测试：`test/registrations.test.mjs`（13 用例 / 175 断言）、`test/bootstrap.test.mjs`（15 / 109）、`test/commands.test.mjs`（24）。
@@ -694,7 +694,7 @@ v1 起这里直接拒绝（"只能新建"），于是"换届给一个已经开�
 - **需重启一次 dsh** 才生效（host 侧代码）。
 - v1 **没有客户端弹窗**：多级选择用文本参数（实测多级链式弹窗依赖未文档化字段，且会留下 `/reg` 脏文本被当提示词发给模型）。
 - `/handoff` 只能 `target=new`（交给现存会话需要对方自己 `/register`）；`/register system|project` 冲突时**不能强制接管**（域层可以 `takeover`）。
-- `D:\xiangmu\tools\domain-owner.mjs` 仍是固定名 tmp、不加锁 ⇒ CLI 的读-改-写仍可能覆盖插件的写入。
+- `<旧体系根>\tools\domain-owner.mjs` 仍是固定名 tmp、不加锁 ⇒ CLI 的读-改-写仍可能覆盖插件的写入。
 
 ## [0.6.3] — 2026-10-18
 

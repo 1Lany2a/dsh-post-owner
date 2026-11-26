@@ -4,8 +4,8 @@
  *
  * 为什么要有它（2026-11-25 Demo 前缺陷②）：
  *   页面读的 `space.data.js` 是 2026-11-05 的快照，而插件发布面（lib/**、bin/**、space/**、
- *   命令与工具面）之后一直在变。旧构建器 `D:\xiangmu\tools\build-space.mjs` 里还写死了
- *   旧的插件路径（`D:/dsh-data/plugins/...`、`D:/xiangmu/dsh-domain-role/...`）与旧功能描述，
+ *   命令与工具面）之后一直在变。旧构建器 `<旧体系根>\tools\build-space.mjs` 里还写死了
+ *   旧的插件路径（`<部署目录>/plugins/...`、`<旧仓库>/...`）与旧功能描述，
  *   重打一遍只会把过期映射再刷一次时间戳，等于**用旧数据冒充新快照**。
  *   所以这里不复制那套清单，而是**按当前产物现场推导**：
  *
@@ -23,7 +23,7 @@
  *
  * 用法（全部只读，只往 --out-dir 写）：
  *   node plugins/dsh-domain-bridge/scripts/build-space-data.mjs \
- *        --out-dir D:/CodexData/Generated/2026-11-25-demo-defects
+ *        --out-dir <证据目录>/2026-11-25-demo-defects
  *   可选：--plugin <插件目录>（缺省＝本脚本所在包的上一级）
  *         --quiet
  *

@@ -22,7 +22,7 @@
 
 上述路径相对于 `plugins/dsh-domain-bridge/lib/`。现状的运行边界另见[任职链路调查](../../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md)。
 
-[B2 定点核实报告](../../../../../dsh/Generated/2026-11-14/context-assembly/B2-POINTS.md)以仓库 `57b694a` 为基线。复核时发现 `D:/dsh-data/plugins/dsh-domain-bridge/bin/post-owner.mjs` 已存在，和报告所记“无 bin”不同。当前只确认磁盘文件与包版本，实际加载版本需在隔离宿主验收时确认。
+[B2 定点核实报告](../../../../../dsh/Generated/2026-11-14/context-assembly/B2-POINTS.md)以仓库 `57b694a` 为基线。复核时发现 `<部署目录>/plugins/dsh-domain-bridge/bin/post-owner.mjs` 已存在，和报告所记“无 bin”不同。当前只确认磁盘文件与包版本，实际加载版本需在隔离宿主验收时确认。
 
 ## 发起者、目标和执行代码
 
