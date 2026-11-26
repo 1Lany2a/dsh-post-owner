@@ -1056,6 +1056,103 @@ await kase('ST33', '岗位台普通办理：目标会话未加载时账本仍成
   assert.equal(host.renames.length, 0)
 })
 
+await kase('ST34', 'handoff 到已有会话（toSessionId）：前任离岗/继任在岗双标题，时间取该笔账本事件且 ≤80 字节', async () => {
+  const dir = caseDir()
+  seedStaffed(dir)
+  const host = fakeHost()
+  host.addAgent(A, 'A 窗口')
+  host.addAgent(B, 'B 窗口')
+  const tools = toolsFor(host, dir)
+
+  const r = await tools.handoff.execute(
+    { postId: 'demo:asr', toSessionId: B, expectedRevision: 3, operationId: 'op-handoff-existing-b' },
+    as(A),
+  )
+  assert.equal(r.ok, true, `已有会话换任应当成功（${r.code || r.message}）`)
+  assert.equal(book(dir).posts['demo:asr'].ownerSessionId, B, '账本归属已换到 B')
+
+  const at = entryOf(dir, 'demo:asr', 'op-handoff-existing-b').at
+  const stamp = stampOf(at)
+  const titleA = host.titleOf(A)
+  const titleB = host.titleOf(B)
+  assert.equal(titleA, `${OFF_DUTY_PREFIX}asr ${stamp}`)
+  assert.equal(titleB, `${ON_DUTY_PREFIX}asr ${stamp} · B 窗口`)
+  assert.equal(r.sessionTitle.at, at, '标题时间必须取这笔 handoff 的账本事件时间')
+  assert.equal(r.sessionTitle.results.length, 2)
+  const byRole = Object.fromEntries(r.sessionTitle.results.map((row) => [row.role, row]))
+  assert.equal(byRole.previousOwner.sessionId, A)
+  assert.equal(byRole.newOwner.sessionId, B)
+  assert.ok(byRole.previousOwner.title.includes(` ${stamp}`) && byRole.newOwner.title.includes(` ${stamp}`), '两条都用同一账本时间')
+  assert.ok(Buffer.byteLength(titleA, 'utf8') <= 80, '前任标题 ≤80 字节')
+  assert.ok(Buffer.byteLength(titleB, 'utf8') <= 80, '继任标题 ≤80 字节')
+  assert.equal((titleA.match(/【离岗】/gu) || []).length, 1)
+  assert.equal((titleB.match(/【在岗】/gu) || []).length, 1)
+  assert.equal(host.renames.length, 2)
+})
+
+await kase('ST35', 'handoff 拒绝路径：目标已占别的岗 / 版本不符 ⇒ 一条标题都不写、账本不变', async () => {
+  // ① 目标 B 已经占着另一个岗
+  {
+    const dir = caseDir()
+    seed(dir, {
+      'demo:sys': { postId: 'demo:sys', ...postShape({ name: 'system', layer: 'system', ownerSessionId: BOSS, revision: 2 }) },
+      'demo:asr': {
+        postId: 'demo:asr',
+        ...postShape({
+          name: 'asr', ownerSessionId: A, since: '2026-11-20T01:02:03.000Z', revision: 3,
+          history: [{ sessionId: A, from: null, to: A, reason: 'claim', operationId: 'seed-a', at: '2026-11-20T01:02:03.000Z' }],
+        }),
+      },
+      'demo:other': {
+        postId: 'demo:other',
+        ...postShape({
+          name: 'other', ownerSessionId: B, since: '2026-11-20T02:00:00.000Z', revision: 2,
+          history: [{ sessionId: B, from: null, to: B, reason: 'claim', operationId: 'seed-b', at: '2026-11-20T02:00:00.000Z' }],
+        }),
+      },
+    })
+    const host = fakeHost()
+    host.addAgent(A, 'A 窗口')
+    host.addAgent(B, 'B 窗口')
+    const tools = toolsFor(host, dir)
+    const before = fs.readFileSync(path.join(dir, 'posts.json'), 'utf8')
+
+    const r = await tools.handoff.execute(
+      { postId: 'demo:asr', toSessionId: B, expectedRevision: 3, operationId: 'op-handoff-busy' },
+      as(A),
+    )
+    assert.equal(r.ok, false, '目标占着别的岗时必须拒绝')
+    assert.equal(r.code, 'SESSION_ALREADY_ASSIGNED')
+    assert.equal('sessionTitle' in r, false, '拒绝回执没有标题字段')
+    assert.equal(host.renames.length, 0, '拒绝时一条标题都不许写')
+    assert.equal(host.titleOf(A), 'A 窗口')
+    assert.equal(host.titleOf(B), 'B 窗口')
+    assert.equal(fs.readFileSync(path.join(dir, 'posts.json'), 'utf8'), before, '账本字节不变')
+  }
+
+  // ② 版本不符（页面读到的是旧版本）
+  {
+    const dir = caseDir()
+    seedStaffed(dir) // 当前 rev 3
+    const host = fakeHost()
+    host.addAgent(A, 'A 窗口')
+    host.addAgent(B, 'B 窗口')
+    const tools = toolsFor(host, dir)
+    const before = fs.readFileSync(path.join(dir, 'posts.json'), 'utf8')
+
+    const r = await tools.handoff.execute(
+      { postId: 'demo:asr', toSessionId: B, expectedRevision: 2, operationId: 'op-handoff-stale' },
+      as(A),
+    )
+    assert.equal(r.ok, false, '版本不符时必须拒绝')
+    assert.equal(r.code, 'REVISION_CONFLICT')
+    assert.equal('sessionTitle' in r, false, '拒绝回执没有标题字段')
+    assert.equal(host.renames.length, 0, '拒绝时一条标题都不许写')
+    assert.equal(book(dir).posts['demo:asr'].ownerSessionId, A, '现任不变')
+    assert.equal(fs.readFileSync(path.join(dir, 'posts.json'), 'utf8'), before, '账本字节不变')
+  }
+})
+
 console.log(`\n[session-title] 用例 ${passed + failed} 条，PASS ${passed} / FAIL ${failed}`)
 console.log(`[session-title] 隔离根目录：${ROOT}`)
 if (failed) {
