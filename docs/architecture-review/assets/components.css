@@ -1,0 +1,226 @@
+/* ============================================================================
+   Design Components · 通用皮肤
+   ----------------------------------------------------------------------------
+   只做"皮"：颜色、描边、圆角、投影、过渡。布局尺寸给的是最小可用值，
+   要改直接覆盖，不要改这里。
+
+   前缀统一 ds-（design system），与业务类名不可能撞车。
+   依赖 tokens.css 的变量，必须先引 tokens.css。
+
+   一个总原则：**凸起的靠投影，凹陷的靠底色，分层的靠描边**。
+   所以不要给凹陷槽再加投影，也不要给浮起片加深色底。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   面板 · 半透明底板，浮在画布上，边缘一圈内描边当"接缝"
+   ------------------------------------------------------------------------- */
+.ds-panel{
+  position:relative;
+  isolation:isolate;
+  background-color:var(--surface-1);
+  border:1px solid var(--line-0);
+  border-radius:calc(var(--radius-card) + 4px);
+  box-shadow:var(--elev-panel);
+}
+
+/* ---------------------------------------------------------------------------
+   卡片 · 托盘。比面板亮一档，顶边有一线高光，靠投影离地
+   ------------------------------------------------------------------------- */
+.ds-card{
+  background:var(--surface-2);
+  border:1px solid var(--line-1);
+  border-top-color:var(--lip);
+  border-radius:var(--radius-card);
+  box-shadow:var(--elev-card);
+}
+
+/* ---------------------------------------------------------------------------
+   浮起片 · 最亮的一层，明确"浮在托盘上"。
+   --strong 是唯一要突出的那一片（当前项 / 主对象）。
+   ------------------------------------------------------------------------- */
+.ds-tile{
+  padding:7px 8px 6px;
+  background:var(--surface-3);
+  border:1px solid var(--line-tile);
+  border-top-color:var(--lip);
+  border-radius:calc(var(--radius-well) + 1px);
+  box-shadow:var(--elev-tile);
+}
+.ds-tile--strong{
+  background:var(--surface-3-strong);
+  box-shadow:var(--elev-tile-strong);
+}
+
+/* 片内三行结构：标题行 / 元信息行 / 动作 */
+.ds-tile__row{display:flex;align-items:center;gap:6px;min-width:0}
+.ds-tile__label{display:flex;align-items:baseline;gap:2px;min-width:0}
+.ds-tile__kind{
+  flex:none;font-size:13px;color:var(--text-2);
+  letter-spacing:.02em;transform:translateY(-1px);
+}
+.ds-tile__title{
+  font-size:18.75px;font-weight:700;color:var(--text-1-strong);
+  letter-spacing:-.01em;line-height:1.25;text-shadow:var(--emboss);
+  white-space:normal;word-break:break-word;min-width:0;
+}
+.ds-tile__actions{margin-left:auto;display:flex;align-items:center;gap:1px;flex:none}
+.ds-tile__meta{
+  display:flex;align-items:center;gap:6px;margin-top:4px;min-height:16px;
+  font-size:10.5px;color:var(--text-2);letter-spacing:.01em;
+}
+.ds-tile__meta-end{margin-left:auto;display:flex;align-items:center;gap:6px;flex:none}
+
+/* 元信息里的技术性字段（ID / 版本 / 路径）：等宽 + 刻痕色，不抢正文 */
+.ds-mono{
+  font-family:var(--font-mono);font-size:9.5px;color:var(--text-engrave);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;
+}
+.ds-time{
+  flex:none;white-space:nowrap;color:var(--text-2);
+  font-variant-numeric:tabular-nums;
+}
+
+/* ---------------------------------------------------------------------------
+   图标按钮 · 无底、无框，只 hover 时给一块凹槽
+   ------------------------------------------------------------------------- */
+.ds-icon-btn{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:20px;padding:0;border:0;border-radius:4px;
+  background:none;color:var(--icon);opacity:.9;cursor:pointer;
+  transition:opacity var(--dur-fast),color var(--dur-fast),background var(--dur-fast);
+}
+.ds-icon-btn:hover,
+.ds-icon-btn:focus-visible{
+  opacity:1;color:var(--text-1);background:var(--surface-sunken-hover);outline:none;
+}
+
+/* ---------------------------------------------------------------------------
+   状态徽章 · 小、方、带一个色点。靠描边和文字色区分状态，不靠填充
+   ------------------------------------------------------------------------- */
+.ds-badge{
+  display:inline-flex;align-items:center;gap:4px;flex:none;
+  font-size:9.5px;line-height:1.55;letter-spacing:.02em;
+  padding:0 4px;border:1px solid var(--line-1);border-radius:3px;
+  background:transparent;color:var(--text-2);
+  white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.ds-badge::before{
+  content:"";flex:none;width:4px;height:4px;border-radius:50%;background:currentColor;
+}
+.ds-badge--on{color:var(--state-on);border-color:var(--accent-line)}
+.ds-badge--idle{color:var(--state-idle);border-color:var(--line-0)}
+.ds-badge--paused{color:var(--state-paused);border-color:var(--state-paused-line)}
+.ds-badge--archived{color:var(--state-archived);border-style:dashed;border-color:var(--line-1)}
+/* 空位：虚线描边 + 空心点，一眼看出"这里本该有东西但没有" */
+.ds-badge--empty{
+  color:var(--text-3);border-style:dashed;border-color:var(--line-dash);
+}
+.ds-badge--empty::before{
+  background:transparent;border:1px dashed currentColor;width:3px;height:3px;
+}
+
+/* ---------------------------------------------------------------------------
+   状态点 · 比徽章更轻，只占 8px，给密集列表用
+   ------------------------------------------------------------------------- */
+.ds-dot{flex:none;align-self:center;width:8px;height:8px;border-radius:50%}
+.ds-dot--on{background:var(--state-on)}
+.ds-dot--idle{background:transparent;border:1.5px solid var(--state-idle)}
+.ds-dot--paused{background:transparent;border:1.5px solid var(--state-paused)}
+.ds-dot--archived{background:var(--state-archived)}
+.ds-dot--empty{background:transparent;border:1px dashed var(--line-dash)}
+
+/* ---------------------------------------------------------------------------
+   按钮
+   ------------------------------------------------------------------------- */
+.ds-btn{
+  font:inherit;font-size:11px;line-height:1;color:var(--text-2);
+  background:var(--surface-2);border:1px solid var(--line-1);
+  border-radius:var(--radius-well);padding:5px 9px;cursor:pointer;
+  box-shadow:var(--elev-btn);
+  transition:color var(--dur-fast),border-color var(--dur-fast),box-shadow var(--dur-fast);
+}
+.ds-btn:hover,.ds-btn:focus-visible{
+  color:var(--text-1);border-color:var(--line-3);
+  box-shadow:var(--elev-btn-hover);outline:none;
+}
+.ds-btn[disabled]{color:var(--text-3);box-shadow:none;cursor:not-allowed}
+.ds-btn--primary{color:var(--text-1-strong);border-color:var(--accent-line)}
+
+/* 幽灵按钮：没有实体，只有文字，hover 才显形 */
+.ds-btn--ghost{
+  background:none;border-color:transparent;box-shadow:none;color:var(--text-2);
+}
+.ds-btn--ghost:hover{
+  color:var(--text-1);background:var(--surface-sunken-hover);
+  border-color:transparent;box-shadow:none;
+}
+
+/* ---------------------------------------------------------------------------
+   分段控件 · 一组互斥选项，选中的那块"抬起来"
+   ------------------------------------------------------------------------- */
+.ds-seg{display:inline-flex;gap:2px;background:var(--surface-sunken);border-radius:5px;padding:2px}
+.ds-seg > button{
+  font:inherit;font-size:10.5px;line-height:1;letter-spacing:.04em;
+  color:var(--text-3);background:none;border:0;padding:4px 7px;border-radius:3px;
+  cursor:pointer;transition:color var(--dur-fast),background var(--dur-fast);
+}
+.ds-seg > button:hover{color:var(--text-1)}
+.ds-seg > button[aria-pressed="true"]{
+  background:var(--surface-2);color:var(--text-1);
+  box-shadow:inset 0 0 0 1px var(--line-3);
+}
+
+/* ---------------------------------------------------------------------------
+   输入框 · 内凹，焦点只加一圈描边，不加光晕（光晕在灰阶系统里很脏）
+   ------------------------------------------------------------------------- */
+.ds-input{
+  font:inherit;font-size:11.5px;color:var(--text-1);
+  background:var(--surface-sunken);
+  border:1px solid var(--line-1);border-radius:var(--radius-well);
+  padding:5px 8px;width:100%;
+  transition:border-color var(--dur-fast),background var(--dur-fast);
+}
+.ds-input::placeholder{color:var(--text-3)}
+.ds-input:hover{background:var(--surface-sunken-hover)}
+.ds-input:focus{
+  outline:none;border-color:var(--line-3);background:var(--surface-sunken-strong);
+}
+
+/* ---------------------------------------------------------------------------
+   定义列表 · 详情栏的骨架。左侧等宽小字当键，右侧正文当值
+   ------------------------------------------------------------------------- */
+.ds-dl{display:flex;flex-direction:column}
+.ds-dl__row{
+  display:flex;align-items:baseline;gap:8px;
+  padding:5px 9px;border-top:1px solid var(--line-0);
+}
+.ds-dl__row:first-child{border-top:0}
+.ds-dl__row--center{align-items:center}
+.ds-dl__key{
+  flex:none;width:78px;font-family:var(--font-mono);font-size:9.5px;
+  color:var(--text-3);letter-spacing:.02em;
+}
+.ds-dl__val{flex:1 1 auto;min-width:0;font-size:11.5px;color:var(--text-1);word-break:break-word}
+
+/* ---------------------------------------------------------------------------
+   杂项
+   ------------------------------------------------------------------------- */
+.ds-label{
+  font-size:9.5px;letter-spacing:.06em;color:var(--text-3);
+}
+.ds-note{
+  font-size:10.5px;color:var(--text-2);line-height:1.55;
+}
+.ds-divider{border:0;border-top:1px solid var(--line-0);margin:0}
+.ds-title{
+  font-size:14px;font-weight:700;color:var(--text-1-strong);
+  letter-spacing:.02em;text-shadow:var(--emboss);
+}
+.ds-sub{font-size:11px;letter-spacing:.06em;color:var(--text-2)}
+
+/* 凹槽容器的通用壳（列表 / 表格外框） */
+.ds-well{
+  background:var(--surface-sunken);
+  border:1px solid var(--line-1);
+  border-radius:var(--radius-well);
+}

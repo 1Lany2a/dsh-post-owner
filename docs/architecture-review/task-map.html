@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>岗位体系架构 · 任务地图</title>
+<!-- 视觉资产来源：D:\dsh\Generated\2026-11-17\zichan（tokens.css / components.css，MIT）；本地副本在 assets/ 下，纯本地、无外链、无构建步骤。 -->
+<script>
+(function () {
+  var root = document.documentElement, t = null;
+  try { t = localStorage.getItem('ds-theme'); } catch (e) { t = null; }
+  if (t !== 'light' && t !== 'dark') {
+    var dark = true;
+    try { dark = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) {}
+    t = dark ? 'dark' : 'light';
+  }
+  root.setAttribute('data-theme', t);
+})();
+</script>
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<style>
+/* 页级适配（任务地图）：只有布局与路线图规则；色值、圆角、投影全部来自 assets/ */
+html, body { height: auto; }
+body { font-size: 14px; }
+.wrap { width: min(1180px, 100% - 40px); margin-inline: auto; }
+a { color: var(--text-1); text-decoration: underline; text-decoration-color: var(--line-dash); text-underline-offset: 3px; }
+a:hover { color: var(--text-1-strong); text-decoration-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ds-btn:focus-visible, .ds-icon-btn:focus-visible, .ds-seg > button:focus-visible, .ds-input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); background: var(--surface-sunken); border: 1px solid var(--line-0); border-radius: 3px; padding: 0 3px; overflow-wrap: anywhere; word-break: break-word; }
+p, li, dd, .v, .n { overflow-wrap: anywhere; }
+
+/* 顶栏：品牌 + 互跳 + 主题切换（右上角） */
+.topbar { position: sticky; top: 0; z-index: var(--z-bar); background: var(--surface-0); border-bottom: 1px solid var(--line-0); }
+.topbar__in { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; width: min(1180px, 100% - 40px); margin-inline: auto; }
+.brand { font-weight: 700; font-size: 12px; letter-spacing: .02em; color: var(--text-1-strong); text-shadow: var(--emboss); }
+.brand small { display: block; font-family: var(--font-mono); font-size: 9px; font-weight: 400; letter-spacing: .1em; color: var(--text-3); text-shadow: none; margin-top: 1px; }
+.sp { flex: 1 1 auto; }
+.topbar__in a.ds-btn { text-decoration: none; }
+
+/* 首屏：标题 + 四格要点（当前阶段 / 签收状态 / 阻断项 / 下一步） */
+.hero { margin: 16px 0 10px; padding: 18px 20px; }
+.hero .eyebrow { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .14em; color: var(--text-3); text-transform: uppercase; }
+.hero h1 { margin: 7px 0 6px; font-size: 25px; line-height: 1.28; letter-spacing: -.01em; color: var(--text-1-strong); text-shadow: var(--emboss); }
+.hero .muted { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); max-width: 82ch; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-0); }
+.stat { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 9px 10px; }
+.stat .k { display: flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 9px; letter-spacing: .1em; color: var(--text-3); }
+.stat .v { font-size: 12.5px; font-weight: 700; line-height: 1.4; color: var(--text-1-strong); }
+.stat .n { font-size: 11px; line-height: 1.5; color: var(--text-2); }
+
+/* 焦点块 */
+.focus { margin: 0 0 10px; padding: 15px 18px; border-left: 2px solid var(--accent-line); }
+.focus h3 { margin: 0 0 7px; font-size: 14px; line-height: 1.45; color: var(--text-1-strong); text-shadow: var(--emboss); }
+.focus p { margin: 6px 0; font-size: 12.5px; line-height: 1.7; color: var(--text-1); }
+.focus a { font-size: 12px; }
+
+/* 区块 */
+.sect { margin: 0 0 10px; padding: 15px 18px; }
+.sect > h2 { margin: 0 0 5px; font-size: 14px; font-weight: 700; letter-spacing: .02em; color: var(--text-1-strong); text-shadow: var(--emboss); }
+.legend { margin: 0 0 11px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+
+/* 阶段路线 */
+.phase-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.phase { padding: 10px 11px; min-width: 0; }
+.phase .step { display: block; font-family: var(--font-mono); font-size: 9px; letter-spacing: .08em; color: var(--text-3); margin-bottom: 5px; }
+.phase .state { display: flex; width: max-content; max-width: 100%; margin: 0 0 6px; }
+.phase h3 { margin: 0 0 5px; font-size: 12.5px; line-height: 1.4; color: var(--text-1-strong); }
+.phase p { margin: 0 0 3px; font-size: 11px; line-height: 1.55; color: var(--text-2); }
+.phase.current { border-left: 2px solid var(--accent-line); }
+
+/* 取证三联 */
+.next { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.next article { min-width: 0; padding: 10px 11px; background: var(--surface-sunken); border: 1px solid var(--line-1); border-radius: var(--radius-well); }
+.next h3 { margin: 0 0 4px; font-size: 12px; color: var(--text-1-strong); }
+.next p { margin: 0; font-size: 11px; line-height: 1.55; color: var(--text-2); }
+
+/* 任务单 / 详情 */
+.tasks { display: grid; gap: 6px; }
+.task { overflow: hidden; }
+.task summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 38px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.task summary::-webkit-details-marker { display: none; }
+.task summary::before { content: "▸"; flex: none; font-size: 9px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+.task[open] summary::before { transform: rotate(90deg); }
+.task summary strong { font-size: 12.5px; font-weight: 600; color: var(--text-1-strong); }
+.task summary .tag { margin-left: auto; }
+.inside { padding: 0 12px 11px; border-top: 1px solid var(--line-0); }
+.inside dl { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 5px 14px; margin: 8px 0 0; }
+.inside dt { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .02em; color: var(--text-3); padding-top: 2px; }
+.inside dd { margin: 0; font-size: 12px; line-height: 1.65; color: var(--text-1); }
+.inside p { margin: 5px 0; font-size: 11.5px; line-height: 1.6; color: var(--text-2); }
+.inside ul { margin: 8px 0 4px; padding-left: 16px; }
+.inside li { font-size: 11.5px; line-height: 1.6; color: var(--text-2); margin: 2px 0; }
+.inside p.note { color: var(--text-3); border-top: 1px solid var(--line-0); padding-top: 6px; }
+
+/* 页脚 */
+footer { padding: 8px 0 40px; font-size: 11px; color: var(--text-3); }
+footer p { margin: 3px 0; }
+footer a { color: var(--text-2); }
+footer .attr { margin-top: 8px; font-size: 10.5px; }
+
+@media (max-width: 980px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .phase-list, .next { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .wrap, .topbar__in { width: calc(100% - 24px); }
+  .hero { padding: 14px; margin-top: 10px; }
+  .hero h1 { font-size: 21px; }
+  .stats, .phase-list, .next { grid-template-columns: minmax(0, 1fr); }
+  .sect, .focus { padding: 12px; }
+  .task summary { padding: 8px 10px; }
+  .task summary .tag { margin-left: 0; }
+  .inside { padding: 0 10px 10px; }
+  .inside dl { grid-template-columns: minmax(0, 1fr); gap: 1px 0; }
+  .inside dt { padding-top: 6px; }
+}
+@media print {
+  html[data-theme="dark"] {
+    color-scheme: light;
+    --surface-0: #fff; --surface-1: #fff; --surface-2: #fff; --surface-3: #fff; --surface-3-strong: #fff;
+    --surface-sunken: #f5f5f6; --surface-sunken-hover: #efeff0; --surface-sunken-strong: #f7f7f8;
+    --text-1: #141414; --text-1-strong: #000; --text-2: #333; --text-3: #555; --text-engrave: #444;
+    --line-0: #e4e4e4; --line-1: #ccc; --line-2: #ddd; --line-3: #bbb; --line-tile: #ccc; --line-dash: #999;
+    --accent: #111; --accent-line: #888; --state-on: #111; --state-idle: #555;
+    --state-paused: #555; --state-archived: #555;
+    --elev-card: none; --elev-tile: none; --elev-tile-strong: none; --elev-panel: none;
+    --elev-btn: none; --elev-btn-hover: none;
+    --lip: transparent; --sheen: transparent; --emboss: none;
+  }
+  a { color: #101010; text-decoration: underline; }
+  .topbar, nav { position: static; }
+  .theme-toggle { display: none; }
+  .task, .phase, .next article, .stat, .node, tr, .history-flow { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar__in">
+    <span class="brand">岗位体系架构 · 任务地图<small>ARCHITECTURE REVIEW · V35</small></span>
+    <span class="sp"></span>
+    <a class="ds-btn" href="implementation-architecture.html">实现架构图 →</a>
+    <a class="ds-btn" href="architecture-diagram.html">设计架构图</a>
+    <a class="ds-btn" href="README.md">文档索引</a>
+    <button class="ds-btn theme-toggle" type="button" aria-pressed="false" aria-label="深色主题" title="切换主题（深色 / 浅色）">深色</button>
+  </div>
+</div>
+
+<main class="wrap">
+
+<header class="hero ds-panel"><div class="eyebrow">ARCHITECTURE REVIEW · 发布候选复核 · V35</div><h1>岗位体系架构任务地图</h1><p class="muted">架构师负责设计与验收 · DSH 负责隔离实现与取证 · 用户决定重大业务取舍</p>
+<div class="stats" aria-label="任务地图要点">
+  <div class="stat ds-tile">
+    <span class="k"><i class="ds-dot ds-dot--on"></i>当前阶段</span>
+    <span class="v">06 → 前端与发布</span>
+    <span class="n">隔离联验及后端计划内补测完成</span>
+  </div>
+  <div class="stat ds-tile">
+    <span class="k"><i class="ds-dot ds-dot--on"></i>签收状态</span>
+    <span class="v">隔离整包已签收</span>
+    <span class="n">V34 联合候选 5BA9DB0C… · V35 运行等同</span>
+  </div>
+  <div class="stat ds-tile">
+    <span class="k"><i class="ds-dot ds-dot--on"></i>本轮补验</span>
+    <span class="v">新包隔离实装通过</span>
+    <span class="n">59 套件 · 2682 项回归通过</span>
+  </div>
+  <div class="stat ds-tile">
+    <span class="k"><i class="ds-dot ds-dot--idle"></i>下一步</span>
+    <span class="v"><a href="#codex-integration">Codex 接入补验</a></span>
+    <span class="n">旧前端已盘点，改造待排期</span>
+  </div>
+</div>
+</header>
+
+<section class="focus ds-card" aria-label="当前阶段"><h3>Codex 隔离原型已复核 · 正式接入待补验</h3><p>端口 <code>9915</code> 的原型验证了 Codex 建岗、按岗派活和 DSH 回报。下一轮补齐原任务条目签收、受控身份绑定和接入进程恢复取证。</p><p>V35 候选 <code>91277167…</code> 的运行内容与 V34 隔离签收基线一致，隔离回退基线为 <code>20DC44D8…</code>。生产切换、精确生产回退、外置工作台和正式发布另验。</p><a href="#codex-integration">Codex 接入验收 →</a> · <a href="implementation-architecture.html">查看实现架构 →</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#v35-发布候选复核">V35 复核 →</a> · <a href="../../../../dsh/Generated/2026-11-18/fe/RELEASE-ACCEPTANCE-1.0.0.md">DSH 发布验收报告 →</a></section>
+
+<section class="sect ds-card">
+<h2>整体路线</h2>
+<p class="legend">顺序为推荐推进路线；B0 与 B7 贯穿设计过程。设计完成、实现完成、验收通过分别记录。</p>
+<div class="phase-list" aria-label="阶段路线">
+<article class="phase ds-tile"><span class="step">01 → 事实还原</span><span class="state ds-badge">现状与目标部署已核实</span><h3>还原真实架构</h3><p>已有账本、上下文和隔离宿主证据。生产加载组合由 B7 报告核实。</p><p>升级后行为进入实施验收。</p></article>
+<article class="phase ds-tile"><span class="step">02 → 上下文与自主性</span><span class="state ds-badge">设计完成</span><h3>收敛上下文与自主性</h3><p>材料归属、装配契约、交接约定和验收标准已明确。</p><p>产出：B1 设计文档。</p></article>
+<article class="phase ds-tile"><span class="step">03 → 后端整体设计</span><span class="state ds-badge">第一版设计完成</span><h3>补齐岗位体系的业务规则</h3><p>B1—B6 的设计已收敛。B7 已核实隔离宿主、生产组合及旧项目样本。</p></article>
+<article class="phase ds-tile"><span class="step">04 → 首批实施</span><span class="state ds-badge">B2 已验收</span><h3>建立任职与退出基线</h3><p>现任、权限、版本和重放以同一账本为准。后续以已验收工作树为起点。</p></article>
+<article class="phase ds-tile"><span class="step">05 → DSH 长程实施</span><span class="state ds-badge">隔离后端与候选已签收</span><h3>后端验收完成</h3><p>任务接续、失败路径、宿主投递、公开面和隔离回退已有证据。</p></article>
+<article class="phase current ds-tile ds-tile--strong" aria-current="step"><span class="step">06 → 前端与发布</span><span class="state ds-badge ds-badge--on">隔离整包已签收</span><h3>锁定 1.0.0 联合候选</h3><p>岗位台隔离联验和后端计划内补测完成。旧前端盘点可启动，正式发布及生产切换另验。</p></article>
+</div>
+</section>
+
+<section class="sect ds-card">
+<h2>后端签收前的最后一组取证</h2>
+<div class="next"><article><h3>旧摘要保留</h3><p>p8 同一摘要消息跨重启进入回合，现任核对任职、读原条目、完成待办并回填。</p></article><article><h3>摘要缺失</h3><p>p11 存档无摘要消息。现任从岗位文件读出待办和核验码，核任职后写出结果。</p></article><article><h3>阻塞答复</h3><p>p9 在同一回合收到样例获准的事实后，沿条目规则只写出 B 的产物。</p></article></div>
+</section>
+
+<section class="sect ds-card">
+<h2>后端任务单 · B0—B7</h2>
+<p class="legend">2026-11-17 签收。适用范围与非阻断限制见签收记录。</p>
+<div class="tasks">
+<details class="task ds-card" id="B0"><summary class="task__head"><strong>B0 · 现状与事实来源</strong><span class="tag ds-badge ds-badge--on">隔离边界说明通过</span></summary><div class="inside"><dl><dt>基线</dt><dd>仓库 <code>57b694a</code>，宿主留档版本 <code>0.2.2-rc.3</code>。补办终包在隔离 <code>isofinal</code> profile 加载，复验端口 9904。</dd><dt>误写</dt><dd>报告列出本机活账本三处受影响文件、触发测试与恢复结果。已核对备份存在。恢复后活账本以 DSH 留档为依据。</dd></dl></div></details>
+<details class="task ds-card" id="B1" open><summary class="task__head"><strong>B1 · 上下文装配与岗位自主性</strong><span class="tag ds-badge ds-badge--on">正文读取与首次建档通过</span></summary><div class="inside"><dl><dt>已验</dt><dd><code>/context</code> 与 <code>board({postId})</code> 共用读取逻辑。补办中前任按读取入口给出的路径建档，继任读到同一条目。</dd><dt>文档</dt><dd><a href="B1-context-assembly.md">B1 上下文设计</a></dd></dl></div></details>
+<details class="task ds-card" id="B2" open><summary class="task__head"><strong>B2 · 任职、退出与权限</strong><span class="tag ds-badge ds-badge--on">首批保留签收 · 本轮回归通过</span></summary><div class="inside"><dl><dt>已验</dt><dd><code>/status</code>、任职、<code>/exit</code>、本机恢复既有空缺体系主岗。空账本建制、旧或非法版本、同请求重放、无权拒绝均复跑通过。</dd><dt>边界</dt><dd>在任体系主岗直接换人无执行入口。冻结前端仍有旧命令依赖，随前端阶段处理。</dd><dt>证据</dt><dd><a href="B2-incumbency-and-exit.md">B2 设计依据</a> · <a href="../../../../dsh/Generated/2026-11-15/b1-incumbency-exit-impl/FIRST-BATCH-CLOSEOUT.md">首批收尾报告</a> · <a href="../../plugins/dsh-domain-bridge/test/cli-recover.test.mjs">CLI 回归用例</a></dd></dl></div></details>
+<details class="task ds-card" id="B3" open><summary class="task__head"><strong>B3 · 任务分派与自主执行</strong><span class="tag ds-badge ds-badge--on">真实任务主线通过</span></summary><div class="inside"><dl><dt>已验</dt><dd>项目主岗真实分派，前任正确建档并留下待办，继任实跑三行 <code>OK</code>、退出码 0。分派方独立复跑后签字，继任写回原条目。</dd><dt>文档</dt><dd><a href="B3-task-delivery-and-execution.md">B3 任务流程</a> · <a href="DSH-BACKEND-SUPPLEMENT-REVIEW.md#已复核的任务链路">会话与任务证据</a></dd></dl></div></details>
+<details class="task ds-card" id="B4" open><summary class="task__head"><strong>B4 · 交接、恢复与在途工作</strong><span class="tag ds-badge ds-badge--on">新建换任、实际停写及继任接续通过</span></summary><div class="inside"><dl><dt>已验</dt><dd>已有会话接任与默认、显式 <code>stateDir</code> 下的新建换任。拒绝、重放和复用有程序回归。慢写对照成功，实验组作业中止，继任核对文件未出现后完成并回填。</dd><dt>边界</dt><dd>停写证据覆盖宿主管理的这次慢写命令。</dd><dt>文档</dt><dd><a href="B4-handoff-and-recovery.md">B4 交接设计</a></dd></dl></div></details>
+<details class="task ds-card" id="B5" open><summary class="task__head"><strong>B5 · 会话运行、上下文交付与投递</strong><span class="tag ds-badge ds-badge--on">摘要对照、当轮解阻及失败回执通过</span></summary><div class="inside"><dl><dt>已验</dt><dd>未读摘要跨重启保留与摘要缺失两档均可从岗位文件恢复。<code>auto + correct</code> 的事实答复进入当前回合，模型按原规则选动作。按岗空缺回 <code>post-vacant</code>，离线唤醒接线不足回 <code>no-wake-wiring</code>。</dd><dt>边界</dt><dd>摘要保留覆盖重启前未读入队。子目录 shell 写许可及宿主 <code>resume</code> 执行抛错仍按已知限制记录。</dd><dt>文档</dt><dd><a href="B5-session-runtime-and-delivery.md">B5 投递设计</a> · <a href="DSH-BACKEND-SUPPLEMENT-REVIEW.md#v28-第二批签收">最终证据</a></dd></dl></div></details>
+<details class="task ds-card" id="B6" open><summary class="task__head"><strong>B6 · 项目与材料归属</strong><span class="tag ds-badge ds-badge--on">两处候选、登记回执和补缺通过</span></summary><div class="inside"><dl><dt>已验</dt><dd>根指针与子目录正文均列出，登记回显账本实存的子目录位置，材料摘要一致。补缺只新增 <code>.gitignore</code>。</dd><dt>文档</dt><dd><a href="B6-project-and-material-ownership.md">B6 定稿与最小模板</a></dd></dl></div></details>
+<details class="task ds-card" id="B7" open><summary class="task__head"><strong>B7 · 清理公开面、打包与综合验收</strong><span class="tag ds-badge ds-badge--on">隔离终包及开源 1.0.0 候选已签收</span></summary><div class="inside"><dl><dt>已验</dt><dd>终包 <code>20DC44D8…</code> 54 文件与 <code>isofinal</code> 一致，9 命令、12 工具、旧向导及菜单撤出。回退 rev 2 → 5 → 2，恢复 4 个状态文件和 9 个材料文件，保留升级后 18 条活动。</dd><dt>后续</dt><dd>岗位台与后端的隔离联验已完成。生产切换、精确生产回退和正式发布单独验收。</dd><dt>文档</dt><dd><a href="DSH-BACKEND-SUPPLEMENT-REVIEW.md#分项判定">终包复验依据</a> · <a href="EXECUTION-CHECKLIST.md">历史实施清单与生产兼容基线</a></dd></dl></div></details>
+</div>
+</section>
+
+<section class="sect ds-card">
+<h2>隔离前端</h2>
+<details class="task ds-card" id="frontend" open><summary class="task__head"><strong>岗位台 · 新契约的桌面入口</strong><span class="tag ds-badge ds-badge--on">与后端联合签收</span></summary><div class="inside"><dl><dt>已验</dt><dd>页面读写授权、原任务验收展示和三类失败回执通过。真实浏览器保存、版本冲突保留草稿及确认后同号重试通过，下一次独立换任使用新号。授权自然到期后概况可用，重新取票恢复详情。</dd><dt>桌面导航</dt><dd>隔离侧栏「岗位」打开岗位台。用户已确认保留旧体系总览，具体入口和两页之间的跳转随<a href="#legacy-overview">旧前端部分重构</a>设计。</dd><dt>文档</dt><dd><a href="implementation-architecture.html#desk">岗位台读写实现图</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核">V34 补测复核</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#桌面导航现状">桌面导航现状</a></dd></dl></div></details>
+<details class="task ds-card" id="legacy-overview" open>
+<summary class="task__head"><strong>体系总览 · 旧前端部分重构</strong><span class="tag ds-badge">盘点完成 · 改造待排期</span></summary>
+<div class="inside"><dl>
+<dt>基线</dt><dd>旧菜单和总览以 <code>57b694a</code> 的前端文件为取版依据。保留菜单分组、搜索和键盘操作，换任表单复用 1.0 命令。右侧栏自定义标签仍需实际桌面验证。 <a href="../../../../dsh/Generated/2026-11-18/frontend-demo/SURVEY-旧前端最小改动适配1.0-2026-11-19.md">最小改动调查</a></dd>
+<dt>保留内容</dt><dd>保留跨项目总览和快捷操作的价值。盘点查看职责、目标和任务，以及认领、换任、退出等操作，按入口核对原先以谁的权限执行。</dd>
+<dt>重构方向</dt><dd>区分「对体系」的人工直办和「对会话」的宿主会话命令。两者可共用表单和回执，页面明示执行身份与目标岗位。同一岗位状态以同一账本为准。人工直办逐项确认可信主体、授权范围及对应的 1.0 契约。</dd>
+<dt>验收重点</dt><dd>以实际部署页面和后端组合做对照，逐项验证入口、执行主体、目标、权限、账本变化和回执。验证同一受控操作的版本冲突与重试，核对拒绝时无正文泄露、无账本变动。</dd>
+<dt>历史依据</dt><dd><a href="../../../../dsh/Generated/2026-11-13/frontend-audit/FRONTEND-DEFECTS.md">旧前端调查</a> · <a href="../../../../dsh/Generated/2026-11-12/panel-unify/PLAN.md">面板统一计划</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#旧前端的快捷操作">执行主体对照</a></dd>
+</dl></div>
+</details>
+</section>
+
+<section class="sect ds-card" id="codex-integration">
+<h2>Codex × DSH 协作</h2>
+<details class="task ds-card" open>
+<summary class="task__head"><strong>Codex 担任体系主 · 接入验收</strong><span class="tag ds-badge">隔离原型通过 · 正式接入待验</span></summary>
+<div class="inside"><dl>
+<dt>通过</dt><dd>独立实例 <code>9915</code> 上的真实 Codex 会话以 <code>cli-claim</code> 任职建岗。DSH 认领、接单、交付并回报到同一 Codex 会话。换任后的新投递到达继任，旧任退出请求被拒，相同操作号重试只产生一条派活记录。</dd>
+<dt>未通过</dt><dd>原任务条目缺验收结论。账本记录的是 <code>p2</code> 空岗终结及其墓碑备注。</dd>
+<dt>待验</dt><dd>接入进程持有的可信身份绑定、隔离实例路径硬限制、持续投递及重启恢复。准备统一工作区的只读迁移清单，正式体系主接任和回退须在副本演练。</dd>
+<dt>证据</dt><dd><a href="../../../../dsh/Generated/2026-11-19-codex-integration/REPORT-Codex接入-2026-11-19.md">DSH 隔离接入报告</a> · <a href="../../../../dsh/Generated/2026-11-19-codex-integration/evidence/02-ledger-2026-11-19.jsonl">任职与终结账本</a> · <a href="../../../../dsh/Generated/2026-11-19-codex-integration/evidence/11-deliverable-p2.md">原交付记录</a> · <a href="B3-task-delivery-and-execution.md">任务验收规则</a></dd>
+</dl></div>
+</details>
+</section>
+
+<section class="sect ds-card" id="future">
+<h2>未来扩展 · 待办</h2>
+<ul><li>渐进式上下文装配，沿用按岗授权和带版本的材料引用。</li><li>任务与信息双重路由，分别表达任务承诺、信息送达及其回执。</li><li>岗位间会议，记录参与岗位、决议和后续任务。</li><li>岗位 skill 装配，区分岗位材料读取和宿主能力授权。</li></ul>
+<p>这四项留待 1.0.0 之后评估。当前保持岗位账本、材料访问、任务回执与宿主适配的边界。</p>
+</section>
+
+<section class="sect ds-card">
+<h2>文档保存与更新</h2>
+<p>正式设计材料保存在当前项目 <code>docs/architecture-review/</code>。每项定稿后保留固定文件，标记“设计完成”、依据与验收标准；实现状态另行记录。</p>
+<p><a href="architecture-diagram.html">架构图</a> · <a href="DESIGN-PRINCIPLES.md">设计原则</a> · <a href="README.md">打开文档索引与维护规则</a> · <a href="B3-task-delivery-and-execution.md">B3 任务流程</a> · <a href="B4-handoff-and-recovery.md">B4 交接流程</a></p>
+</section>
+
+<details class="task ds-card"><summary class="task__head">证据与本次变更记录</summary><div class="inside"><ul><li><a href="../../../../dsh/Generated/2026-11-15/b5-live/B5-LIVE.md">DSH B5 离线唤醒与未读注入实跑</a></li><li><a href="../../../../dsh/Generated/2026-11-15/b5-live/B5-BACKLOG.md">DSH B5 普通消息积压对照</a></li><li><a href="../../../../dsh/Generated/2026-11-14/b4-live/B4-LIVE.md">DSH B4 隔离宿主实跑 · 2026-11-14</a></li><li><a href="../../../../dsh/Generated/2026-11-14/context-assembly/B2-RECOVERY-ENTRY.md">DSH B2 人工恢复入口核实</a></li><li><a href="../../../../dsh/Generated/2026-11-14/context-assembly/B2-POINTS.md">DSH B2 定点核实 · 2026-11-14</a></li><li><a href="../../../../dsh/Generated/2026-11-14/context-assembly/B1-POINTS.md">DSH B1 定点补充 · 2026-11-14</a></li><li><a href="../../../../dsh/Generated/2026-11-14/context-assembly/CONTEXT-ASSEMBLY.md">DSH 上下文调查 · 2026-11-14</a></li><li><a href="../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md">岗位链路调查 · 2026-11-13</a></li><li><a href="../../../../dsh/Generated/2026-11-13/system-abstraction/SYSTEM-ABSTRACTION.md">体系文档</a></li></ul><p>2026-11-15 · V20：根据 B6 核实及用户确认，定稿已有项目纳管流程、最小模板和分工，下一项为 B7。</p><p>2026-11-15 · V19：确认 B6 的岗位、材料和工作区分工，调整默认骨架边界，收窄 DSH 核实范围。</p><p>2026-11-15 · V18：收尾 B5，整理隔离实跑与待验场景，启动 B6 项目与材料归属设计。</p><p>2026-11-15 · V17：新增整体与分块架构图，单列 B5 核实清单。</p><p>2026-11-14 · V16：纳入 B4 隔离宿主实跑，完成 B4 设计并启动 B5。新建换任、长工具停写及宿主投递仍按各任务验收。</p><p>2026-11-14 · V15：记录 B4 三种接续流程、断点来源和继续条件。待 DSH 核实两项真实宿主事实。</p><p>2026-11-14 · V14：收尾 B2 本机协作口径。B3 第一版设计完成，补任务流程、记录与验收规则，下一项为 B4。</p><p>2026-11-14 · V13：用户确认第一版接受本机协作边界。B2 设计完成，B3 进入当前阶段。</p><p>2026-11-14 · V12：记录人工恢复入口调查结论，区分接口授权、模型协作和账本隔离。第一版保护范围待取舍。</p><p>2026-11-14 · V11：B2 仅待一个人工恢复候选入口。B3 已开始并行设计并记录协作规则草案。</p><p>2026-11-14 · V10：审阅 B2 定点报告，明确退出迁移顺序。可信人工恢复仍待落实，B3 可并行设计。</p><p>2026-11-14 · V9：记录用户确认的主岗规则，补可信人工恢复、旧退出命令兼容和验收。宿主接线与迁移落点待核实。</p><p>2026-11-14 · V8：确认越权直接报错和退出语义。补四类主体权限表、主岗恢复及体系主会话定位建议。</p><p>2026-11-14 · V7：B2 补自然语言工具调用、人工直接提交和管理会话代办的授权建议。人工操作范围及主岗规则待裁定。</p><p>2026-11-14 · V6：B2 补发起者与目标、原语与操作编排、菜单语义及权限表草案。各层管理范围仍待裁定。</p><p>2026-11-14 · V5：B1 设计完成，保留早期开场的角色边界、断点定位与按需阅读。B2 开始设计。</p><p>2026-11-14 · V4：明确三层存储、前端读写契约，以及体系权限与宿主沙箱权限的区别。</p><p>2026-11-14 · V3：审阅 DSH 定点回复，收敛 D1 和 D3。普通文件写入保护级别留在 D2 裁定。</p><p>2026-11-14 · V2：新增设计原则、B1 内容维护表和三项 DSH 定点请求。B1 仍为草案，旧任写入保护未定。</p><p>2026-11-14 · V1：建立任务地图、文档索引和 B1 草案。待定方案未记作已确认，全部设计任务尚未关闭。</p><p class="note">证据文件保留原目录。链接依赖当前本机布局；外发本页不会自动携带调查材料。</p></div></details>
+
+<footer>
+<p>2026-11-18 · V34 记录后端收尾复核和实现架构。<a href="DSH-FRONTEND-DESK-REVIEW.md#v33-隔离整包签收">V33 隔离整包签收</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#v32-最终候选复验">V32 最终候选复验</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#v31-长程任务统一验收">V31 长程任务统一验收</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#v30-第二轮复验">V30 前端第二轮复验</a> · <a href="DSH-FRONTEND-DESK-REVIEW.md#v29-首轮复验">V29 前端首轮复验</a> · <a href="DSH-BACKEND-SUPPLEMENT-REVIEW.md#v28-第二批签收">V28 后端签收</a> · <a href="DSH-BACKEND-REVIEW.md">V24 首轮判定与补办清单</a></p>
+<p class="attr">视觉资产来自 <code>D:\dsh\Generated\2026-11-17\zichan</code>（tokens.css / components.css，MIT 许可）；本页只引用同级 <code>assets/</code> 下的本地副本，无外部链接、无构建步骤。</p>
+</footer>
+
+</main>
+<script>
+(function () {
+  var root = document.documentElement;
+  var btns = document.querySelectorAll('.theme-toggle');
+  function paint() {
+    var dark = root.getAttribute('data-theme') === 'dark';
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-pressed', dark ? 'true' : 'false');
+      btns[i].setAttribute('title', dark ? '当前：深色 · 切换到浅色' : '当前：浅色 · 切换到深色');
+    }
+  }
+  function toggle() {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('ds-theme', next); } catch (e) {}
+    paint();
+  }
+  for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', toggle); }
+  paint();
+
+  /* 打印：临时展开全部 details，打印结束还原；不改动用户手动展开的状态 */
+  var wasClosed = [];
+  window.addEventListener('beforeprint', function () {
+    wasClosed = [];
+    var ds = document.querySelectorAll('details');
+    for (var i = 0; i < ds.length; i++) {
+      if (!ds[i].open) { wasClosed.push(ds[i]); ds[i].open = true; }
+    }
+  });
+  window.addEventListener('afterprint', function () {
+    for (var i = 0; i < wasClosed.length; i++) { wasClosed[i].open = false; }
+    wasClosed = [];
+  });
+})();
+</script>
+</body>
+</html>

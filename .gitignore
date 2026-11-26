@@ -35,6 +35,9 @@ plugins/dsh-domain-bridge/space/space.data.js
 plugins/dsh-domain-bridge/space/space.json
 plugins/dsh-domain-bridge/space/state.json
 
+## 取证截图（隔离实例的操作过程留档，属一次性产物，不入库）
+plugins/dsh-domain-bridge/evidence/
+
 ## 操作系统噪音
 .DS_Store
 Thumbs.db

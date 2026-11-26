@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>岗位体系架构图</title>
+<!-- 视觉资产来源：D:\dsh\Generated\2026-11-17\zichan（tokens.css / components.css，MIT）；本地副本在 assets/ 下，纯本地、无外链、无构建步骤。 -->
+<script>
+(function () {
+  var root = document.documentElement, t = null;
+  try { t = localStorage.getItem('ds-theme'); } catch (e) { t = null; }
+  if (t !== 'light' && t !== 'dark') {
+    var dark = true;
+    try { dark = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) {}
+    t = dark ? 'dark' : 'light';
+  }
+  root.setAttribute('data-theme', t);
+})();
+</script>
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<style>
+/* 页级适配（架构图）：只有排布、连线与表格规则；色值、圆角、投影全部来自 assets/ */
+html { scroll-padding-top: 4.8rem; }
+html, body { height: auto; }
+body { font-size: 13.5px; }
+.wrap { width: min(1180px, 100% - 40px); margin-inline: auto; }
+a { color: var(--text-1); text-decoration: underline; text-decoration-color: var(--line-dash); text-underline-offset: 3px; }
+a:hover { color: var(--text-1-strong); text-decoration-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ds-btn:focus-visible, .ds-btn:focus, .ds-input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--font-mono); font-size: 11px; color: var(--text-2); background: var(--surface-sunken); border: 1px solid var(--line-0); border-radius: 3px; padding: 0 3px; overflow-wrap: anywhere; word-break: break-word; }
+p, li, dd, td, th { overflow-wrap: anywhere; }
+
+/* 头部 */
+.hero { background: var(--surface-1); border-bottom: 1px solid var(--line-0); padding: 26px 0 20px; }
+.hero__top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hero__top .meta { margin: 0; }
+.hero__top .back { margin-left: auto; text-decoration: none; }
+.hero .meta { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .1em; color: var(--text-3); margin: 0; }
+.hero h1 { margin: 8px 0 10px; font-size: 26px; line-height: 1.22; letter-spacing: -.01em; color: var(--text-1-strong); text-shadow: var(--emboss); }
+.hero p { max-width: 76ch; margin: 6px 0; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
+.hero p.meta { margin-top: 10px; }
+
+/* 目录（粘顶，右上角放主题开关） */
+nav { position: sticky; top: 0; z-index: var(--z-bar); background: var(--surface-0); border-bottom: 1px solid var(--line-0); }
+.nav__in { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; padding: 7px 0; }
+.nav__in a { white-space: nowrap; font-size: 11px; color: var(--text-2); text-decoration: none; padding: 3px 0; border-bottom: 1px solid transparent; }
+.nav__in a:hover { color: var(--text-1-strong); border-bottom-color: var(--accent-line); }
+.nav__in .sp { flex: 1 1 auto; }
+
+/* 区块 */
+main { padding: 14px 0 26px; }
+.sect { margin: 0 0 10px; padding: 15px 18px; }
+h2 { margin: 0 0 9px; font-size: 14.5px; line-height: 1.35; color: var(--text-1-strong); text-shadow: var(--emboss); }
+h3 { margin: 0 0 5px; font-size: 12px; line-height: 1.4; color: var(--text-1-strong); }
+p, li { font-size: 12px; }
+figure { margin: 10px 0 0; }
+figcaption { margin-top: 8px; font-size: 11px; line-height: 1.6; color: var(--text-3); }
+.source { margin: 8px 0 0; font-size: 10.5px; color: var(--text-3); }
+
+/* 图元：浮起片 = 节点，靠描边区分，不用彩色 */
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.node { padding: 9px 10px; min-width: 0; }
+.node strong { display: block; font-size: 11.5px; font-weight: 700; line-height: 1.4; margin-bottom: 3px; color: var(--text-1-strong); }
+.node p { margin: 0; font-size: 11px; line-height: 1.55; color: var(--text-2); }
+.node.rule { border-color: var(--accent-line); border-top-color: var(--lip); }
+.node.record { background: var(--surface-3-strong); }
+.node.pending { border-style: dashed; border-color: var(--line-dash); }
+
+/* 图例与状态 */
+.legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.status { display: inline-flex; margin: 0; }
+
+/* 连接线与流程 */
+.arrow { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 24px; font-size: 10.5px; line-height: 1.4; text-align: center; color: var(--text-3); }
+.arrow::before { content: "↓"; flex: none; font-size: 13px; line-height: 1; color: var(--line-dash); }
+.history-flow { padding: 11px; background: var(--surface-sunken); border: 1px solid var(--line-1); border-radius: var(--radius-card); }
+.history-flow h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+.chain { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 0; list-style: none; counter-reset: none; }
+.chain > li { position: relative; min-width: 0; }
+.chain > li + li::before { content: "→"; position: absolute; left: -14px; top: 8px; font-size: 11px; color: var(--line-dash); }
+.lanes { display: grid; gap: 8px; }
+.lane { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 10px; align-items: start; }
+.lane h3 { padding-top: 6px; margin: 0; font-size: 11px; }
+.lane .chain { margin: 0; }
+.note { margin: 10px 0 0; padding-left: 10px; border-left: 2px solid var(--line-3); font-size: 11.5px; line-height: 1.65; color: var(--text-2); }
+.note .status { margin-right: 6px; vertical-align: 1px; }
+
+/* 表格 */
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--line-0); text-align: left; vertical-align: top; }
+thead th { background: var(--accent-soft); font-size: 10.5px; letter-spacing: .04em; color: var(--text-2); font-weight: 600; }
+tbody th { min-width: 5rem; color: var(--text-1-strong); font-weight: 600; }
+tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
+
+/* 页脚 */
+footer { padding: 4px 0 34px; font-size: 10.5px; line-height: 1.7; color: var(--text-3); }
+footer a { color: var(--text-2); }
+footer .attr { margin: 8px 0 0; }
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .wrap { width: calc(100% - 24px); }
+  .hero { padding: 18px 0 14px; }
+  .hero h1 { font-size: 21px; }
+  .hero__top .back { margin-left: 0; }
+  .nav__in { gap: 2px 12px; padding: 6px 0; }
+  .grid, .grid.two, .lane, .lane .chain, .chain { grid-template-columns: minmax(0, 1fr); }
+  .chain { gap: 16px; }
+  .chain > li + li::before { content: "↓"; left: 50%; top: -15px; transform: translateX(-50%); }
+  .lane { gap: 2px; }
+  .lane h3 { padding-top: 0; }
+  .sect { padding: 12px; }
+  table { min-width: 0; font-size: 11px; }
+  th, td { padding: 5px 6px; }
+}
+@media print {
+  html[data-theme="dark"] {
+    color-scheme: light;
+    --surface-0: #fff; --surface-1: #fff; --surface-2: #fff; --surface-3: #fff; --surface-3-strong: #fff;
+    --surface-sunken: #f5f5f6; --surface-sunken-hover: #efeff0; --surface-sunken-strong: #f7f7f8;
+    --text-1: #141414; --text-1-strong: #000; --text-2: #333; --text-3: #555; --text-engrave: #444;
+    --line-0: #e4e4e4; --line-1: #ccc; --line-2: #ddd; --line-3: #bbb; --line-tile: #ccc; --line-dash: #999;
+    --accent: #111; --accent-line: #888; --state-on: #111; --state-idle: #555;
+    --state-paused: #555; --state-archived: #555;
+    --elev-card: none; --elev-tile: none; --elev-tile-strong: none; --elev-panel: none;
+    --elev-btn: none; --elev-btn-hover: none;
+    --lip: transparent; --sheen: transparent; --emboss: none;
+  }
+  a { color: #101010; text-decoration: underline; }
+  .topbar, nav { position: static; }
+  .theme-toggle { display: none; }
+  .task, .phase, .next article, .stat, .node, tr, .history-flow, .lane { break-inside: avoid; }
+  .wrap { width: 100%; }
+  header { padding: 8px 0; }
+  .sect { margin-bottom: 8px; }
+}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="hero__top"><p class="meta">后端设计 · 2026-11-15</p><a class="ds-btn back" href="task-map.html">← 返回任务地图</a></div>
+    <h1>岗位体系架构图</h1>
+    <p>岗位保留职责、目标和已接手工作。会话在任职期间判断、执行和协作。体系后端管理任职事实，DSH 宿主管理会话运行和工具权限。</p>
+    <p class="meta">以评审前的仓库 <code>57b694a</code> 为基线。B1–B6 第一版设计完成，B7 已核实生产部署和验收样本。隔离升级、接续与回退待演练。</p>
+  </div>
+</header>
+
+<nav aria-label="架构图目录"><div class="wrap nav__in">
+  <a href="#evolution">原型与本轮设计</a><a href="#overview">整体架构</a><a href="#b1">B1 上下文</a><a href="#b2">B2 任职权限</a>
+  <a href="#b3">B3 任务协作</a><a href="#b4">B4 交接恢复</a><a href="#b5">B5 宿主交付</a>
+  <a href="#b6">B6 项目材料</a><a href="#b7">B7 实施验收</a><a href="implementation-architecture.html">实现架构与代码链接</a><a href="ARCHITECTURE-REVIEW.md">完整设计回顾</a><a href="task-map.html">任务地图</a>
+<span class="sp"></span><button class="ds-btn theme-toggle" type="button" aria-pressed="false" aria-label="深色主题" title="切换主题（深色 / 浅色）">深色</button></div></nav>
+
+<main class="wrap">
+
+  <section class="sect ds-card" id="evolution" aria-labelledby="evolution-title">
+    <h2 id="evolution-title">原有骨架与本轮设计</h2>
+    <div class="legend" aria-label="状态图例">
+      <span class="status ds-badge">原有能力 · 基线已有</span>
+      <span class="status rule ds-badge ds-badge--paused">已定设计 · 待实施验收</span>
+      <span class="status pending ds-badge ds-badge--empty">待实测 · 证据仍有缺口</span>
+    </div>
+    <figure aria-labelledby="evolution-caption">
+      <div class="grid two">
+        <div class="history-flow">
+          <h3>原型 <span class="status ds-badge">原有能力</span></h3>
+          <div class="node ds-tile"><strong>用户和会话发起操作</strong><p>菜单、命令和模型工具可以开岗、认领、退出或换人。</p></div>
+          <div class="arrow">岗位原语提交任职</div>
+          <div class="node ds-tile"><strong>账本能回答谁在岗</strong><p>保留同一岗位，更新负责人、版本和历史。由当前任职推导权限。</p></div>
+          <div class="arrow">宿主另行创建会话、运行和投递</div>
+          <div class="node ds-tile"><strong>工作信息分散在几处</strong><p>开场文本、交接卡、项目文档和会话 <code>mission</code> 各有一部分。换人后可能还需找前任确认断点。</p></div>
+        </div>
+        <div class="history-flow">
+          <h3>本轮设计 <span class="status rule ds-badge ds-badge--paused">第一版已定</span></h3>
+          <div class="node rule ds-tile"><strong>同一账本管理任职</strong><p>区分发起者与目标，按当前任职授权。用一次提交完成换人，用统一的业务规则处理退出。</p></div>
+          <div class="arrow">现任接手并记录后续承诺</div>
+          <div class="node rule ds-tile"><strong>岗位材料保存持续工作</strong><p>职责、目标和短期任务各有来源。负责人更新断点和验收证据，消息用于分派、询问与协调。</p></div>
+          <div class="arrow">继任查账本、读同一份岗位文件</div>
+          <div class="node rule ds-tile"><strong>核对实际结果后接续</strong><p>从证据判断旧操作是否已完成或仍在途。能确认独立的工作可以继续。</p></div>
+        </div>
+      </div>
+      <figcaption id="evolution-caption">原型已经能把同一岗位交给另一个会话。本轮给任务承诺、执行断点和验收结论指定了接续来源。</figcaption>
+    </figure>
+    <div class="scroll" tabindex="0" role="region" aria-label="各模块原有能力与设计对照">
+      <table>
+        <thead><tr><th scope="col">部分</th><th scope="col">原有能力与缺口</th><th scope="col">本轮补齐的设计</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><a href="#b1">B1 上下文</a></th><td>岗位有 <code>note</code>，项目有 <code>PROJECT.md</code>。任后材料缺少统一的写入和读取方式。</td><td>沿用职责字段和项目目标。每岗文件保存本岗目标与已承诺工作，按当前任职统一读取。</td></tr>
+          <tr><th scope="row"><a href="#b2">B2 任职</a></th><td>开岗、认领、换任、退出已有入口，旧退役标记另行维护。</td><td>治理走现有原语。明确每个动作的授权、主岗恢复与退出兼容规则。</td></tr>
+          <tr><th scope="row"><a href="#b3">B3 协作</a></th><td>已有投递回执，工作是否接手或完成要靠对话追踪。</td><td>接手后把持续工作写进岗位，按职责自主执行，区分结果交付与验收。</td></tr>
+          <tr><th scope="row"><a href="#b4">B4 交接</a></th><td>账本能一次换人，旧操作是否收尾是宿主层问题。</td><td>正常先留断点。失联可按权限换任。继任核查受影响的资源，再继续会冲突的动作。</td></tr>
+          <tr><th scope="row"><a href="#b5">B5 投递</a></th><td>已有三种投递与自动判档。隔离宿主测到了离线唤醒、重启后消费原注入消息和插话在同轮进入。</td><td>普通交接优先读文件。积压时复用已有判档。停止时未读注入与真实任务解阻待实测。</td></tr>
+          <tr><th scope="row"><a href="#b6">B6 材料</a></th><td>已有项目记录和骨架解析。初始化和状态展示可从不同目录推断材料位置。</td><td>先确认正式材料位置，再补缺。工作区可按任务切换，同一岗位继续读取同一原文件。</td></tr>
+          <tr><th scope="row"><a href="#b7">B7 交付</a></th><td>已有 Node.js 测试与隔离宿主取证。版本号相同的部署仍可能加载不同代码。</td><td>按加载件核对，先收敛授权，再接通材料和交付。兼容升级、回退及端到端接续均列入验收。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note"><span class="status pending ds-badge ds-badge--empty">待实测</span> 实施后跑通「接手 → 执行 → 前任失联 → 继任接续 → 验收」，检查只用当前任职、岗位文件和实际结果能否恢复工作。</p>
+    <p class="source"><a href="../../../../dsh/Generated/2026-11-13/system-abstraction/SYSTEM-ABSTRACTION.md">原体系设计</a> · <a href="../../../../dsh/Generated/2026-11-13/chain-audit/CHAIN-VERIFICATION.md">基线链路调查</a> · <a href="../../../../dsh/Generated/2026-11-14/context-assembly/CONTEXT-ASSEMBLY.md">上下文现状调查</a></p>
+  </section>
+
+  <section class="sect ds-card" id="overview" aria-labelledby="overview-title">
+    <h2 id="overview-title">整体架构</h2>
+    <figure aria-labelledby="overview-caption">
+      <div class="grid two">
+        <div class="node ds-tile"><strong>用户</strong><p>决定方向和管理取舍，通过本机入口办理授权操作。</p></div>
+        <div class="node ds-tile"><strong>体系主、项目主、普通岗位会话</strong><p>按当前任职分工。用命令或模型工具发起操作，用消息协作。</p></div>
+      </div>
+      <div class="arrow">通过命令、工具或本机维护入口发起操作</div>
+      <div class="grid two">
+        <div class="node rule ds-tile"><strong>体系操作与上下文查询</strong><p>校验任职、管理范围与目标。岗位原语提交变更，查询按授权读取材料。 <a href="#b2">B2</a></p></div>
+        <div class="node rule ds-tile"><strong>DSH 宿主</strong><p>承载会话、模型回合、消息和工具执行。宿主单独判定沙箱权限与停止行为。 <a href="#b5">B5</a></p></div>
+      </div>
+      <div class="arrow">受控操作提交任职，现任通过宿主工具开展工作并维护岗位材料</div>
+      <div class="grid">
+        <div class="node record ds-tile"><strong>岗位账本</strong><p><code>postId</code> 定位岗位。<code>ownerSessionId</code>、版本、历史和职责随岗位记录。 <a href="#b2">任职规则</a></p></div>
+        <div class="node record ds-tile"><strong>项目与岗位文件</strong><p>从已确认的项目位置读取 <code>PROJECT.md</code> 和每岗 Markdown。会话切换 <code>cwd</code> 后仍读同一原文件。 <a href="#b1">B1</a> · <a href="#b6">B6</a></p></div>
+        <div class="node record ds-tile"><strong>工作结果与证据</strong><p>分支、测试、外部回执等由任务条目引用，验收和继任时可查。 <a href="#b3">B3</a> · <a href="#b4">B4</a></p></div>
+      </div>
+      <div class="arrow">按当前账本找到岗位，从原材料装配并提供给会话</div>
+      <div class="node rule ds-tile"><strong>会话读上下文，岗位持续保存责任</strong><p>换任沿用同一岗位和工作文件。消息负责提醒与协调，当前任职和任务断点从各自来源核对。</p></div>
+      <figcaption id="overview-caption">账本回答谁在岗，工作文件回答要做什么，宿主事件和实际结果回答运行到了哪一步。</figcaption>
+    </figure>
+    <p class="note">第一版采用单用户本机协作。体系权限约束受控接口，文件与工具的实际访问由宿主决定。具备直接写权限的会话仍有绕过接口的能力。</p>
+  </section>
+
+  <section class="sect ds-card" id="b1" aria-labelledby="b1-title">
+    <h2 id="b1-title">B1 · 岗位上下文与装配</h2>
+    <figure aria-label="三层上下文从账本与项目文件装配到现任会话">
+      <div class="grid">
+        <div class="node record ds-tile"><strong>岗位职责</strong><p><code>post.note</code> 记录职责、自主边界与协调要求。由有管理权限的主体维护。</p></div>
+        <div class="node record ds-tile"><strong>长期目标</strong><p>项目共同目标放 <code>PROJECT.md</code>。本岗目标放每岗工作文件，由指定负责人维护。</p></div>
+        <div class="node record ds-tile"><strong>短期任务</strong><p>与本岗目标同一文件、分不同章节，由现任记录承诺、进展、结果及验收结论。</p></div>
+      </div>
+      <div class="arrow">完整 postId 关联岗位文件，工作条目引用详细材料</div>
+      <ol class="chain">
+        <li class="node rule ds-tile"><strong>定位</strong><p>查最新账本，定位项目根和岗位材料。</p></li>
+        <li class="node rule ds-tile"><strong>授权</strong><p>校验现任或管理范围。核对文件头与岗位匹配。</p></li>
+        <li class="node rule ds-tile"><strong>装配</strong><p>即时生成必要内容、材料入口与缺项。</p></li>
+        <li class="node ds-tile"><strong>读取与交付</strong><p>任后交付。继任或恢复执行时主动读取最新版本。</p></li>
+      </ol>
+    </figure>
+    <p class="note">一岗一份 <code>progress/&lt;完整 postId 的 UTF-8 小写十六进制&gt;.md</code>。缺文件与“暂无任务”有不同含义。<a href="#b6">B6 明确了材料根的确认流程</a>。</p>
+    <p class="source"><a href="B1-context-assembly.md">B1 设计与验收</a></p>
+  </section>
+
+  <section class="sect ds-card" id="b2" aria-labelledby="b2-title">
+    <h2 id="b2-title">B2 · 任职、权限与退出</h2>
+    <figure aria-label="已授权的岗位请求通过原语更新账本">
+      <ol class="chain">
+        <li class="node ds-tile"><strong>取得主体</strong><p>会话命令和工具用实际调用者。本地维护走既有约定。</p></li>
+        <li class="node rule ds-tile"><strong>校验操作</strong><p>对照当前任职、管理范围、目标资格与预期版本。</p></li>
+        <li class="node rule ds-tile"><strong>原语提交</strong><p>开岗、认领、换任、退出、终结各走对应原语。</p></li>
+        <li class="node record ds-tile"><strong>账本结果</strong><p>更新现任、版本和历史。操作被拒时原样报告。</p></li>
+      </ol>
+      <div class="grid">
+        <div class="node ds-tile"><strong>空岗 → 在岗</strong><p>无岗会话可自领普通空岗，管理方可在范围内代认领。</p></div>
+        <div class="node ds-tile"><strong>在岗 → 继任在岗</strong><p><code>handoffPost</code> 一次提交，前任离岗与继任上岗同时生效。</p></div>
+        <div class="node ds-tile"><strong>在岗 → 空岗 → 终结</strong><p>退出针对指定任职。终结针对允许终结的空岗，保留历史。</p></div>
+      </div>
+    </figure>
+    <div class="scroll" tabindex="0" role="region" aria-label="任职管理范围与空缺恢复">
+      <table>
+        <thead><tr><th scope="col">发起者</th><th scope="col">任职管理范围</th><th scope="col">主岗恢复</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">用户</th><td>按人工入口范围办理三层岗位的代操作。</td><td>可恢复项目主岗。体系主岗空缺时走本地维护 CLI。</td></tr>
+          <tr><th scope="row">体系主会话</th><td>管理普通岗和项目主岗，可退出本岗。</td><td>可恢复项目主岗。体系主岗由用户恢复。</td></tr>
+          <tr><th scope="row">项目主会话</th><td>管理本项目普通岗，可交接或退出自己的项目主岗。</td><td>空缺项目主岗由用户或在岗体系主恢复。</td></tr>
+          <tr><th scope="row">普通会话</th><td>无岗时可自领明确指定的普通空岗。在岗时可交接、退出本岗。</td><td>主岗任用由有权主体办理。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">体系主岗可空缺并按需任用。带目标的 <code>/release</code>、<code>/retire</code> 和 <code>/deretire</code> 沿兼容契约收敛到退出。裸 <code>/release</code> 保留只读任职查询语义。</p>
+    <p class="source"><a href="B2-incumbency-and-exit.md">B2 权限表、命令与迁移顺序</a></p>
+  </section>
+
+  <section class="sect ds-card" id="b3" aria-labelledby="b3-title">
+    <h2 id="b3-title">B3 · 分派、执行与验收</h2>
+    <figure aria-label="消息提出工作的请求，现任把持续承诺写入岗位并执行到验收">
+      <ol class="chain">
+        <li class="node ds-tile"><strong>分派或自主发起</strong><p>分派消息写目标、约束和完成标准。现任也可主动做职责内工作。</p></li>
+        <li class="node record ds-tile"><strong>接手并记入岗位</strong><p>持续工作先保存约定再确认接手。临时问答可在消息中办结。</p></li>
+        <li class="node rule ds-tile"><strong>自主推进</strong><p>现任选择步骤并更新断点。承诺有变或影响他岗时协调。</p></li>
+        <li class="node record ds-tile"><strong>交付和验收</strong><p>记录结果与证据，按约自验或通知验收者。需补做则更新原条目。</p></li>
+      </ol>
+      <div class="grid two">
+        <div class="node ds-tile"><strong>留在消息里</strong><p>询问、提醒、接手回复、讨论与技术细节。未接手的分派由发起方跟进。</p></div>
+        <div class="node record ds-tile"><strong>写回岗位文件</strong><p>来源、要求、完成标准、约束、进展、阻塞、下一步和验收。长材料留引用。</p></div>
+      </div>
+      <figcaption>送达由宿主回执说明。接手、交付与验收各有业务证据。现有 <code>mission</code> 保留兼容。</figcaption>
+    </figure>
+    <p class="source"><a href="B3-task-delivery-and-execution.md">B3 任务规则与验收</a></p>
+  </section>
+
+  <section class="sect ds-card" id="b4" aria-labelledby="b4-title">
+    <h2 id="b4-title">B4 · 交接、断点与在途工作</h2>
+    <figure class="lanes" aria-label="正常交接、前任失联和旧操作在途三条接续路径">
+      <div class="lane"><h3>正常交接</h3><ol class="chain">
+        <li class="node ds-tile">前任记录断点并结束相关写入</li><li class="node rule ds-tile">授权后一次提交换任</li>
+        <li class="node record ds-tile">继任查身份、岗位文件与必要证据</li><li class="node ds-tile">断点明确后继续</li>
+      </ol></div>
+      <div class="lane"><h3>前任失联</h3><ol class="chain">
+        <li class="node ds-tile">有权者指定合格继任并说明原因</li><li class="node rule ds-tile">按在岗换任或空岗恢复提交</li>
+        <li class="node record ds-tile">对照最后可读记录和实际结果</li><li class="node ds-tile">已知且无冲突的工作可继续</li>
+      </ol></div>
+      <div class="lane"><h3>旧操作在途</h3><ol class="chain">
+        <li class="node ds-tile">优先等收尾，必要时先按权限换任</li><li class="node rule ds-tile">沿用宿主停止入口，核对回合与实际资源</li>
+        <li class="node record ds-tile">记录影响范围、残留结果和证据</li><li class="node ds-tile">冲突项等核实，独立事项可继续</li>
+      </ol></div>
+      <figcaption>证据顺序为岗位账本 → 本岗工作文件 → 工作区或外部结果。裸 <code>/register</code> 已在隔离宿主验证能查询当前身份。实际停写仍需检查受影响资源。</figcaption>
+    </figure>
+    <p class="source"><a href="B4-handoff-and-recovery.md">B4 三种流程、实跑结论与验收</a></p>
+  </section>
+
+  <section class="sect ds-card" id="b5" aria-labelledby="b5-title">
+    <h2 id="b5-title">B5 · 宿主交付与投递</h2>
+    <figure aria-label="会话准备与任职提交分开，提交后尝试投递并保留主动读取路径">
+      <ol class="chain">
+        <li class="node ds-tile"><strong>准备会话</strong><p>复用已有会话或宿主创建能力。候选人只做准备。</p></li>
+        <li class="node record ds-tile"><strong>提交任职</strong><p>以账本为准。创建和任职分别报告。</p></li>
+        <li class="node rule ds-tile"><strong>按需交付</strong><p>再次核对任职。用 <code>inject</code> 被动补摘要，同时关闭自动唤醒。明确开工用 <code>followup</code>。</p></li>
+        <li class="node rule ds-tile"><strong>现任主动读取</strong><p>按最新身份取岗位文件。回执单列入队、失败或跳过。</p></li>
+      </ol>
+      <figcaption>隔离宿主已测到按岗 <code>followup</code> 唤醒离线现任，以及一条未读 <code>inject</code> 跨重启保留、在下一次显式运行时被消费。未读注入遇到 GUI 停止的行为仍待实测。</figcaption>
+    </figure>
+    <h3>普通消息积压时，答复何时进入</h3>
+    <figure class="lanes" aria-label="两组隔离宿主实跑，按收到答复时的回合和步骤对照">
+      <div class="lane"><h3><code>followup</code></h3><ol class="chain">
+        <li class="node ds-tile">第 2 轮第 4 步发送</li><li class="node ds-tile">跟在两条普通消息后排队</li>
+        <li class="node ds-tile">两条普通消息先进入第 3、4 轮</li><li class="node record ds-tile">第 5 轮第 1 步消费答复</li>
+      </ol></div>
+      <div class="lane"><h3><code>auto + correct</code></h3><ol class="chain">
+        <li class="node ds-tile">第 6 轮第 5 步发送</li><li class="node ds-tile">自动选 <code>steer</code></li>
+        <li class="node record ds-tile">同轮第 6 步消费答复</li><li class="node ds-tile">普通消息随后按原顺序消费</li>
+      </ol></div>
+      <figcaption>同一隔离宿主与目标会话，两组各积压两条普通消息，发送时处于不同回合和步骤。证据支持插话能在当前轮的下一步骤进入，耗时不能作为通用保证。</figcaption>
+    </figure>
+    <p class="note"><span class="status pending ds-badge ds-badge--empty">待实测</span> 实验验证了答复更早进入回合。第一版沿用 <code>auto + correct</code>，实施验收用真实阻塞任务核对该答复有没有改变下一步。</p>
+    <p class="source"><a href="B5-session-runtime-and-delivery.md">B5 定稿</a> · <a href="B5-verification-checklist.md">宿主取证方法</a></p>
+    <p class="source"><a href="../../../../dsh/Generated/2026-11-15/b5-live/B5-LIVE.md">离线唤醒与重启实跑</a> · <a href="../../../../dsh/Generated/2026-11-15/b5-live/B5-BACKLOG.md">普通消息积压对照报告</a></p>
+  </section>
+  <section class="sect ds-card" id="b6" aria-labelledby="b6-title">
+    <h2 id="b6-title">B6 · 已有项目纳管与材料位置</h2>
+    <figure aria-label="已有项目先确认材料位置，随后按需补缺">
+      <ol class="chain">
+        <li class="node ds-tile"><strong>定位已有项目</strong><p>用户给出项目，项目主或指定会话只读探查候选。</p></li>
+        <li class="node rule ds-tile"><strong>确认正式位置</strong><p>有权者确认根和 <code>PROJECT.md</code> 的相对位置，只写项目记录。</p></li>
+        <li class="node rule ds-tile"><strong>按需补全</strong><p>共同目标沿用已有文件。缺文件时补模板。首次接手持续任务再建岗位文件。</p></li>
+        <li class="node record ds-tile"><strong>持续读取原材料</strong><p>岗位账本确定归属。已确认材料根决定读取位置，<code>cwd</code> 由宿主管理。</p></li>
+      </ol>
+      <figcaption><code>PROJECT.md</code> 存共同目标。项目根下的 <code>progress/&lt;完整 ID 的十六进制&gt;.md</code> 存该岗目标和任务。<code>changelog/</code> 沿用项目约定，知识库和 DSH skill 的 <code>projectlog/</code> 保留已有文件。</figcaption>
+    </figure>
+    <p class="source"><a href="B6-project-and-material-ownership.md">B6 目录示例、最小模板和程序／模型分工</a> · <a href="../../../../dsh/Generated/2026-11-15/b6/B6-POINTS.md">DSH 定点核实</a></p>
+  </section>
+
+  <section class="sect ds-card" id="b7" aria-labelledby="b7-title">
+    <h2 id="b7-title">B7 · 实施顺序与验收</h2>
+    <figure aria-label="三个实施批次以及端到端验收">
+      <ol class="chain">
+        <li class="node rule ds-tile"><strong>任职与授权</strong><p>按生产实际加载件准备隔离基线，优先兼容活跃的 <code>/retire</code>。先完成新判权和投影，再切旧门禁。</p></li>
+        <li class="node rule ds-tile"><strong>岗位上下文</strong><p>确认旧项目材料根，提供按岗读写，持续任务按原条目记录。</p></li>
+        <li class="node rule ds-tile"><strong>交接与交付</strong><p>修复新建换任的目录解析，独立报告提交和交付，复用宿主投递。</p></li>
+        <li class="node pending ds-tile"><strong>综合验收</strong><p>用 <code>qidongchengxu</code> 隔离样本跑纳管、接手、换任与接续。以含手工菜单的生产组合演练升级回退。</p></li>
+      </ol>
+      <figcaption>后端稳定后交给前端。前端使用同一授权和材料读写契约。新增直接管理入口需要核实宿主传来的实际主体。</figcaption>
+    </figure>
+    <p class="source"><a href="EXECUTION-CHECKLIST.md">B7 兼容、实施与验收清单</a> · <a href="../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md">DSH 目标核实报告</a> · <a href="ARCHITECTURE-REVIEW.md">完整回顾与三个优先改动</a></p>
+  </section>
+
+</main>
+
+<footer class="wrap foot"><a href="task-map.html">返回任务地图</a> · <a href="README.md">文档索引</a> · <a href="DESIGN-PRINCIPLES.md">设计原则</a><p class="attr">视觉资产来自 <code>D:\dsh\Generated\2026-11-17\zichan</code>（tokens.css / components.css，MIT 许可）；本页只引用同级 <code>assets/</code> 下的本地副本，无外部链接、无构建步骤。</p></footer>
+<script>
+(function () {
+  var root = document.documentElement;
+  var btns = document.querySelectorAll('.theme-toggle');
+  function paint() {
+    var dark = root.getAttribute('data-theme') === 'dark';
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-pressed', dark ? 'true' : 'false');
+      btns[i].setAttribute('title', dark ? '当前：深色 · 切换到浅色' : '当前：浅色 · 切换到深色');
+    }
+  }
+  function toggle() {
+    var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('ds-theme', next); } catch (e) {}
+    paint();
+  }
+  for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', toggle); }
+  paint();
+
+  /* 打印：临时展开全部 details，打印结束还原 */
+  var wasClosed = [];
+  window.addEventListener('beforeprint', function () {
+    wasClosed = [];
+    var ds = document.querySelectorAll('details');
+    for (var i = 0; i < ds.length; i++) {
+      if (!ds[i].open) { wasClosed.push(ds[i]); ds[i].open = true; }
+    }
+  });
+  window.addEventListener('afterprint', function () {
+    for (var i = 0; i < wasClosed.length; i++) { wasClosed[i].open = false; }
+    wasClosed = [];
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>岗位体系实现架构 · 1.0.0</title>
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/implementation-architecture.css">
+  <script defer src="assets/implementation-architecture-data.js"></script>
+  <script defer src="assets/implementation-architecture.js"></script>
+</head>
+<body>
+  <header class="page-header">
+    <div class="wrap header-inner">
+      <a class="home-link" href="#overview">DSH 岗位体系</a>
+      <nav aria-label="项目文档">
+        <a href="task-map.html">任务地图</a>
+        <a href="architecture-diagram.html">设计架构图</a>
+        <a href="../1.0/README.md">README</a>
+        <button id="theme-toggle" class="ds-btn" type="button" aria-pressed="false">切换深浅主题</button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <header class="page-title">
+      <div class="version">1.0.0 隔离候选 <code>5BA9DB0C…</code></div>
+      <h1>岗位体系实现架构</h1>
+      <p>从入口追到权限、账本、材料和宿主。点击模块或连线查看对应文件。</p>
+    </header>
+
+    <section class="status-strip" aria-label="当前验收结论">
+      <div><span>候选状态</span><strong>隔离整包已签收</strong></div>
+      <div><span>V34 全量回归</span><strong>59 套件 · 2682 项通过</strong></div>
+      <div><span>公开运行面</span><strong>10 命令 · 12 工具 · 11 路由</strong></div>
+      <div><span>后续</span><strong>旧前端盘点与发布验收</strong></div>
+    </section>
+
+    <section class="viewer" aria-label="实现架构图">
+      <nav id="view-nav" class="view-nav" aria-label="切换架构图"></nav>
+      <div class="diagram-heading">
+        <h2 id="view-title">入口、内核与运行数据</h2>
+        <p id="view-description"></p>
+      </div>
+      <div class="workspace">
+        <div class="diagram-area">
+          <div id="graph" class="graph" role="region" aria-label="架构关系图" tabindex="0"></div>
+          <details class="diagram-index">
+            <summary>模块与连线索引</summary>
+            <div class="index-columns">
+              <section><h3>模块</h3><ul id="node-index"></ul></section>
+              <section><h3>连线</h3><ul id="edge-index"></ul></section>
+            </div>
+          </details>
+        </div>
+        <aside id="inspector" class="inspector" aria-label="选中项的实现与证据" aria-live="polite">
+          <p id="selection-kind" class="selection-kind">文件索引</p>
+          <h3 id="selection-title">选择图上的模块或连线</h3>
+          <p id="selection-description">这里显示职责、调用关系、实现路径和相关证据。</p>
+          <ul id="selection-files" class="file-list"></ul>
+          <a id="selection-detail" class="ds-btn detail-link" hidden>打开对应分图</a>
+        </aside>
+      </div>
+      <p id="view-extra" class="view-extra" hidden></p>
+      <div id="view-evidence" class="evidence-links" aria-label="本图参考记录"></div>
+      <noscript>架构图需要启用 JavaScript 才能切换分图和查看文件。<a href="architecture-diagram.html">打开静态设计架构图</a></noscript>
+    </section>
+
+    <section class="acceptance" id="acceptance" aria-labelledby="acceptance-title">
+      <h2 id="acceptance-title">V34 之后的验收范围</h2>
+      <dl>
+        <div><dt>隔离基线</dt><dd>终包、仓库发布面和隔离实装的 60 文件一致。真实任务闭环、岗位台保存、任职重试和隔离回退沿用已签收证据。<a href="DSH-FRONTEND-DESK-REVIEW.md#v33-隔离整包签收">V33 整包签收</a></dd></div>
+        <div><dt>本轮补验</dt><dd>授权自然到期、提示和重取在真实桌面通过。宿主阶段抛错由 P8–P10 程序回归覆盖，真实宿主抛错仍未验证。重启后已核对 p9 任职、历史和原材料，新的模型回合未实测。<a href="DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核">V34 复核</a></dd></div>
+        <div><dt>后续工作</dt><dd>旧体系总览与快捷操作先做部署盘点，区分人工直办与会话权限。生产切换、精确生产回退、外置工作台和正式发布各自验收。<a href="task-map.html#legacy-overview">旧前端计划</a></dd></div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>

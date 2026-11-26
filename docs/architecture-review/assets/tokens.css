@@ -1,0 +1,284 @@
+/* ============================================================================
+   Design Tokens · 双主题
+   ----------------------------------------------------------------------------
+   面向工程工具类界面的一套视觉变量：精密、克制、有材质、低噪音。
+
+   结构
+     1. 主题无关量（字体 / 动效曲线 / 语义不随主题变的尺寸）
+     2. 暗主题  html[data-theme="dark"]
+     3. 亮主题  html[data-theme="light"]
+     4. 兼容别名（旧变量名 → 新变量名，迁移期可直接沿用）
+
+   两条约定
+     · 只有这两个主题块里出现具体色值；其余文件一律引用变量。
+     · 暗与亮不是简单换色——圆角、行高、字距随主题一起变（见色块末尾）。
+       这是刻意的：暗色要收紧（小圆角、紧行高）才显精密，亮色要放松
+       （大圆角、松行高）才不刺眼。
+
+   用法
+     <html data-theme="dark">  或  <html data-theme="light">
+     首帧前就定好主题，否则会先闪一帧默认色。参考 preview.html 里的做法。
+   ========================================================================== */
+
+:root{
+  --font-sans:-apple-system,"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  --font-mono:ui-monospace,"Cascadia Mono",Consolas,"SF Mono","Liberation Mono",monospace;
+
+  --font-size-body:12.5px;
+
+  --dur-fast:140ms;
+  --dur:200ms;
+  --ease:cubic-bezier(.2,.7,.3,1);
+
+  /* 层级（z-index）留出空档，避免以后插层时连环改动 */
+  --z-base:0;
+  --z-stage:1;
+  --z-bar:40;
+  --z-overlay:60;
+}
+
+/* ============================================================================
+   暗主题 · 冷黑 + 微网格
+   ========================================================================== */
+html[data-theme="dark"]{
+  color-scheme:dark;
+
+  /* ---------- 表面：从画布到浮层，五档深度 ---------- */
+  --surface-0:#0b0b0c;                    /* 画布 / 舞台底 */
+  --surface-1:rgba(8,8,9,.88);            /* 面板底板（半透明，透出底层纹理） */
+  --surface-1-solid:#08080a;              /* 同上但不透明：需要盖住底下的东西时用 */
+  --surface-2:rgba(26,26,29,.97);         /* 卡片托盘 */
+  --surface-3:rgba(40,40,44,.985);        /* 浮起片：比托盘亮一档，带影 */
+  --surface-3-strong:rgba(50,50,55,.99);  /* 浮起片·强调档 */
+  --surface-sunken:rgba(18,18,20,.62);        /* 内凹槽：输入框、分段控件 */
+  --surface-sunken-hover:rgba(28,28,31,.72);
+  --surface-sunken-strong:rgba(24,24,27,.66);
+  --surface-overlay:rgba(10,10,11,.64);   /* 浮层 / 弹层底 */
+
+  /* ---------- 文字：四档明度 + 一档"刻痕" ---------- */
+  --text-1:#e3e3e5;                       /* 正文 */
+  --text-1-strong:#f5f5f6;                /* 标题 */
+  --text-2:#9b9b9e;                       /* 次级 */
+  --text-3:#6a6a6e;                       /* 三级 / 占位 */
+  --text-engrave:rgba(226,226,229,.52);   /* 刻进材质里的标签（比三级更淡、更冷） */
+  --text-on-solid:#0b0b0c;                /* 实色块上的字 */
+
+  /* ---------- 描边：比文字更细的分层 ---------- */
+  --line-0:rgba(226,226,229,.075);        /* 最弱：区块内分隔 */
+  --line-1:rgba(226,226,229,.11);         /* 常规边框 */
+  --line-2:#1e1e21;                       /* 实色细线 */
+  --line-3:#2b2b30;                       /* 实色强调线 */
+  --line-tile:rgba(226,226,229,.14);      /* 浮起片描边 */
+  --line-dash:rgba(226,226,229,.26);      /* 虚线 / 连接线 */
+
+  /* ---------- 主色：只有一个（灰阶系统），靠明度分层 ---------- */
+  --accent:#cfd0d3;
+  --accent-soft:rgba(207,208,211,.07);
+  --accent-line:rgba(207,208,211,.30);
+
+  /* ---------- 语义状态 ---------- */
+  --state-on:#cfd0d3;
+  --state-idle:#73777c;
+  --state-paused:#9a958c;
+  --state-paused-line:rgba(154,149,140,.32);
+  --state-paused-soft:rgba(154,149,140,.12);
+  --state-archived:#6e7175;
+
+  /* ---------- 图标 ---------- */
+  --icon:rgba(228,228,231,.64);
+
+  /* ---------- 投影：五档，全部向下、带大扩散，模拟顶光 ---------- */
+  --elev-card:0 1px 1px rgba(0,0,0,.6), 0 3px 6px -2px rgba(0,0,0,.55), 0 22px 44px -24px rgba(0,0,0,1);
+  --elev-tile:0 1px 1px rgba(0,0,0,.4), 0 3px 6px -2px rgba(0,0,0,.5), 0 12px 20px -14px rgba(0,0,0,.75);
+  --elev-tile-strong:0 1px 1px rgba(0,0,0,.45), 0 4px 9px -3px rgba(0,0,0,.55), 0 16px 26px -16px rgba(0,0,0,.8);
+  --elev-panel:0 34px 80px -46px rgba(0,0,0,.98), 0 0 0 1px rgba(255,255,255,.015) inset;
+  --elev-btn:0 1px 1px rgba(0,0,0,.5), 0 6px 14px -11px rgba(0,0,0,.95);
+  --elev-btn-hover:0 1px 1px rgba(0,0,0,.55), 0 10px 20px -12px rgba(0,0,0,1);
+  --elev-float:0 22px 48px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.045);
+  --elev-head:0 1px 0 rgba(0,0,0,.30);    /* 标题栏 / 停靠栏的底边影子 */
+
+  /* ---------- 材质：顶边高光 / 反光 / 压印 ---------- */
+  --lip:rgba(255,255,255,.075);           /* 顶边上挑的一线高光 */
+  --sheen:rgba(255,255,255,.055);         /* 整片微弱反光 */
+  --emboss:0 1px 0 rgba(0,0,0,.55);       /* 文字压在材质上的投影 */
+
+  /* ---------- 网格 / 尺规纹理（背景，透过半透明面板可见） ---------- */
+  --grid-tick:rgba(228,228,230,.17);
+  --grid-tick-major:rgba(228,228,230,.34);
+  --grid-tick-key:rgba(228,228,230,.50);
+  --grid-trace:rgba(236,236,238,.48);
+
+  /* ---------- 几何与排版节奏（随主题变） ---------- */
+  --radius-card:6px;
+  --radius-well:4px;
+  --line-height:1.5;
+  --letter-tight:.16em;
+  --noise-opacity:.05;
+}
+
+/* ============================================================================
+   亮主题 · 中性白 + 墨
+   ========================================================================== */
+html[data-theme="light"]{
+  color-scheme:light;
+
+  --surface-0:#f6f6f7;
+  --surface-1:rgba(246,246,247,.78);
+  --surface-1-solid:#eeeeef;
+  --surface-2:rgba(255,255,255,.99);
+  --surface-3:rgba(255,255,255,.99);
+  --surface-3-strong:#ffffff;
+  --surface-sunken:rgba(240,240,242,.75);
+  --surface-sunken-hover:rgba(232,232,235,.88);
+  --surface-sunken-strong:rgba(244,244,246,.80);
+  --surface-overlay:rgba(248,248,249,.62);
+
+  --text-1:#1d1d20;
+  --text-1-strong:#131316;
+  --text-2:#766d5f;                       /* 白底上略微转暖，纯灰会显脏 */
+  --text-3:#9d9384;
+  --text-engrave:rgba(40,40,46,.42);
+  --text-on-solid:#ffffff;
+
+  --line-0:rgba(70,70,78,.09);
+  --line-1:rgba(70,70,78,.13);
+  --line-2:#e2e2e5;
+  --line-3:#d0d0d4;
+  --line-tile:rgba(70,70,78,.17);
+  --line-dash:rgba(70,70,78,.24);
+
+  --accent:#3c3c42;
+  --accent-soft:rgba(60,60,66,.07);
+  --accent-line:rgba(60,60,66,.28);
+
+  --state-on:#3c3c42;
+  --state-idle:#6b7178;
+  --state-paused:#6f6b66;
+  --state-paused-line:rgba(111,107,102,.28);
+  --state-paused-soft:rgba(111,107,102,.10);
+  --state-archived:#7a7671;
+
+  --icon:rgba(40,40,46,.58);
+
+  --elev-card:0 1px 1px rgba(60,60,70,.10), 0 3px 6px -2px rgba(60,60,70,.12), 0 22px 40px -20px rgba(60,60,70,.5);
+  --elev-tile:0 1px 2px rgba(60,60,70,.16), 0 6px 14px -5px rgba(60,60,70,.26), 0 18px 28px -18px rgba(60,60,70,.42);
+  --elev-tile-strong:0 1px 2px rgba(60,60,70,.18), 0 7px 16px -5px rgba(60,60,70,.28), 0 22px 32px -20px rgba(60,60,70,.46);
+  --elev-panel:0 34px 74px -46px rgba(60,60,70,.5), 0 0 0 1px rgba(255,255,255,.55) inset;
+  --elev-btn:0 1px 1px rgba(60,60,70,.12), 0 6px 14px -11px rgba(60,60,70,.4);
+  --elev-btn-hover:0 1px 1px rgba(60,60,70,.14), 0 10px 20px -12px rgba(60,60,70,.5);
+  --elev-float:0 14px 30px rgba(60,60,70,.13), inset 0 1px 0 rgba(255,255,255,.7);
+  --elev-head:0 1px 0 rgba(60,60,70,.12);
+
+  --lip:rgba(255,255,255,.75);
+  --sheen:rgba(255,255,255,.9);
+  --emboss:0 1px 0 rgba(255,255,255,.85);
+
+  --grid-tick:rgba(40,40,46,.16);
+  --grid-tick-major:rgba(40,40,46,.30);
+  --grid-tick-key:rgba(40,40,46,.45);
+  --grid-trace:rgba(56,56,64,.34);
+
+  --radius-card:9px;
+  --radius-well:6px;
+  --line-height:1.6;
+  --letter-tight:.11em;
+  --noise-opacity:.085;
+}
+
+/* ============================================================================
+   兼容别名
+   ----------------------------------------------------------------------------
+   早期版本用的是另一套变量名（--bg / --card / --slot / --fg / --hair …）。
+   这里做一层映射，让老样式表不改一行也能吃到新 token。
+   新代码请直接用上面的语义名；这层只用于渐进迁移，以后可以删。
+   ========================================================================== */
+html[data-theme="dark"],html[data-theme="light"]{
+  --bg:var(--surface-0);
+  --panel:var(--surface-1-solid);
+  --panel-bg:var(--surface-1);
+  --card:var(--surface-2);
+  --slot:var(--surface-3);
+  --slot-main:var(--surface-3-strong);
+  --well:var(--surface-sunken);
+  --well-hover:var(--surface-sunken-hover);
+  --well-main:var(--surface-sunken-strong);
+  --glass:var(--surface-overlay);
+
+  --fg:var(--text-1);
+  --fg-strong:var(--text-1-strong);
+  --dim:var(--text-2);
+  --dim2:var(--text-3);
+  --engrave:var(--text-engrave);
+
+  --hair:var(--line-1);
+  --hair2:var(--line-0);
+  --line:var(--line-2);
+  --line2:var(--line-3);
+  --slot-line:var(--line-tile);
+  --slot-lip:var(--lip);
+  --dash:var(--line-dash);
+  --conn:var(--line-dash);
+
+  --on:var(--state-on);
+  --off:var(--state-idle);
+  --paused:var(--state-paused);
+  --paused-line:var(--state-paused-line);
+  --paused-soft:var(--state-paused-soft);
+  --retired:var(--state-archived);
+  --ico:var(--icon);
+
+  --shadow-card:var(--elev-card);
+  --shadow-slot:var(--elev-tile);
+  --shadow-slot-main:var(--elev-tile-strong);
+  --shadow-panel:var(--elev-panel);
+  --shadow-btn:var(--elev-btn);
+  --shadow-btn-hover:var(--elev-btn-hover);
+  --shadow:var(--elev-float);
+  --shadow-head:var(--elev-head);
+
+  /* 结构占位：早期版本靠这些变量"关掉"某些层的装饰，值为 none。
+     保留是为了让沿用旧变量名的样式表不报未定义。 */
+  --panel-inset:none;
+  --panel-glow:none;
+  --card-shadow:none;
+  --well-shadow:none;
+
+  --sans:var(--font-sans);
+  --mono:var(--font-mono);
+  --r-card:var(--radius-card);
+  --r-well:var(--radius-well);
+  --lh:var(--line-height);
+  --track:var(--letter-tight);
+  --tick:var(--grid-tick);
+  --tick-major:var(--grid-tick-major);
+  --tick-key:var(--grid-tick-key);
+  --trace:var(--grid-trace);
+  --noise-op:var(--noise-opacity);
+}
+
+/* ============================================================================
+   基础壳
+   ========================================================================== */
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  background:var(--surface-0);
+  color:var(--text-1);
+  font-family:var(--font-sans);
+  font-size:var(--font-size-body);
+  line-height:var(--line-height);
+  -webkit-font-smoothing:antialiased;
+}
+::selection{background:var(--accent-line);color:var(--text-1-strong)}
+
+/* 滚动条：细、无轨道、留白靠 border 撑（比 scrollbar-color 更可控） */
+body::-webkit-scrollbar{width:10px;height:10px}
+body::-webkit-scrollbar-thumb{
+  background:var(--line-3);border-radius:10px;border:3px solid var(--surface-0);
+}
+body::-webkit-scrollbar-thumb:hover{background:var(--text-3)}
+
+@media (prefers-reduced-motion:reduce){
+  *{transition-duration:1ms !important;animation-duration:1ms !important}
+}
