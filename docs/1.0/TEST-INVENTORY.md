@@ -1,6 +1,6 @@
 # 1.0 测试清单
 
-2026-11-18 的 V34 验收快照。**59 个套件、2682 个用例或断言通过、0 跳过。** 相对 V33 新增三项宿主抛错及重放回归，隔离候选包指纹保持一致。 [V34 验收记录](../archive/2026-11/DSH-FRONTEND-DESK-REVIEW.md#v34-后端收尾复核) · [全量留档](../../../../dsh/Generated/2026-11-18/fe/run-all-v34.log) · [套件运行器](../../plugins/dsh-domain-bridge/test/run-all.mjs)
+2026-11-27 按实测重算：**66 个套件、3139 个用例或断言。** 跳过条数视环境而定——`handoff-card-parse` 等套件在缺少真实文件时**如实 SKIP 并打印原因**，不假装通过（本机实测 0 SKIP）。 [套件运行器](../../plugins/dsh-domain-bridge/test/run-all.mjs) （本清单不再手抄数字，改动后请按实测同步；留档日志在操作者本机，未随仓库分发）
 
 每项列出主要涉及的实现或入口，套件还可能间接覆盖其依赖。文件路径从插件根 `plugins/dsh-domain-bridge/` 起算。
 
@@ -8,10 +8,10 @@
 | --- | ---: | ---: |
 | 岗位账本、权限与生命周期 | 17 | 1376 |
 | 适配契约、本机入口与测试运行器 | 6 | 150 |
-| 项目纳管与岗位上下文 | 10 | 126 |
-| 宿主命令、换任、投递与公开面 | 17 | 429 |
-| 岗位台与现有前端契约 | 9 | 601 |
-| 合计 | 59 | 2682 |
+| 项目纳管与岗位上下文 | 11 | 187 |
+| 宿主命令、换任、投递与公开面 | 20 | 620 |
+| 岗位台与现有前端契约 | 12 | 806 |
+| 合计 | 66 | 3139 |
 
 ## 岗位账本、权限与生命周期
 
@@ -60,19 +60,20 @@
 | [project-resolver-statedir.test.mjs](../../plugins/dsh-domain-bridge/test/project-resolver-statedir.test.mjs) | 6 | 指定状态目录下的项目定位 | `lib/core/project-resolver.js` |
 | [project-root-binding.test.mjs](../../plugins/dsh-domain-bridge/test/project-root-binding.test.mjs) | 7 | 已绑定项目根在初始化和交接中的沿用 | `lib/adapters/dsh/bootstrap.js`、`lib/core/handoff-card.js` |
 | [post-context.test.mjs](../../plugins/dsh-domain-bridge/test/post-context.test.mjs) | 18 | 岗位工作文件路径、文件头、缺项、权限及多入口同源 | `lib/core/post-context.js`、`lib/core/project-facts.js`、`lib/adapters/dsh/commands.js`、`lib/adapters/dsh/tools-v2.js` |
+| [post-fields.test.mjs](../../plugins/dsh-domain-bridge/test/post-fields.test.mjs) | 61 | 开空岗时一次写好职责、项目目标与任务 | `lib/adapters/dsh/commands.js`、`lib/core/posts.js` |
 
 ## 宿主命令、换任、投递与公开面
 
 | 测试文件 | 计数 | 检查内容 | 主要实现文件 |
 | --- | ---: | --- | --- |
-| [apply-boot.test.mjs](../../plugins/dsh-domain-bridge/test/apply-boot.test.mjs) | 11 | 插件启动与宿主接线 | `lib/bridge.js` |
+| [apply-boot.test.mjs](../../plugins/dsh-domain-bridge/test/apply-boot.test.mjs) | 15 | 插件启动与宿主接线 | `lib/bridge.js` |
 | [register-path.test.mjs](../../plugins/dsh-domain-bridge/test/register-path.test.mjs) | 31 | 命令注册与实际调用路径 | `lib/adapters/dsh/commands.js`、`lib/adapters/dsh/tools-v2.js`、`lib/core/posts.js` |
 | [send-ledger.test.mjs](../../plugins/dsh-domain-bridge/test/send-ledger.test.mjs) | 18 | 按岗解析现任、空岗及投递日志 | `lib/adapters/dsh/messaging.js` |
 | [create-no-books.test.mjs](../../plugins/dsh-domain-bridge/test/create-no-books.test.mjs) | 11 | 创建会话与附加材料写入的边界 | `lib/adapters/dsh/session-factory.js` |
 | [state-ledger.test.mjs](../../plugins/dsh-domain-bridge/test/state-ledger.test.mjs) | 6 | 宿主状态与岗位账本投影一致 | `lib/adapters/dsh/state.js`、`lib/core/identity.js` |
 | [tool-surface-text.test.mjs](../../plugins/dsh-domain-bridge/test/tool-surface-text.test.mjs) | 14 | 工具、命令和回执文案的公开面 | `lib/adapters/dsh/commands.js`、`lib/core/ledger.js` |
 | [handoff-wiring.test.mjs](../../plugins/dsh-domain-bridge/test/handoff-wiring.test.mjs) | 8 | 换任编排与宿主创建、交付接线 | `lib/adapters/dsh/handoff-wiring.js`、`lib/core/posts.js` |
-| [command-ledger.test.mjs](../../plugins/dsh-domain-bridge/test/command-ledger.test.mjs) | 19 | 命令真实写账本、版本冲突和重放 | `lib/adapters/dsh/commands.js`、`lib/adapters/dsh/tools-v2.js` |
+| [command-ledger.test.mjs](../../plugins/dsh-domain-bridge/test/command-ledger.test.mjs) | 25 | 命令真实写账本、版本冲突和重放 | `lib/adapters/dsh/commands.js`、`lib/adapters/dsh/tools-v2.js` |
 | [delivery-duty.test.mjs](../../plugins/dsh-domain-bridge/test/delivery-duty.test.mjs) | 14 | 任职后上下文交付、职责和阶段结果 | `lib/adapters/dsh/context-delivery.js`、`lib/adapters/dsh/commands.js`、`lib/core/primitives.js` |
 | [handoff-preflight.test.mjs](../../plugins/dsh-domain-bridge/test/handoff-preflight.test.mjs) | 10 | 换任前置条件、已有目标校验、提交前创建抛错、提交后投递抛错及同号重放 | `lib/adapters/dsh/commands.js`、`lib/adapters/dsh/tools-v2.js`、`lib/adapters/dsh/context-delivery.js` |
 | [tools-identity.test.mjs](../../plugins/dsh-domain-bridge/test/tools-identity.test.mjs) | 125 | 工具入口的会话、岗位及权限边界 | `lib/core/identity.js`、`lib/adapters/dsh/tools-v2.js` |
@@ -82,20 +83,26 @@
 | [spawn.test.mjs](../../plugins/dsh-domain-bridge/test/spawn.test.mjs) | 7 | 新建会话换任与宿主副作用 | `lib/adapters/dsh/session-factory.js`、`lib/adapters/dsh/commands.js`、`lib/core/primitives.js` |
 | [proxy-ops.test.mjs](../../plugins/dsh-domain-bridge/test/proxy-ops.test.mjs) | 8 | 代理命令、工具调用及业务回执 | `lib/adapters/dsh/tools-v2.js` |
 | [robustness.test.mjs](../../plugins/dsh-domain-bridge/test/robustness.test.mjs) | 41 | 非法输入和宿主、路由、投递等失败分支 | `lib/bridge.js`、`lib/adapters/dsh/menu.js`、`lib/adapters/dsh/messaging.js` |
+| [session-title.test.mjs](../../plugins/dsh-domain-bridge/test/session-title.test.mjs) | 36 | 任职状态标题（【在岗】/【离岗】）与拒绝零写 | `lib/adapters/dsh/session-title.js`、`lib/adapters/dsh/commands.js` |
+| [owner-sessions.test.mjs](../../plugins/dsh-domain-bridge/test/owner-sessions.test.mjs) | 64 | 宿主所有者新建会话并办理任职 | `lib/adapters/dsh/owner-sessions.js`、`lib/adapters/dsh/menu.js` |
+| [codex-relay.test.mjs](../../plugins/dsh-domain-bridge/test/codex-relay.test.mjs) | 81 | Codex 中继的投递与回执 | `lib/adapters/codex/` |
 
 ## 岗位台与现有前端契约
 
 | 测试文件 | 计数 | 检查内容 | 主要实现文件 |
 | --- | ---: | --- | --- |
-| [desk.test.mjs](../../plugins/dsh-domain-bridge/test/desk.test.mjs) | 132 | 概况、详情路由、可信授权、正文与读取版本、读写执行超时 | `lib/adapters/dsh/desk.js`、`lib/adapters/dsh/desk-auth.js`、`lib/core/post-context.js` |
-| [desk-auth.test.mjs](../../plugins/dsh-domain-bridge/test/desk-auth.test.mjs) | 44 | 宿主连接、会话票与拒绝回执 | `lib/adapters/dsh/desk-auth.js`、`lib/adapters/dsh/commands.js` |
+| [desk.test.mjs](../../plugins/dsh-domain-bridge/test/desk.test.mjs) | 156 | 概况、详情路由、可信授权、正文与读取版本、读写执行超时 | `lib/adapters/dsh/desk.js`、`lib/adapters/dsh/desk-auth.js`、`lib/core/post-context.js` |
+| [desk-auth.test.mjs](../../plugins/dsh-domain-bridge/test/desk-auth.test.mjs) | 45 | 宿主连接、会话票与拒绝回执 | `lib/adapters/dsh/desk-auth.js`、`lib/adapters/dsh/commands.js` |
 | [desk-save.test.mjs](../../plugins/dsh-domain-bridge/test/desk-save.test.mjs) | 37 | 三段保存、版本冲突、并发和同号重放 | `lib/adapters/dsh/desk-save.js`、`lib/core/post-context.js` |
-| [client-desk.test.mjs](../../plugins/dsh-domain-bridge/test/client-desk.test.mjs) | 31 | 真实客户端代码的挂载、执行通道与界面边界断言 | `lib/client.js` |
-| [hub.test.mjs](../../plugins/dsh-domain-bridge/test/hub.test.mjs) | 60 | 工作台入口、页面与兼容分支 | `lib/adapters/dsh/hub.js`、`lib/client.js`、`space/hub.html` |
-| [menu.test.mjs](../../plugins/dsh-domain-bridge/test/menu.test.mjs) | 152 | 菜单路由、公开入口及旧接口约束 | `lib/adapters/dsh/menu.js`、`lib/adapters/dsh/commands.js`、`lib/client.js` |
+| [client-desk.test.mjs](../../plugins/dsh-domain-bridge/test/client-desk.test.mjs) | 54 | 真实客户端代码的挂载、执行通道与界面边界断言 | `lib/client.js` |
+| [hub.test.mjs](../../plugins/dsh-domain-bridge/test/hub.test.mjs) | 72 | 工作台入口、页面与兼容分支 | `lib/adapters/dsh/hub.js`、`lib/client.js`、`space/hub.html` |
+| [menu.test.mjs](../../plugins/dsh-domain-bridge/test/menu.test.mjs) | 71 | 菜单路由、公开入口及旧接口约束 | `lib/adapters/dsh/menu.js`、`lib/adapters/dsh/commands.js`、`lib/client.js` |
 | [state.test.mjs](../../plugins/dsh-domain-bridge/test/state.test.mjs) | 70 | 会话、岗位和项目的状态投影 | `lib/adapters/dsh/state.js`、`lib/core/session-records.js`、`lib/core/identity.js` |
 | [ui-open.test.mjs](../../plugins/dsh-domain-bridge/test/ui-open.test.mjs) | 50 | 宿主打开会话请求与状态视图 | `lib/core/ui-open.js`、`lib/adapters/dsh/menu.js`、`lib/adapters/dsh/state.js` |
 | [gui-contract.test.mjs](../../plugins/dsh-domain-bridge/test/gui-contract.test.mjs) | 25 | 页面依赖的 GUI 数据契约 | `space/hub.html`、`lib/adapters/dsh/state.js` |
+| [hub-layout-detail.test.mjs](../../plugins/dsh-domain-bridge/test/hub-layout-detail.test.mjs) | 146 | 总览布局、协作空间与详情面板 | `space/hub.html` |
+| [hub-post-edit.test.mjs](../../plugins/dsh-domain-bridge/test/hub-post-edit.test.mjs) | 53 | 总览岗位详情的分段读取与按段保存 | `lib/adapters/dsh/hub.js`、`lib/adapters/dsh/desk-save.js` |
+| [client-menu-order.test.mjs](../../plugins/dsh-domain-bridge/test/client-menu-order.test.mjs) | 27 | 快捷菜单「点行错位」回归 | `lib/client.js` |
 
 ## 测试清单的边界
 
