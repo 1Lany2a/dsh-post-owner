@@ -6,9 +6,9 @@
 
 ## 实施前核对
 
-- [x] **目标部署已核实。** `desktop` 生产实例的 `@deepseek-ai/dsh` 为 `0.2.2-rc.3`，实际链接到 `<部署目录>/plugins/dsh-domain-bridge`。`lib/` 的 44 个 JS 文件中 43 个与 `1b97fc1` 一致，部署中的 `menu.js` 与 `c522695` 同文件一致。`/health` 的 10 条命令、`/menu` 的分组和 `/state` 的生产状态目录共同佐证；没有进程加载日志，菜单文件匹配由响应与磁盘指纹交叉推断。`quickmenu` 的实际链接指向 `57b694a`，配置文本仍指向旧仓库。两个实例的包版本同为 `1.0.0`。实施用仓库基线，升级前在隔离环境复现生产组合和生产实际工作台页，再切换验证。 [DSH 报告 §0–一](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
-- [x] **旧入口优先级已确定。** `/retire` 有 6 条历史事件，最近一条在 11 月 15 日，生产快捷菜单与外置 `hub.html` 均有入口；带目标 `/release` 有 1 条历史使用记录。事件能证实命令使用，具体从哪个页面发起仍未确认。裸 `/release`、`/deretire`、旧工具、CLI 和多屏交接面板有入口证据，实际使用未确认。实施保留兼容形状，优先验收 `/retire` 在实际启用的两个界面，以及快捷菜单中的带目标 `/release`；斜杠直输的可达性在隔离环境取证。 [DSH 报告 §二](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
-- [x] **已选验收项目 `qidongchengxu`。** 根目录的 `PROJECT.md` 是指针，子目录 `model-manager-package/PROJECT.md` 有实际内容，旧索引同时列出两处。该样本能检验显式确认、工作区切换和旧出卡的材料来源。两个普通岗都在任且离线，目前无项目主岗和空岗。 [DSH 报告 §三](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
+- [x] **目标部署已核实。** `desktop` 生产实例的 `@deepseek-ai/dsh` 为 `0.2.2-rc.3`，实际链接到 `<部署目录>/plugins/dsh-domain-bridge`。`lib/` 的 44 个 JS 文件中 43 个与 `1b97fc1` 一致，部署中的 `menu.js` 与 `c522695` 同文件一致。`/health` 的 10 条命令、`/menu` 的分组和 `/state` 的生产状态目录共同佐证；没有进程加载日志，菜单文件匹配由响应与磁盘指纹交叉推断。`quickmenu` 的实际链接指向 `57b694a`，配置文本仍指向旧仓库。两个实例的包版本同为 `1.0.0`。实施用仓库基线，升级前在隔离环境复现生产组合和生产实际工作台页，再切换验证。 DSH 报告 §0–一（本机留档）
+- [x] **旧入口优先级已确定。** `/retire` 有 6 条历史事件，最近一条在 11 月 15 日，生产快捷菜单与外置 `hub.html` 均有入口；带目标 `/release` 有 1 条历史使用记录。事件能证实命令使用，具体从哪个页面发起仍未确认。裸 `/release`、`/deretire`、旧工具、CLI 和多屏交接面板有入口证据，实际使用未确认。实施保留兼容形状，优先验收 `/retire` 在实际启用的两个界面，以及快捷菜单中的带目标 `/release`；斜杠直输的可达性在隔离环境取证。 DSH 报告 §二（本机留档）
+- [x] **已选验收项目 `qidongchengxu`。** 根目录的 `PROJECT.md` 是指针，子目录 `model-manager-package/PROJECT.md` 有实际内容，旧索引同时列出两处。该样本能检验显式确认、工作区切换和旧出卡的材料来源。两个普通岗都在任且离线，目前无项目主岗和空岗。 DSH 报告 §三（本机留档）
 
 ## 隔离验收准备
 
@@ -41,10 +41,10 @@ flowchart LR
 
 | 检查面 | 当前证据与必须保住的行为 |
 | --- | --- |
-| 退出命令、工具、CLI | 以 `/retire` 为首要兼容入口，保留命令和生产快捷菜单、外置工作台的操作路径。生产旧 `/retire` 还写退役判据、尝试降宿主权限和加标题，切换后按 B2 只提交退出，两个界面的文案和回执应同时反映变化。复验带目标 `/release` 的历史用法。旧基线源码确认裸 `/release` 已是持岗查询，继续保持无业务写入；工具和 CLI 的无目标调用另验，不能用它们解释裸斜杠命令。带目标 `/release`、`/retire`、`/deretire` 和退出工具遵守 B2 对应语义，统一使用 `releasePost`。旧文本命令接单时绑定目标和修订。自动重试沿用原操作标识与预期任职。 [DSH 使用证据](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md) · [仓库命令](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js) · [原语](../../../plugins/dsh-domain-bridge/lib/core/primitives.js) · [CLI](../../../plugins/dsh-domain-bridge/bin/post-owner.mjs) |
+| 退出命令、工具、CLI | 以 `/retire` 为首要兼容入口，保留命令和生产快捷菜单、外置工作台的操作路径。生产旧 `/retire` 还写退役判据、尝试降宿主权限和加标题，切换后按 B2 只提交退出，两个界面的文案和回执应同时反映变化。复验带目标 `/release` 的历史用法。旧基线源码确认裸 `/release` 已是持岗查询，继续保持无业务写入；工具和 CLI 的无目标调用另验，不能用它们解释裸斜杠命令。带目标 `/release`、`/retire`、`/deretire` 和退出工具遵守 B2 对应语义，统一使用 `releasePost`。旧文本命令接单时绑定目标和修订。自动重试沿用原操作标识与预期任职。 DSH 使用证据（本机留档） · [仓库命令](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/commands.js) · [原语](../../../plugins/dsh-domain-bridge/lib/core/primitives.js) · [CLI](../../../plugins/dsh-domain-bridge/bin/post-owner.mjs) |
 | 旧退役状态 | 先完成按动作授权和现任投影，再同批停用命令包装、工具包装、菜单 `/run` 和 `handoff-wizard/run` 的旧门禁，停写退出退役旗标与认领清旗，检查旧交接升级路径。历史字段保留。同步检查 `/state`、快捷菜单、hub、topology 的退役展示、时间和计数。回退复核旧门禁如何处理曾退役的现任。 [门禁](../../../plugins/dsh-domain-bridge/lib/core/retire.js) · [工具](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/tools.js) · [菜单和向导](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js) · [状态投影](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/state.js) |
 | 身份与页面 | 快捷菜单对所选会话执行时，所选会话是受控会话入口所代表的主体；用户直接操作时由现有人类入口表达，所选会话只作为目标或执行上下文。`human:gui` 现有白名单只有部分动作，本机路由约束属于部署边界。检查宿主执行失败后的进程内回退；提交可能已发生时先查结果或用同一请求重放。 [菜单执行与白名单](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/menu.js) · [客户端菜单](../../../plugins/dsh-domain-bridge/lib/client.js) · [旧空间页](../../../plugins/dsh-domain-bridge/space/hub.html) |
-| 材料及旧任务记录 | 普通 `board` 继续读概况，`/state` 保持既有字段。`mission` 与索引可做兼容展示，持续任务写岗位文件，无需批量迁移和双写。先查 `mission.mjs`、`session-registry.mjs`、旧索引投影及部署脚本。旧卡片用的 `PROJECT.md`「当前状态」「下一步」与未给 `task`/`brief` 的会话创建仍要可用，或先验证替代入口。 [旧使命工具](../../../framework/tools/mission.mjs) · [旧会话索引](../../../framework/tools/session-registry.mjs) · [会话创建](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/session-factory.js) |
+| 材料及旧任务记录 | 普通 `board` 继续读概况，`/state` 保持既有字段。`mission` 与索引可做兼容展示，持续任务写岗位文件，无需批量迁移和双写。先查 `mission.mjs`、`session-registry.mjs`、旧索引投影及部署脚本。旧卡片用的 `PROJECT.md`「当前状态」「下一步」与未给 `task`/`brief` 的会话创建仍要可用，或先验证替代入口。 [旧使命工具](../0.8/framework/tools/mission.mjs) · [旧会话索引](../0.8/framework/tools/session-registry.mjs) · [会话创建](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/session-factory.js) |
 | 初始化默认内容 | `bootstrap.js` 的检查和补全、`menu.js` 的确认文案、`handoff-card.js` 的自动候选和 `/state`/hub 的材料显示逐处核对。知识和 `projectlog/` 退出默认初始化及岗位装配；旧文件、旧忽略规则和明确引用保留。旧配置字段有消费者时继续解析，不自动删文件。`changelog/` 由项目维护。 [初始化](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/bootstrap.js) · [旧交接卡](../../../plugins/dsh-domain-bridge/lib/core/handoff-card.js) |
 | 投递含义 | `send.delivered` 兼容宿主接受或入队。沿用显式 `followup`、被动 `inject`（关闭自动唤醒）、`auto + correct` 的事件判档。工具说明里同时残留旧版重启取消和多处唤醒口径，按目标部署实测更新说明。业务接手从本岗工作条目确认。 [工具说明与实现](../../../plugins/dsh-domain-bridge/lib/adapters/dsh/messaging.js) · [B5 结果契约](B5-session-runtime-and-delivery.md#结果如何读) |
 
@@ -69,7 +69,7 @@ flowchart LR
 | B · 并发换任与过期退出 | 旧请求在换人后和原会话重新上岗后均不能误释放。裸 `/release` 无业务写入。重放同操作只提交一次。建会话失败、创建后提交失败、换任成功但投递失败分别可核对。记录修订、操作 ID、最终任职与回执。复用 `posts-concurrency`、`posts-primitives`、`f2-idempotency`。 |
 | C · 旧项目纳管与材料并发 | 对已有两个候选目录的样本只读检查，显式确认只改项目记录，补缺无覆盖。无知识库和 `projectlog/` 也能起步。换工作树和换人仍读原文件。覆盖坏文件头、同名或重建岗位、链接越界和旧版本保存冲突。保存文件前后摘要、相对定位、接口回执。复用 `bootstrap`、`project-facts`、`project-root-binding`。 |
 | D · 从分派到验收，含前任失联 | 分派一项有明确验收条件的工作。模拟未接手或记录失败，再由现任接手、记断点、执行。正常换任和前任失联各跑一次，覆盖通知失败。继任独立查账本、原工作文件和实际结果，完成后由约定验收者核验并写回。提供整条链的账本、条目和结果，记录模型是否实际遵循约定。 |
-| E · 在途长操作与停止 | 确认隔离样例的长工具已经运行、确有独立的效果记录，再停止。核对 `turn/end`、工具结束和停止后的实际资源变化。复跑缺显式 `stateDir` 的新建换任。无法核实的冲突资源暂缓，独立事项可以继续。 [B4 实测未覆盖部分](../../../../../dsh/Generated/2026-11-14/b4-live/B4-LIVE.md) |
+| E · 在途长操作与停止 | 确认隔离样例的长工具已经运行、确有独立的效果记录，再停止。核对 `turn/end`、工具结束和停止后的实际资源变化。复跑缺显式 `stateDir` 的新建换任。无法核实的冲突资源暂缓，独立事项可以继续。 B4 实测未覆盖部分（本机留档） |
 | F · 队列、重启、唤醒和业务阻塞 | 通过同一消息 ID 比对入队事件、回合消费、停止或重启。停止时同时证实未读和回合运行。复验按岗 `followup` 离线唤醒及无唤醒 `inject`，验证摘要保留或消失均可恢复。再给繁忙会话设置真实任务阻塞，记录答复进入的步骤以及答复是否改变下一步。 [B5 取证办法](B5-verification-checklist.md) |
 | G · 兼容升级与回退 | 从本次生产旧组合启动隔离实例，以脱敏旧账本、旧退役记录和 `qidongchengxu` 材料为样本。隔离升级，完成一次退出和一次换任，再演练回退。核对插件指纹、实际工作台、任职、历任、历史退役记录、项目材料与重复消息。旧版无法表达升级后有效状态时，按下文进入恢复流程。 |
 
@@ -77,7 +77,7 @@ flowchart LR
 
 ## 发布和回退
 
-1. 在独立测试实例核对加载目录，记录插件、实际使用的工作台页、配置、状态和材料样本属于同一基线。生产切换前在用户批准的位置保留可校验的实际部署快照，覆盖 `c522695` 内容的手工菜单；若改动外置工作台页，纳入同一次快照。11 月 11 日旧快照的恢复脚本默认目标是生产部署树，演练使用显式核对的隔离路径。避免新旧两版本同时写同一账本。 [旧快照差异与恢复脚本说明](../../../../../dsh/Generated/2026-11-15/b7-target-check/B7-TARGET-CHECK.md)
+1. 在独立测试实例核对加载目录，记录插件、实际使用的工作台页、配置、状态和材料样本属于同一基线。生产切换前在用户批准的位置保留可校验的实际部署快照，覆盖 `c522695` 内容的手工菜单；若改动外置工作台页，纳入同一次快照。11 月 11 日旧快照的恢复脚本默认目标是生产部署树，演练使用显式核对的隔离路径。避免新旧两版本同时写同一账本。 旧快照差异与恢复脚本说明（本机留档）
 2. 先完成授权、投影和恢复入口验收，再成组切旧门禁和旧写入。以实际启用界面重跑权限矩阵和兼容入口。上线后做一条现任操作和一条拒绝路径的核验。
 3. 遇到授权扩大、误释放、覆盖既有材料、现任与投影不一致时暂停相关写入。保留最新账本、工作文件和事件用于核对。若验证旧版可读当前数据且授权一致，再回退加载件；若不兼容，先在隔离副本从配套快照演练，明确上线后新增任职、文件和回执如何保留，确认后再恢复，完成后复核当前授权。按实际部署件与数据快照单独演练。T14 回退脚本属于早期历史快照，原件可从 Git 历史查阅。
 

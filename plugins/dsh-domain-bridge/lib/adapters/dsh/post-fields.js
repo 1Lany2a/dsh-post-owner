@@ -16,7 +16,7 @@
  *   3. **不猜路径**。项目根只认账本里已确认的那条（`resolveProjectFacts(..., discover:false)`），
  *      拿不到就明说定位不到，不往 cwd 或"大概的目录"里写。
  *
- * 内容格式沿用 `framework/templates/岗位工作记录.template.md` 的形状（`post-id:` 文件头 +
+ * 内容格式沿用 `docs/archive/0.8/framework/templates/岗位工作记录.template.md` 的形状（`post-id:` 文件头 +
  * 两个 `## ` 章节），标题必须与 `core/post-context.js` 的 `POST_SECTIONS` **逐字一致**，
  * 否则读回来会是"这一节不存在"。
  */

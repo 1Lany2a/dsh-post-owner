@@ -80,7 +80,7 @@ npm test           # 66 套件 / 3139 用例
 npm run clean-gate # 发布面门禁
 ```
 
-`framework/` 是体系 0.8 时代的框架模板（角色模板、协作规范），**不是 1.0 的运行时**，
+[`docs/archive/0.8/framework/`](docs/archive/0.8/framework/) 是体系 0.8 时代的框架模板（角色模板、协作规范），**不是 1.0 的运行时**，
 只作为历史资产保留；0.8 的说明与变更史见 [旧版资料](docs/legacy/)。
 
 安全边界见 [SECURITY.md](SECURITY.md)，许可为 [MIT](LICENSE)。

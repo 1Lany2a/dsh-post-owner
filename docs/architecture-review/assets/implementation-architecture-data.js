@@ -1,9 +1,9 @@
 /* Paths are relative to implementation-architecture.html. */
 (() => {
   const plugin = '../../plugins/dsh-domain-bridge/'
-  const report = '../../../../dsh/Generated/2026-11-18/fe/'
-  const prior = '../../../../dsh/Generated/2026-11-17/fe/'
-  const drill = '../../../../dsh/Generated/2026-11-16/iso-b3/drill/sample/qidongchengxu/'
+  const report = '（本机留档，未随仓库分发）/2026-11-18/fe/'
+  const prior = '（本机留档，未随仓库分发）/2026-11-17/fe/'
+  const drill = '（本机留档，未随仓库分发）/2026-11-16/iso-b3/drill/sample/qidongchengxu/'
   const p = (path, purpose) => ({ path: plugin + path, purpose, type: '实现' })
   const c = (name, purpose) => p(`lib/core/${name}.js`, purpose)
   const d = (name, purpose) => p(`lib/adapters/dsh/${name}.js`, purpose)
@@ -56,7 +56,7 @@
     bootstrap: d('bootstrap', '/project 的材料探查与按确认事实补缺'),
     context: c('post-context', 'readPostContext 按岗授权、定位文件、解析段落并回来源和缺项'),
     sessions: c('session-records', '会话记录与索引辅助读取'),
-    template: doc('../../framework/templates/岗位工作记录.template.md', '岗位记录文件头、长期目标、短期任务及验收格式'),
+    template: doc('../archive/0.8/framework/templates/岗位工作记录.template.md', '岗位记录文件头、长期目标、短期任务及验收格式'),
     b1: doc('B1-context-assembly.md', '上下文及材料读写边界'),
     b2: doc('B2-incumbency-and-exit.md', '按动作授权及体系主岗维护规则'),
     b3: doc('B3-task-delivery-and-execution.md', '分派、接手、留下工作记录、产物及验收'),

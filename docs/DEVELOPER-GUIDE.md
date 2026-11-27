@@ -28,7 +28,7 @@ flowchart LR
 | 本岗长期目标、短期任务、进展和验收 | 项目根 `progress/<hex(postId)>.md` | 文件名为完整 `postId` 的 UTF-8 小写十六进制，文件头 `post-id` 须匹配。换任后沿用同一份记录。路径和文件头校验失败时明确报告。 |
 | 交付结果和消息阶段 | 项目产物、岗位记录和宿主事件 | 结果由实际文件和验收记录支持。会话、入队和回合事件用于核对消息到哪一步。 |
 
-示例 `example:p7` 的岗位工作文件是 `progress/6578616d706c653a7037.md`。未知或缺文件与记录中明确写出“暂无任务”分别呈现。旧记录保留历史用途，正在进行的工作接续以岗位文件和实际结果为准。 [工作记录模板](../framework/templates/岗位工作记录.template.md) · [材料归属设计](archive/2026-11/B6-project-and-material-ownership.md)
+示例 `example:p7` 的岗位工作文件是 `progress/6578616d706c653a7037.md`。未知或缺文件与记录中明确写出“暂无任务”分别呈现。旧记录保留历史用途，正在进行的工作接续以岗位文件和实际结果为准。 [工作记录模板](archive/0.8/framework/templates/岗位工作记录.template.md) · [材料归属设计](archive/2026-11/B6-project-and-material-ownership.md)
 
 ## 2. 接口和权限
 

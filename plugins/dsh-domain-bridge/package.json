@@ -60,7 +60,6 @@
   },
   "scripts": {
     "test": "node test/run-all.mjs",
-    "test:fast": "node test/run-all.mjs",
     "clean-gate": "node scripts/clean-gate.mjs",
     "prepublishOnly": "node scripts/clean-gate.mjs"
   },

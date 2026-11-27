@@ -214,7 +214,7 @@ export function discoverSkeleton(root, options = {}) {
 
 /**
  * 共同目标文件的**章节标记**——只用来判断"这份像不像正文"，不参与任何业务判定。
- * 与 `framework/templates/PROJECT.template.md` 的标题同口径；旧模板的「当前状态」「下一步」单列，
+ * 与 `docs/archive/0.8/framework/templates/PROJECT.template.md` 的标题同口径；旧模板的「当前状态」「下一步」单列，
  * 它们只是兼容标记，单独出现**不算**正文。
  */
 export const PROJECT_FILE_HEADINGS = Object.freeze({

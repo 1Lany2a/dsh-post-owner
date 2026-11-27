@@ -89,7 +89,7 @@ flowchart TB
 | 本岗长期目标、短期任务、验收 | 项目根下 `progress/<hex(postId)>.md`。文件头包含 `post-id`，读取时核对身份。 |
 | 工作成果、任职与投递事件 | 项目内实际产物、岗位记录引用和状态目录的活动日志。 |
 
-完整 `postId` `example:p7` 的 UTF-8 小写十六进制是 `6578616d706c653a7037`，对应 `progress/6578616d706c653a7037.md`。继任通过岗位编号读取同一文件。岗位概况可以从账本生成，查详情时再取得正文和来源。 [上下文契约](../archive/2026-11/B1-context-assembly.md) · [工作记录模板](../../framework/templates/岗位工作记录.template.md)
+完整 `postId` `example:p7` 的 UTF-8 小写十六进制是 `6578616d706c653a7037`，对应 `progress/6578616d706c653a7037.md`。继任通过岗位编号读取同一文件。岗位概况可以从账本生成，查详情时再取得正文和来源。 [上下文契约](../archive/2026-11/B1-context-assembly.md) · [工作记录模板](../archive/0.8/framework/templates/岗位工作记录.template.md)
 
 ## 核心功能怎样实现
 

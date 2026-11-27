@@ -20,7 +20,7 @@
  * ── 2026-11-09（v2，施工清单 A1→A5 + B1b + B2）────────────────────────────
  * 这一版修的全是"卡里给的东西是废料/是假话"这一类：
  *   A1 `sectionLines` 不再被 `###` 提前截断（子标题之后的条目原先会**静默丢失**）；
- *   A2 取法改成 `framework/tools/session-registry.mjs` 的 `readNextSteps` 口径：只取顶层条目、
+ *   A2 取法改成 `docs/archive/0.8/framework/tools/session-registry.mjs` 的 `readNextSteps` 口径：只取顶层条目、
  *      缩进子项并入父项、**跳过已完成**（`/^✅/` 或 `/^~~/` 或 `/^\[x\]/`，必须是开头匹配——
  *      49 条里 6 条"进行中"的条目内部含 `✅`，用 includes 会误杀）、纯编号递增且无子项才取尾；
  *   A3 `parseProjectMarkdown` 只增字段（`donePending` / `sectionFound`）；
