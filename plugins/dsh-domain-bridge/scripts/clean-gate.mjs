@@ -7,11 +7,16 @@
  * 这些路径既没用（他机器上不存在），又等于把出题人的机器结构一并发了出去。
  * 靠人肉检查一定会漏 —— 所以做成一条能跑的门禁：命中即非零退出。
  *
- * 口径（三条，别自己改口径来「过门禁」）：
+ * 口径（四条，别自己改口径来「过门禁」）：
  *   1. 扫描集合 = 真正会被发布的文件（`package.json` 的 `files` 白名单 + npm 必带文件），
- *      **不是**整个库库。开发文档、projectlog、docs 允许留本机路径。
+ *      **不是**整个仓库。开发文档、projectlog、docs 允许留本机路径。
  *   2. 命中就 `exit 1`，并逐条打印 `文件:行号 [规则] 原文`。
  *   3. 禁止用「正则放宽」「加白名单」来消红；要么改文件，要么这条规则不成立（改规则要写原因）。
+ *   4. **「扫过」不等于「验过」**：痕迹规则只看内容，管不了文件结构是否还成立。
+ *      所以另有 `STRUCTURAL` 一组：包入口/exports/bin/scripts 指向的文件必须存在、
+ *      `files` 白名单条目必须存在、LICENSE 正文必须完整。
+ *      来历：2026-11-26 一次批量改名把 `package.json` 的 `main` 改成了不存在的
+ *      `lib/bridie.js`，痕迹规则报「✅ 零命中」，包却装不上（探针报告 EGP-01/EGP-03）。
  *
  * 用法：
  *   node scripts/clean-gate.mjs            # 人类可读
@@ -54,7 +59,7 @@ const RULES = [
   {
     id: 'local-dir-name',
     why: '出题人本机的目录名',
-    // 只列真正属于「这台机器」的目录名；库库名（dsh-domain-role）是公开身份，不算痕迹。
+    // 只列真正属于「这台机器」的目录名；仓库名（dsh-post-owner）是公开身份，不算痕迹。
     re: /\b(?:xiangmu|rubbishbin|dsh-data|dshdesktop)\b/gi,
   },
   {
@@ -76,6 +81,105 @@ const RULES = [
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+/**
+ * 结构规则（与痕迹规则互补）：验证**包还能不能用**，而不是"内容干不干净"。
+ * 每条都要能指出：哪个文件、第几行、哪个字面值坏了。
+ */
+const STRUCTURAL_RULES = [
+  { id: 'pkg-parse', why: 'package.json 不是合法 JSON（npm 全部命令失效）' },
+  { id: 'pkg-entry-missing', why: 'package.json 的 main 指向不存在的文件（装上也 import 不到）' },
+  { id: 'pkg-exports-missing', why: 'package.json 的 exports 指向不存在的文件' },
+  { id: 'pkg-bin-missing', why: 'package.json 的 bin 指向不存在的文件（装了没有命令）' },
+  { id: 'script-target-missing', why: 'npm script 指向不存在的文件（一跑就崩）' },
+  { id: 'files-entry-missing', why: 'files 白名单里的条目在磁盘上不存在（发出去的包缺东西）' },
+  { id: 'license-broken', why: 'LICENSE 正文缺少标准 MIT 语句（多半被批量替换损坏）' },
+]
+
+/** 在文本里找某个字面值所在行号（找不到返回 0，表示"整文件级"）。 */
+function lineOf(text, needle) {
+  const idx = text.indexOf(needle)
+  if (idx < 0) return 0
+  return text.slice(0, idx).split('\n').length
+}
+
+/**
+ * 结构校验：不读规则表，直接按"这件事能不能用"来断言。
+ * 这一组的存在理由写在文件头口径第 4 条——痕迹规则会给出虚假的通过信号。
+ */
+function structuralHits(root) {
+  const hits = []
+  const add = (file, line, ruleId, why, match) => hits.push({ file, line, rule: ruleId, why, match, text: '' })
+  const pkgPath = path.join(root, 'package.json')
+  const exists = (rel) => {
+    try {
+      return fs.existsSync(path.join(root, String(rel)))
+    } catch {
+      return false
+    }
+  }
+
+  let text = ''
+  let pkg = null
+  try {
+    text = fs.readFileSync(pkgPath, 'utf8')
+    pkg = JSON.parse(text)
+  } catch (err) {
+    add('package.json', 0, 'pkg-parse', STRUCTURAL_RULES[0].why, String(err && err.message).slice(0, 160))
+    return hits
+  }
+
+  if (typeof pkg.main === 'string' && pkg.main && !exists(pkg.main)) {
+    add('package.json', lineOf(text, pkg.main), 'pkg-entry-missing', STRUCTURAL_RULES[1].why, pkg.main)
+  }
+
+  const walkExports = (value, trail) => {
+    if (typeof value === 'string') {
+      if (value.startsWith('./') && !exists(value)) {
+        add('package.json', lineOf(text, value), 'pkg-exports-missing', `${STRUCTURAL_RULES[2].why}：${trail}`, value)
+      }
+      return
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, sub] of Object.entries(value)) walkExports(sub, `${trail}.${key}`)
+    }
+  }
+  if (pkg.exports) walkExports(pkg.exports, 'exports')
+
+  if (typeof pkg.bin === 'string') {
+    if (!exists(pkg.bin)) add('package.json', lineOf(text, pkg.bin), 'pkg-bin-missing', STRUCTURAL_RULES[3].why, pkg.bin)
+  } else if (pkg.bin && typeof pkg.bin === 'object') {
+    for (const [name, target] of Object.entries(pkg.bin)) {
+      if (!exists(target)) add('package.json', lineOf(text, String(target)), 'pkg-bin-missing', `${STRUCTURAL_RULES[3].why}：${name}`, String(target))
+    }
+  }
+
+  for (const [name, raw] of Object.entries(pkg.scripts || {})) {
+    const cmd = String(raw)
+    for (const m of cmd.matchAll(/\bnode\s+(?:--?[\w-]+\s+)*([^\s"'`]+\.(?:mjs|cjs|js))/g)) {
+      const target = m[1]
+      if (target.startsWith('-') || exists(target)) continue
+      add('package.json', lineOf(text, cmd), 'script-target-missing', `${STRUCTURAL_RULES[4].why}：npm run ${name}`, target)
+    }
+  }
+
+  for (const entry of Array.isArray(pkg.files) ? pkg.files : []) {
+    const raw = String(entry)
+    const clean = raw.replace(/^!/, '')
+    if (clean.includes('*')) continue
+    if (!exists(clean)) add('package.json', lineOf(text, raw), 'files-entry-missing', STRUCTURAL_RULES[5].why, raw)
+  }
+
+  for (const name of ['LICENSE', 'LICENCE', 'LICENSE.md']) {
+    const abs = path.join(root, name)
+    if (!fs.existsSync(abs)) continue
+    const body = fs.readFileSync(abs, 'utf8')
+    const missing = ['Permission is hereby granted', 'THE SOFTWARE IS PROVIDED'].filter((needle) => !body.includes(needle))
+    if (missing.length) add(name, 0, 'license-broken', `${STRUCTURAL_RULES[6].why}：缺 ${missing.join(' / ')}`, '')
+  }
+
+  return hits
 }
 
 function isDir(p) {
@@ -180,23 +284,32 @@ function main() {
     return
   }
 
-  const hits = files.flatMap((rel) => scanFile(ROOT, rel))
+  const traceHits = files.flatMap((rel) => scanFile(ROOT, rel))
+  const structHits = structuralHits(ROOT)
+  const hits = [...traceHits, ...structHits]
   if (asJson) {
-    process.stdout.write(`${JSON.stringify({ ok: hits.length === 0, scanned: files.length, files, hits }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({
+      ok: hits.length === 0,
+      scanned: files.length,
+      traceRules: RULES.length,
+      structuralRules: STRUCTURAL_RULES.length,
+      files,
+      hits,
+    }, null, 2)}\n`)
     process.exitCode = hits.length ? 1 : 0
     return
   }
 
-  process.stdout.write(`clean-gate：扫描 ${files.length} 个发布面文件，规则 ${RULES.length} 条\n`)
+  process.stdout.write(`clean-gate：扫描 ${files.length} 个发布面文件，痕迹规则 ${RULES.length} 条 + 结构规则 ${STRUCTURAL_RULES.length} 条\n`)
   if (!hits.length) {
-    process.stdout.write('✅ 零命中：发布包里没有任何本机路径/凭据痕迹。\n')
+    process.stdout.write('✅ 零命中：既没有本机路径/凭据痕迹，入口、脚本与许可证结构也成立。\n')
     return
   }
   process.stdout.write(`❌ 命中 ${hits.length} 处：\n`)
   for (const h of hits) {
-    process.stdout.write(`  ${h.file}:${h.line}  [${h.rule}] ${h.why}\n      ${h.text}\n`)
+    process.stdout.write(`  ${h.file}${h.line ? `:${h.line}` : ''}  [${h.rule}] ${h.why}\n      ${h.match || h.text}\n`)
   }
-  process.stdout.write('\n修法：把本机路径换成占位符（<home> / <system-root> / <package-dir>）或相对路径；\n')
+  process.stdout.write('\n修法：痕迹命中 → 换成占位符或相对路径；结构命中 → 把指向改回真实文件。\n')
   process.stdout.write('     不要靠放宽规则或加白名单消红。\n')
   process.exitCode = 1
 }
