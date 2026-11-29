@@ -901,12 +901,17 @@ function menuFixture(options = {}) {
   return { registered, disposed, sideEffects, dispose }
 }
 
-kase('R43', '菜单路由恰好 5 条 exact，含宿主用户岗位管理；旧菜单别名与向导路由必须不在', async () => {
+kase('R43', '菜单路由恰好 7 条 exact，含宿主用户岗位管理；旧菜单别名与向导路由必须不在', async () => {
   const fixture = menuFixture()
   const paths = fixture.registered.map((route) => route.path).sort()
+  /* 2026-11-28（用户项4）：新增两条项目文件的受控出口——
+     GET  project-files（列出账本 / PROJECT.md / CHANGELOG.md 的实际路径）
+     POST open-reveal  （在资源管理器里定位白名单文件，**只接受项目名+种类，不接受路径**）。 */
   const expected = [
     '/api/dsh-domain-bridge/health',
     '/api/dsh-domain-bridge/hub/manage',
+    '/api/dsh-domain-bridge/hub/open-reveal',
+    '/api/dsh-domain-bridge/hub/project-files',
     '/api/dsh-domain-bridge/run',
     '/api/dsh-domain-bridge/state',
     '/api/dsh-domain-bridge/ui-open',

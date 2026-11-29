@@ -1,8 +1,12 @@
 /** DSH workbench routes for health, state, window focus, and session queries. */
 
+import { spawn } from 'node:child_process'
+import path from 'node:path'
+
 import { callerCwd, COMMAND_NAMES, formatReceipt } from './commands.js'
 import { hostOwnerAdmission } from './desk-auth.js'
 import { buildStateSnapshot } from './state.js'
+import { resolveProjectFacts } from '../../core/project-facts.js'
 import { LOCAL_ACTOR_ID, readBook, resolvePost } from '../../core/posts.js'
 import { claimPost } from '../../core/primitives.js'
 import { isCodexThreadId } from '../codex/relay-store.js'
@@ -10,6 +14,7 @@ import { createOwnerSession, readOwnerSessionView, resolveOwnerSessionTarget } f
 import { readPostContext } from '../../core/post-context.js'
 import { stateRoot } from '../../core/shared.js'
 import { buildUiOpenPayload } from '../../core/ui-open.js'
+import { listProjectFiles, resolveProjectFile } from '../../core/project-files.js'
 import { createProjectWithMaterials, describeOpenResult, needsWorkFile, normalizeFields, readProjectGoal, writeWorkFile } from './post-fields.js'
 import { requestPostDraft } from './post-drafts.js'
 import { withTenureTitle } from './session-title.js'
@@ -793,6 +798,79 @@ export function registerMenuRoutes(ctx, deps) {
     },
   })
   register({ kind: 'exact', path: `${ROUTE_PREFIX}/hub/manage`, handler: (req, res) => managePostAsOwner(ctx, deps, req, res) })
+
+  /* ── 2026-11-28（用户项4 / B6 补齐项3）：项目文件的受控出口 ──────────────────
+     GET  /hub/project-files?project=<名>   列出受控材料（账本 / PROJECT.md / 变更记录）与实际路径
+     POST /hub/open-reveal {project, kind}  在资源管理器里打开（文件：定位并选中；目录：打开目录）
+     ⚠ 页面**不能传路径**：只传项目名 + 白名单种类，路径一律由服务端按**账本确认的骨架**解析。
+     ⚠ 只读为主：GET 零写盘；POST 只打开资源管理器，不写账本、不写日志、不改状态。 */
+  const projectEnv = (projectName) => {
+    const dir = stateRoot(deps.config?.stateDir)
+    let facts = null
+    try {
+      /* PROJECT.md 与 changelog/ 的位置必须走**账本确认的骨架**：
+         `resolveProjectFacts` 会优先用账本里记的 `projects[].skeleton`，
+         账本没记才做受限深度发现——这正是"PROJECT.md 在子目录"那种项目能正确取到的原因。
+         上一版这里只用 `projects[].root` 拼 `PROJECT.md`，对子目录项目会**指向不存在的路径**。 */
+      facts = resolveProjectFacts({ stateDir: dir, project: projectName })
+    } catch (error) {
+      warn(`项目材料位置解析失败（${error?.message || String(error)}）⇒ 按未确认回报`)
+    }
+    return { stateDir: dir, facts }
+  }
+
+  register({
+    kind: 'exact',
+    path: `${ROUTE_PREFIX}/hub/project-files`,
+    handler: async (req, res) => {
+      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+      if (req.method && req.method !== 'GET') return writeJson(res, 405, { ok: false, error: '只接受 GET' })
+      try {
+        const url = new URL(req.url || '/', 'http://127.0.0.1')
+        const name = url.searchParams.get('project') || ''
+        writeJson(res, 200, listProjectFiles(projectEnv(name), name))
+      } catch (error) {
+        writeJson(res, 200, { ok: false, error: error?.message || String(error) })
+      }
+    },
+  })
+
+  register({
+    kind: 'exact',
+    path: `${ROUTE_PREFIX}/hub/open-reveal`,
+    handler: async (req, res) => {
+      if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: '只接受 POST' })
+      if (!guardWrite(req, res)) return
+      let body = {}
+      try {
+        const parsed = await readBody(req)
+        if (!parsed.ok) return rejectBody(res, parsed)
+        body = parsed.body || {}
+      } catch (error) {
+        return writeJson(res, 400, { ok: false, error: error?.message || String(error) })
+      }
+      const target = resolveProjectFile(projectEnv(body.project), body.project, body.kind)
+      if (!target.ok) return writeJson(res, 400, { ok: false, code: 'FILE_UNAVAILABLE', error: target.error })
+      try {
+        /* 2026-11-28（B6 补齐项3）：文件与目录分开处理——
+             文件 ⇒ `explorer /select,<path>`：打开所在文件夹并选中该文件；
+             目录 ⇒ `explorer <path>`：直接打开这个目录。
+             （`/select` 对目录会变成"选中目录本身"，不是"打开它"，所以必须分开。） */
+        if (process.platform === 'win32') {
+          const args = target.kindOf === 'dir' ? [target.path] : [`/select,${target.path}`]
+          spawn('explorer.exe', args, { detached: true, stdio: 'ignore' }).unref()
+        } else {
+          const dir = target.kindOf === 'dir' ? target.path : path.dirname(target.path)
+          spawn('xdg-open', [dir], { detached: true, stdio: 'ignore' }).unref()
+        }
+        return writeJson(res, 200, { ok: true, path: target.path, label: target.label, kindOf: target.kindOf })
+      } catch (error) {
+        return writeJson(res, 500, { ok: false, error: `无法打开文件位置：${error?.message || String(error)}` })
+      }
+    },
+  })
+
   return () => {
     for (const dispose of disposers) {
       try {

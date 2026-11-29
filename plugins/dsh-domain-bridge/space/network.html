@@ -138,6 +138,11 @@ input{font:inherit;color:inherit}
 @media (max-width:760px){.stage{--col-w:210px}}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 #view.dragging{cursor:grabbing}
+.graph-empty{
+  position:absolute;inset:0;display:grid;place-content:center;padding:16px;
+  text-align:center;color:var(--dim);pointer-events:none;
+}
+.graph-empty[hidden]{display:none}
 
 /* ---------- 右侧单列：筛选锚顶、详情锚底 ----------
    只保留一种形态（右上 + 右下），不再有「宽屏并排 / 窄屏堆叠」两套定位。
@@ -424,6 +429,7 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 
   <main class="stage" id="stage">
     <canvas id="view" tabindex="0" aria-label="文件三维图画布：拖拽旋转，滚轮缩放，右键或空格拖拽平移"></canvas>
+    <p id="graphEmpty" class="graph-empty" role="status" hidden></p>
 
     <aside class="panel left" id="pLeft" aria-label="筛选与图例">
       <div class="phead"><b>筛选</b><span id="filterMeta" style="margin-left:auto">—</span></div>
@@ -2687,9 +2693,11 @@ function boot() {
   }
   readTokens();
   if (!V || !NODES.length) {
-    $('snapMeta').textContent = '未读到 space.data.js：确认它与本页面同目录，或重跑构建器。';
+    const message = V ? '没有可展示的文件关系' : '当前实例缺少文件三维图数据';
+    $('graphEmpty').textContent = message;
+    $('graphEmpty').hidden = false;
+    $('snapMeta').textContent = message;
     $('stErr').textContent = '无数据';
-    toast('未读到 space.data.js（页面通过 <script src> 加载数据）', true);
     draw(); kick(); return;
   }
   buildChips();
@@ -2867,26 +2875,8 @@ function loop(ts) {
 /* blob: 文档没有 base 路径 → 资源与跳转一律用 origin 拼绝对地址（file: 下退回相对） */
 const ORIGIN = window.__ORIGIN || '';
 const abs = (p) => (ORIGIN ? ORIGIN + '/api/dsh-domain-bridge/hub/view/' : '') + p;
-let __booted = false;
-function bootOnce() { if (__booted) return; __booted = true; boot(); }
-if (window.SPACE) bootOnce();
-else {
-  window.__BOOT_SPACE = bootOnce;
-  // 嵌入态先标上：boot() 要等数据才跑，页头必须一进来就收掉（否则会先闪一遍本页标题）
-  try {
-    if (new URLSearchParams(location.search).get('embed') === '1') document.documentElement.classList.add('embed');
-  } catch (e) { /* 没有 URLSearchParams 也不该让页面停摆 */ }
-  // 头里的 loader 可能在主脚本执行前就把数据取回来了（onload 早于 __BOOT_SPACE 赋值），所以补一个轮询
-  let __tries = 0;
-  const __timer = setInterval(() => {
-    if (__booted) { clearInterval(__timer); return; }
-    if (window.SPACE || ++__tries > 80) {
-      clearInterval(__timer);
-      if (!window.SPACE) { try { window.__errors.push('space.data.js 未就绪：' + abs('space.data.js')); } catch (e) {} }
-      bootOnce();
-    }
-  }, 100);
-}
+// The blocking data script has already loaded or failed by this point.
+boot();
 
 })();
 

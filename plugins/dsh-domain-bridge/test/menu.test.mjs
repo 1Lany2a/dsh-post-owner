@@ -108,7 +108,12 @@ const ok = (condition, message) => { assert.ok(condition, message); passed++ }
   const context = readPostContext({ book: book(), actorSessionId: LOCAL_ACTOR_ID, postId: main.postId })
   ok(context.ok && context.duty.text === projectRequest.note && context.project.sections['项目共同目标'].text === projectRequest.projectGoal &&
     context.own.longTerm.text === projectRequest.longTerm && context.own.shortTasks.text === projectRequest.shortTasks, '四项内容从同一岗位正文读回')
-  ok(context.project.sections['跨岗事项'].text.includes(projectRequest.brief) && fs.existsSync(path.join(created.body.root, 'CHANGELOG.md')), '延期填写需求与项目文件存到同名目录')
+  /* 2026-11-28（B6 补齐项2）：新建项目**不再**写 `CHANGELOG.md`（那是插件发版史格式），
+     改为建 `changelog/` 目录——用户确认项目变更记录放这里，每条变更单独一份 Markdown。 */
+  ok(context.project.sections['跨岗事项'].text.includes(projectRequest.brief) &&
+    fs.existsSync(path.join(created.body.root, 'changelog')) &&
+    fs.statSync(path.join(created.body.root, 'changelog')).isDirectory(), '延期填写需求存到跨岗事项，项目变更记录目录 changelog/ 已建立')
+  ok(!fs.existsSync(path.join(created.body.root, 'CHANGELOG.md')), '新建项目不再生成旧式 CHANGELOG.md')
   const retry = await manage(projectRequest)
   ok(retry.body.replayed && retry.body.postId === main.postId, '同号提交不会重复建项目或主岗')
   const protect = await manage({ action: 'terminate', postId: main.postId, revision: main.revision, operationId: 'ui-owner-project-protected' })

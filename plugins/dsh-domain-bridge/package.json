@@ -41,6 +41,7 @@
     "lib/",
     "bin/",
     "space/desk.html",
+    "templates/",
     "cordis.patch.yml",
     "README.md",
     "CHANGELOG.md",

@@ -32,6 +32,11 @@ import {
   resolveProjectFacts,
   systemSkeletonEntries,
 } from '../../core/project-facts.js'
+import {
+  CHANGELOG_DIR,
+  inspectProjectFile,
+  projectSkeletonText,
+} from '../../core/project-materials.js'
 
 /** .gitignore 的标准条目（逐字照抄 init-project.ps1 的 $StandardEntries，不改一字）。 */
 export const STANDARD_GITIGNORE_ENTRIES = ['logs/', 'projectlog/', '.main-writer-flag', '*.tmp', '*.bak*']
@@ -384,16 +389,34 @@ export function resolveSystemRoot(config) {
   return resolveRoot(configuredSystemRoot(config).value)
 }
 
-/** 模板目录：显式配置 > <体系根>\templates。 */
+/**
+ * 模板目录：显式配置 > <体系根>\templates > **插件包内 templates/**（2026-11-28 新增）。
+ *
+ * 为什么要加第三档：B6 补齐项 2 要求「提供一份随插件可用的项目变更记录模板」。
+ * 前两档都住在用户的体系根里——新装的环境里通常没有 `templates/`，
+ * 于是"随插件可用的模板"实际上不存在。包内 `templates/` 进 `package.json` 的 files 白名单，
+ * 随插件一起发，开箱就能用。**前两档仍然优先**，用户手里的模板不会被包内模板顶掉。
+ */
 export function templatesDirOf(config, systemRoot) {
   const explicit = resolveRoot(config?.templatesDir)
   if (explicit) return explicit
-  if (!systemRoot) return ''
-  try {
-    return path.join(systemRoot, 'templates')
-  } catch {
-    return ''
+  if (systemRoot) {
+    try {
+      const sys = path.join(systemRoot, 'templates')
+      if (exists(sys)) return sys
+    } catch {
+      /* 体系根算不出来就走包内 */
+    }
   }
+  /* 包内模板：本文件在 <pkg>/lib/adapters/dsh/ 下，向上三级即包根。 */
+  try {
+    const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+    const bundled = path.resolve(here, '..', '..', '..', 'templates')
+    if (exists(bundled)) return bundled
+  } catch {
+    /* 拿不到就返回空：调用方会退到最小骨架并标「需人工」 */
+  }
+  return ''
 }
 
 /** 存在性检查：一律返回 boolean，任何异常都当「不存在」（绝不抛）。 */
@@ -440,21 +463,10 @@ function writeText(file, text) {
  * 两个 `- （…）` 占位条目是**故意的**：骨架本来就要给人一条起手项，解析后就是一条待办。
  */
 function projectSkeleton(name) {
-  /* B6（2026-11-16）：新项目的 `PROJECT.md` 用 B1/B6 的三节（项目共同目标 / 项目约束 / 跨岗事项），
-     同时保留旧自动出卡仍在读的「当前状态」「下一步」。两份读者的口径不同：
-       · 岗位正文读取（`core/post-context.js`）读前三节；
-       · 未给 `task`/`brief` 的会话创建（旧出卡）读后两节。
-     两节都写进最小骨架，是为了让"新建的项目"同时满足两条已有读取路径——不是要人维护两份状态：
-     状态与下一步本来就该由项目主会话更新，而前三节变化频率低。 */
-  return (
-    `# ${name}\n\n> 唯一写者：本项目主会话。\n\n` +
-    '## 项目共同目标\n\n- （这个项目长期要达成什么；一条一行）\n\n' +
-    '## 项目约束\n\n- （不能违反的边界：技术、合规、资源）\n\n' +
-    '## 跨岗事项\n\n- （哪个岗位给哪个岗位提供什么；没有就留空）\n\n' +
-    '## 当前状态\n\n- （做到哪了、卡在哪；一条一行。旧自动出卡读这一节，保留兼容）\n\n' +
-    '## 下一步\n\n- （接下来做什么。旧自动出卡读这一节，保留兼容）\n\n' +
-    '## 已知坑\n'
-  )
+  /* 2026-11-28（B6 补齐项1）：骨架**只有一份**，在 core/project-materials.js。
+     本函数保留为薄包装：`/project fill` 与「新建项目」写出来的 PROJECT.md 逐字同源，
+     不会再出现"新建的"和"补全的"两种形状。 */
+  return projectSkeletonText({ name })
 }
 
 /**
@@ -492,9 +504,12 @@ function templateFirstBuild(templatesDir, candidates, skeleton) {
  *     旧文件保留，已有任务的明确引用继续有效；只是不再**要求**每个项目先建知识库才能起步。
  *   · `projectlog/` —— 归 DSH skill 管理（审计日志），不是体系骨架。它的 `.gitignore` 忽略项保留
  *     （skill 仍会往那里写），但体系不再"默认创建、默认检查"。
- * `changelog/` 从来不在默认清单里：它是项目变更记录，按项目自己的约定与实际需要创建。
+ * `changelog/` 在**项目根**（与 `.gitignore` 同一基准），不在骨架目录：
+ *   B6 示例里 PROJECT.md 在 `docs/`，而 `changelog/` 与 `docs/` 平级。
+ *   2026-11-28 起进默认清单（用户确认项目变更记录放这里，每次变更单独一份 Markdown），
+ *   补全档只建空目录，模板随插件分发。
  *
- * `.gitignore` 永远在**项目根**：它是版本控制的东西，跟着仓库走，不跟着骨架走。
+ * `.gitignore` 与 `changelog/` 永远在**项目根**：跟着仓库走，不跟着骨架走。
  */
 export function buildProjectInventory(templatesDir, facts) {
   const skeleton = facts && facts.skeleton ? facts.skeleton : null
@@ -505,8 +520,20 @@ export function buildProjectInventory(templatesDir, facts) {
     {
       path: rel((skeleton && skeleton.projectFile) || 'PROJECT.md'),
       kind: 'file',
+      contentKind: 'project',
       note: '主会话唯一写者的项目状态文档（项目共同目标 / 约束 / 跨岗事项）',
       build: templateFirstBuild(templatesDir, ['PROJECT-模板.md', 'PROJECT.md', 'PROJECT.template.md'], projectSkeleton),
+    },
+    {
+      /* 2026-11-28（B6 补齐项2；项目主验收反馈②修正）：项目变更记录目录。
+         **位置跟项目材料根走——也就是项目根，不加骨架前缀。**
+         依据 B6 第 74–82 行的目录示例：PROJECT.md 在 `docs/`，而 `changelog/` 与 `docs/` **平级**，
+         都在项目根下。我上一版跟着 skeletonRoot 走，于是 `docs/BRIEF.md` 那种项目会去计划
+         `docs/changelog`——错的。
+         **只建空目录**：模板随插件分发，项目里只放自己的记录。 */
+      path: CHANGELOG_DIR,
+      kind: 'dir',
+      note: '项目变更记录目录（项目根下；每次变更单独一份 Markdown，模板见插件 templates/）',
     },
     { path: rel(dirs.proposals), kind: 'dir', note: '提案机制目录（项目既有约定，保留）' },
   ]
@@ -526,6 +553,28 @@ function inspectEntry(root, entry, { check, at, name }) {
   const abs = path.resolve(root, entry.path)
   const base = { path: entry.path, kind: entry.kind, note: entry.note, createdAt: null }
   if (exists(abs)) {
+    /* 2026-11-28（B6 补齐项1）：**已有文件一字不改**，但要把"有没有内容"分开报：
+       · 空骨架 ⇒ 报「只有空骨架，待维护」（不是"已完成"，也不是"缺失"）；
+       · 有正文 ⇒ 报「文件已存在（一字未改）」。
+       前端靠这个区分「缺失」与「只有骨架、待维护」两种完全不同的反馈。
+       ⚠ 只对 PROJECT.md 这类「正文文件」做判定；目录与 .gitignore 不适用。 */
+    const contentKind = entry.contentKind === 'project' ? inspectProjectFile(abs) : null
+    if (contentKind && contentKind.ok && contentKind.state !== 'missing') {
+      const pending = contentKind.pendingSections && contentKind.pendingSections.length
+      return {
+        ...base,
+        status: contentKind.state === 'skeleton' || contentKind.state === 'partial' ? 'manual' : 'exists',
+        contentState: contentKind.state,
+        pendingSections: contentKind.pendingSections || [],
+        statusNote: contentKind.state === 'skeleton'
+          ? `文件已存在（一字未改）—— 只有空骨架，${pending ? `${pending} 节` : ''}待项目主维护`
+          : (contentKind.state === 'partial'
+            ? `文件已存在（一字未改）—— 待维护：${(contentKind.pendingSections || []).join('、')}`
+            : (contentKind.state === 'legacy'
+              ? '文件已存在（一字未改）—— 旧格式（只有「当前状态 / 下一步」），可读但建议迁到现行三节'
+              : '文件已存在（一字未改）')),
+      }
+    }
     return {
       ...base,
       status: 'exists',
@@ -619,14 +668,23 @@ function ensureGitignore(root, { check, at }) {
 
 /** 把内部条目投影成回执条目（只给相对路径 + 说明，不给绝对路径噪音）。 */
 function summarize(entries) {
-  return entries.map((entry) => ({
-    path: entry.path,
-    kind: entry.kind,
-    status: entry.status,
-    note: entry.note ?? null,
-    statusNote: entry.statusNote ?? null,
-    createdAt: entry.createdAt ?? null,
-  }))
+  return entries.map((entry) => {
+    const row = {
+      path: entry.path,
+      kind: entry.kind,
+      status: entry.status,
+      note: entry.note ?? null,
+      statusNote: entry.statusNote ?? null,
+      createdAt: entry.createdAt ?? null,
+    }
+    /* 2026-11-28（B6 补齐项1）：内容状态必须透传到回执——
+       「缺失 / 只有空骨架 / 部分待维护 / 齐全 / 旧格式」是**五种不同的反馈**，
+       前端与项目主靠 contentState 区分，只留 statusNote 一句话不够结构化。
+       只在字段存在时加，既有条目的形状一个字节都不变。 */
+    if (entry.contentState !== undefined) row.contentState = entry.contentState
+    if (entry.pendingSections !== undefined) row.pendingSections = entry.pendingSections
+    return row
+  })
 }
 
 /** 体系层：只检查，不创建（check 档与补全档行为完全一致，都是只读）。 */

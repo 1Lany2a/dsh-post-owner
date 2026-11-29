@@ -64,10 +64,60 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
     '拓扑页读账本投影 /state')
   ok(topo.includes('function applyLedgerNodes()') && topo.includes('function rebuildScene()'),
     '快照里没有的岗位按账本补节点，快照本身不改')
-  ok(topo.includes("if (postStateOn.size) {") && topo.includes('function liveRowOfNode(n)'),
-    '「岗位（账本）」状态过滤生效')
+  ok(topo.includes("if (n.type === 'domain' && postStateOn.size) {") && topo.includes('function liveRowOfNode(n)'),
+    '「岗位（账本）」状态过滤只作用于岗位节点')
   ok(topo.includes("dCard('岗位（账本）'") && topo.includes('四段正文（职责 / 项目共同目标 / 本岗长期目标 / 短期任务）'),
     '详情卡里有账本状态，并说明四段正文去哪儿看')
+
+  {
+    const source = (start, end) => topo.slice(topo.indexOf(start), topo.indexOf(end))
+    const buildTopology = runInNewContext(`
+      (state, RAW_NODES = [], edges = []) => {
+        const A = { edges }
+        const SESSION_NODE_TYPES = new Set(['system-session', 'project-session', 'domain-session'])
+        const snapshotNodes = () => RAW_NODES
+        const shortId = (sid) => sid
+        const LIVE = { state, byKey: new Map(state.posts.map((p) => [p.key, p])),
+          extraProjects: [], hidden: new Set(), terminatedRows: new Map() }
+        ${source('const LV =', 'const LIVE_SIDS =')}
+        ${source('const isMainPost =', 'function liveDutyBySession()')}
+        ${source('function nodesOfPostRow(row)', 'function rebuildLiveIndex()')}
+        const graph = applyLedgerNodes()
+        graph.edges = topologyEdges(graph.edges, new Map(graph.nodes.map((node) => [node.id, node])))
+        return graph
+      }
+    `)
+    const main = { key: 'alpha:lead', project: 'alpha', name: 'lead', layer: 'project', sessionId: 's-main' }
+    const worker = { key: 'alpha:worker', project: 'alpha', name: 'worker', layer: 'domain', sessionId: 's-worker' }
+    const vacant = { key: 'beta:lead', project: 'beta', name: 'lead', layer: 'project', sessionId: null }
+    const projects = [{ name: 'alpha' }, { name: 'beta' }, { name: 'empty' }]
+    const oldNodes = [
+      { id: 'old-alpha', type: 'project', name: 'alpha' },
+      { id: 'old-head', type: 'domain', props: { key: main.key } },
+      { id: 'old-head-session', type: 'project-session', props: { sessionId: main.sessionId } },
+      { id: 'old-worker-session', type: 'domain-session', props: { sessionId: worker.sessionId } },
+    ]
+    const oldEdges = [
+      { type: 'has_project_session', from: 'old-alpha', to: 'old-head-session' },
+      { type: 'serves', from: 'old-worker-session', to: 'old-alpha' },
+    ]
+    const graph = buildTopology({ projects, posts: [main, worker, vacant] }, oldNodes, oldEdges)
+    const alpha = graph.nodes.find((node) => node.name === 'alpha')
+    const beta = graph.nodes.find((node) => node.name === 'beta')
+    ok(alpha?.id === 'old-alpha' && alpha.props.key === main.key && alpha.props.sessionId === main.sessionId,
+      '项目沿用同一节点，合并主岗及其现任')
+    ok(beta?.props.key === vacant.key && beta.props.sessionId === null && graph.nodes.some((n) => n.name === 'empty'),
+      '空缺主岗和无岗位项目均保留项目节点')
+    ok(graph.nodes.filter((n) => n.type === 'domain').length === 1 && !graph.nodes.some((n) => n.id === 'old-head-session'),
+      '岗位层只保留普通岗位，单独担任主岗的会话合入项目节点')
+    ok(graph.edges.length === 2 && graph.edges.some((e) => e.type === 'contains' && e.from === alpha.id) &&
+      graph.edges.some((e) => e.type === 'holds' && e.to === 'old-worker-session'),
+      '旧快照跨层线被剔除，保留项目到普通岗位、普通岗位到现任会话两段')
+    const shared = buildTopology({ projects, posts: [main, { ...worker, sessionId: main.sessionId }, vacant] })
+    ok(shared.nodes.filter((n) => n.type === 'domain-session').length === 1 &&
+      shared.edges.some((e) => e.type === 'holds' && e.to === 'ledger-session:' + main.sessionId),
+      '同一会话兼任主岗与普通岗位时，普通岗位仍有真实的会话连线')
+  }
 
   /* 2026-11-24 verification N1：账本补出来的节点必须进入层内打包，否则没有 pos、也没有 layerNo，
      draw() 每帧读 n.pos[0] 抛 "Cannot read properties of undefined (reading '0')"，整图停在最后一帧。
@@ -381,8 +431,16 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
   /* ③ 空槽适度加深：托盘与 .slot-empty 都走同一个变量，且比原来的 .10 深 */
   ok(/--slot-inset-deep:inset 0 1px 3px rgba\(0,0,0,\.26\)/.test(hub), '质感：暗色空槽内凹加深到 .26')
   ok(/--slot-inset-deep:inset 0 1px 3px rgba\(60,60,70,\.16\)/.test(hub), '质感：亮色空槽内凹加深到 .16')
-  ok(/\.post-slot\{[\s\S]{0,300}?box-shadow:var\(--slot-inset-deep/.test(hub), '质感：托盘凹槽用加深后的内阴影')
-  ok(/\.slot-empty\{[\s\S]{0,300}?box-shadow:var\(--slot-inset-deep/.test(hub), '质感：.slot-empty 用加深后的内阴影')
+  /* ⚠ 用"取整条规则"而不是"固定 300 字符窗口"：
+     窗口会被后来加的注释撑爆，我这轮已经被这个绊了三次。 */
+  const ruleOf = (sel) => {
+    const i = hub.indexOf(sel)
+    if (i < 0) return ''
+    const end = hub.indexOf('}', i)
+    return end < 0 ? hub.slice(i) : hub.slice(i, end + 1)
+  }
+  ok(/box-shadow:var\(--slot-inset-deep/.test(ruleOf('.post-slot{')), '质感：托盘凹槽用加深后的内阴影')
+  ok(/box-shadow:var\(--slot-inset-deep/.test(ruleOf('.slot-empty{')), '质感：.slot-empty 用加深后的内阴影')
   ok(!/box-shadow:inset 0 1px 2px rgba\(0,0,0,\.10\)/.test(hub), '质感：老的浅内阴影不再直接写死（必须走变量）')
 
   /* ④ 这一轮不改的东西：布局尺寸、外层卡阴影、内层槽阴影 */
@@ -397,8 +455,21 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
   ok(/--slot-top-line:rgba\(70,70,78,\.26\)/.test(hub), '顶边：亮色用中性灰 rgba(70,70,78,.26)（不用纯黑，免得发脏）')
   ok(/--slot-top-line:var\(--slot-lip\)/.test(hub), '顶边：暗色取回 --slot-lip（保持原来的亮线，用户明确要求不变）')
   ok(!/--slot-top-line:rgba\(0,0,0/.test(hub), '顶边：暗色不许再设暗线（那是上一版误改）')
-  ok(/\.slot\[data-sid\]:not\(\.is-vacant\):not\(\.is-terminated\)\{[\s\S]{0,200}?border-top-color:var\(--slot-top-line/.test(hub),
-    '顶边：在岗卡选择器取 --slot-top-line')
+  /* 2026-11-28（用户项3）：上缘口径**改了**——
+     用户看截图后要求"先试与下边缘呼应的柔化效果，提升厚度和层次感"。
+     以前那条锐利实线（--slot-top-line 直接当 border-top-color）正是他要改掉的东西。
+     新口径：
+       · 顶边颜色退到与其余三边同一档（--slot-line），不再是"最亮的那条"；
+       · 上缘光感交给 inset 柔光（--slot-glow-soft / --slot-glow），与底部 --slot-shade 呼应；
+       · 边框仍 1px，盒子尺寸与命中区域不变。
+     ⚠ 变量 --slot-top-line 已不再被消费，但仍作为**旧口径留档**保留在主题里，
+       删它要单独一轮（有别的主题映射在引用它的取值语义）。 */
+  ok(/border-top-color:var\(--slot-line\)/.test(
+    hub.slice(hub.indexOf('.slot[data-sid]:not(.is-vacant):not(.is-terminated){'),
+      hub.indexOf('.slot[data-sid]:not(.is-vacant):not(.is-terminated){') + 700)),
+    '顶边（项3）：在岗卡顶边退到与其余三边同档，不再用最亮的实线')
+  ok(/--slot-glow-soft:/.test(hub), '顶边（项3）：上缘柔光变量存在（与底部暗边成对）')
+  ok(/inset 0 2px 3px -2px var\(--slot-glow\)/.test(hub), '顶边（项3）：上缘用扩散柔光而非硬边')
   ok(!/border-top-color:var\(--slot-lip-strong/.test(hub), '顶边：不再回退到 --slot-lip-strong')
   {
     const start = hub.indexOf('.slot[data-sid]:not(.is-vacant):not(.is-terminated){')
@@ -418,7 +489,7 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
   ok(/background:var\(--slot-main\)/.test(sel), '提亮：在岗片底色取 --slot-main（与主岗卡同一档）')
   ok(/var\(--shadow-slot-up\)/.test(sel), '提亮：投影仍用 --shadow-slot-up')
   ok(!/--shadow-slot-up-main/.test(sel), '提亮：不许改成更厚的 --shadow-slot-up-main（用户明确说不用）')
-  ok(/border-top-color:var\(--slot-top-line/.test(sel), '提亮：顶边仍是上一轮定稿的 --slot-top-line，不受影响')
+  ok(/border-top-color:var\(--slot-line\)/.test(sel), '提亮：顶边按项3改成与三边同档（不再用最亮实线），提亮本身不受影响')
   /* 卡头规则不许被带上 background（它本来就是 --slot-main，重复也算"碰了"） */
   const mainSel = hub.slice(hub.indexOf('.slot[data-sid].is-main:not(.is-vacant),'), hub.indexOf('.slot[data-sid].is-main:not(.is-vacant),') + 300)
   ok(!/background:var\(--slot-main\)/.test(mainSel), '提亮：卡头规则里不许重复写 background（卡头不动）')
@@ -445,6 +516,94 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
   }
   /* 展开/收起本身仍由 .hd 点击驱动 */
   ok(/c\.open = !c\.open;/.test(hub), '收起 bug：.hd 点击的切换逻辑本身未改')
+}
+
+/* 11. 任职历史取数（2026-11-28）：`tenure.posts` 是**数组**，不是以 postId 为键的对象。
+   verification 实测过「拿字符串索引数组 ⇒ undefined ⇒ 离岗恒 0」这个真实缺陷，
+   这里钉死：前端必须先按 postId 在数组里 find，并对对象形状兼容。 */
+{
+  const hub = readPage('hub.html')
+  ok(/Array\.isArray\(tenurePosts\)/.test(hub), '任职历史：前端识别 tenure.posts 是数组')
+  ok(/tenurePosts\.find\(\(r\) => r && String\(r\.postId\) === String\(pid\)\)/.test(hub),
+    '任职历史：按 postId 在数组里 find（不再用字符串索引数组）')
+  /* 关键：不能**不判形状**就直接 tenurePosts[postId] —— 那正是离岗恒 0 的成因。
+     允许的是"先在 Array.isArray 分支里 find，对象分支才用键取"。 */
+  ok(/else if \(tenurePosts && typeof tenurePosts === 'object'\)[\s\S]{0,120}tenurePosts\[/.test(hub),
+    '任职历史：键取值只出现在"对象形状"分支里，不是无条件拿字符串索引数组')
+  ok(/Array\.isArray\(index\)/.test(hub), '项目会话历史：同样识别 projects 是数组')
+}
+
+/* ---------- 2026-11-28 补充派工：四项界面修整 ---------- */
+{
+  const hub = readPage('hub.html')
+  /* 项1：只去掉「窗口未开」这条可见角标。
+     ⚠ 判断口径必须保留 —— k:'off' 还在，只是显示文字变空；metaHtml 见空就不渲染那个 span。
+     「在岗/空缺语义、卡片动作、窗口检测」全都不许动。 */
+  ok(!/'窗口未开'/.test(hub.replace(/\/\*[\s\S]*?\*\//g, '')),
+    '项1：代码里不再有可见文案「窗口未开」（注释里的说明不算）')
+  ok(/\{ k:'off', t:'' \}/.test(hub), '项1：off 状态仍然存在，只是显示文字为空（语义没删）')
+  ok(/\$\{st\.t \? `<span class=\"st st-\$\{st\.k\}\">/.test(hub),
+    '项1：标题为空时不渲染状态角标（空 span 也不留）')
+  /* 窗口检测与在岗判定保持原样 */
+  ok(/s\.state === 'on'/.test(hub) && /s\.state === 'vacant'/.test(hub), '项1：在岗/空缺判定逻辑未改')
+
+  /* 项2：去掉「会话历史 · 项目文件」说明字样，但入口/箭头/内容都要在。 */
+  /* ⚠ 只查**代码行**：注释里保留这段字样是为了说明"删了什么"，不算回归。 */
+  const hubCode = hub.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  ok(!/会话历史 · 项目文件/.test(hubCode), '项2：不再有「会话历史 · 项目文件」说明字样')
+  ok(!/proj-facts-hint/.test(hubCode), '项2：配套的 .proj-facts-hint 样式一并清掉')
+  ok(/class="proj-facts-sum"/.test(hub) && /<i class="caret"/.test(hub),
+    '项2：可展开入口与下拉箭头保留')
+  ok(/data-project-body=/.test(hub), '项2：展开后的内容容器保留')
+
+  /* 项3（最终口径 —— 项目主验收反馈）：
+     「保留外层项目底板现在的读数，把新半径**限定到项目卡外框**，恢复共享变量原值和
+      因此引入的其他补偿改动。」
+     ⚠ 我上一轮改的是全局 `--r-card`，那会连带加圆 `.card-new`（新建项目卡）/
+       `.post-details`（岗位详情弹窗）/`.panel`/`.pane` 等共享该变量的控件 —— 那些都不该变。
+     现在：`--r-card` 恢复原值（深 6 / 浅 9），只给 `.card` 单独赋 `--r-board`。 */
+  ok(/--r-card:6px/.test(hub) && /--r-card:9px/.test(hub),
+    '项3：共享变量 --r-card 恢复原值（深 6 / 浅 9）——其它控件不许被一起加圆')
+  ok(/\.card\{--r-board:12px\}/.test(hub), '项3：项目外框单独赋深色 12px')
+  ok(/html\[data-theme="light"\] \.card\{--r-board:14px\}/.test(hub), '项3：项目外框浅色 14px')
+  ok(/\.card\{[\s\S]{0,240}border-radius:var\(--r-board\)/.test(hub), '项3：只有 .card 用 --r-board')
+  /* 卡片侧维持原始半径（一个字节不改） */
+  ok(/--post-r:calc\(var\(--r-well\) \+ 3px\)/.test(hub), '项3：岗位卡维持 r-well + 3px')
+  ok(/--post-tray-r:calc\(var\(--r-well\) \+ 6px\)/.test(hub), '项3：逐岗托盘维持 r-well + 6px')
+  ok(/\.hd\{[^}]*border-radius:calc\(var\(--r-well\) \+ 5px\)/.test(hub), '项3：项目主卡维持 r-well + 5px')
+  /* 作用范围：除 .card 外，再没有别处消费 --r-board */
+  const boardUsers = (hub.match(/var\(--r-board\)/g) || []).length
+  ok(boardUsers === 1, `项3：--r-board 只被 .card 一处消费（实际 ${boardUsers} 处）`)
+  /* 共享变量仍被原有几处消费（证明没被删掉、也没被 --r-board 顶替）。
+     用"取整条规则"的切片，不用固定字符窗口 —— 注释会把窗口撑爆。 */
+  const ruleAt = (sel) => {
+    const i = hub.indexOf(sel)
+    if (i < 0) return ''
+    const end = hub.indexOf('}', i)
+    return end < 0 ? hub.slice(i) : hub.slice(i, end + 1)
+  }
+  ok(/border-radius:var\(--r-card\)/.test(ruleAt('.card-new{')), '项3：新建项目卡仍走 --r-card（沿用已部署版半径）')
+  ok(/border-radius:var\(--r-card\)/.test(ruleAt('.post-details{')), '项3：岗位详情弹窗仍走 --r-card（沿用已部署版半径）')
+
+  /* 项4：顶边口径**又改回来了**（2026-11-28 用户看图后要求）。
+     历史：先要"柔和但要有描边"⇒ 我加了一层 ::before 渐变过渡带；
+     用户看图后判定"卡片顶上多了一道雾面阴影，不如原来干净"，要求**撤掉渐变**回到原样。
+     所以现在断言的是反向：描边整圈保留，但**不再有**上表面渐变层。 */
+  ok(/border-top-color:var\(--slot-line\)/.test(hub),
+    '项4：顶边描边与其余三边同色 ⇒ 圆角处连续、不断线')
+  ok(!/border-top-color:transparent/.test(hub), '项4：不许为了"柔和"把描边整个去掉（会和底板糊在一起）')
+  ok(!/\.slot\[data-sid\]:not\(\.is-vacant\):not\(\.is-terminated\)::before\{/.test(hub),
+    '项4：上缘渐变层 ::before 已撤掉（用户要求改回原来的一行描边）')
+  ok(!/--slot-lip-soft/.test(hub), '项4：--slot-lip-soft 已随渐变层一并删除（不留死变量）')
+  ok(!/mask-image:linear-gradient\(to right, transparent 0, #000 12px/.test(hub),
+    '项4：渐变带的左右淡出遮罩也已删除')
+
+  /* 2026-11-29（第一阶段）：项目文件里新增的 postlog 一项，必须有**自己**的状态说明。
+     它与 changelog 语义不同：postlog/ 是按需创建的，"还没有"是正常状态而不是缺失，
+     所以不能走 default 分支（那会显示成"还没有变更记录"或干脆没有徽标）。 */
+  ok(/f\.kind === 'postlog'/.test(hub), '项5：项目文件行里有 postlog 的独立分支')
+  ok(/个岗位有记录/.test(hub), '项5：postlog 存在时显示"几个岗位有记录"')
+  ok(/首次写入时创建/.test(hub), '项5：postlog 缺失时说明"按需创建"，不显示成错误')
 }
 
 console.log(`[hub-layout-detail] 用例 ${passed} 条全部通过`)

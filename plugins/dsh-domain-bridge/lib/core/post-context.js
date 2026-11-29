@@ -25,7 +25,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { POST_ACTIONS, canManage } from './authority.js'
 import { normalizeProjects } from './bindings.js'
+import { MAINTENANCE_DUTIES_TEXT } from './maintenance-duties.js'
+import { PHASE_STATUSES, parsePhases, splicePhases } from './project-materials.js'
 import { resolveProjectFacts } from './project-facts.js'
+/* ⚠ 与 `project-records.js` 互相 import（那边要 `progressFileStem` 保证两处路径同一套编码）。
+   ESM 循环在这里是安全的：两个模块的顶层都只有常量/函数声明，谁都不在求值阶段调用对方的绑定；
+   调用都发生在 `readPostContext()` 里，那时两边都已完成求值。改动时别把对方的调用提到顶层。 */
+import { readPostlogLatest } from './project-records.js'
 import { authorityOf, readBook, resolvePost } from './posts.js'
 import { stateRoot } from './shared.js'
 
@@ -156,6 +162,16 @@ export function isInside(root, target) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
+/** 绝对路径 → 项目根内的**相对路径**（正斜杠）。越界或没有根 ⇒ 空串（不编一个像样的路径出来）。 */
+function relPathOf(root, target) {
+  const base = textOf(root)
+  const abs = textOf(target)
+  if (!base || !abs) return ''
+  const rel = path.relative(path.resolve(base), path.resolve(abs))
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return ''
+  return rel.split(path.sep).join('/')
+}
+
 /* ------------------------------------------------------------------ 主入口 */
 
 /**
@@ -166,6 +182,7 @@ export function isInside(root, target) {
  * @param {object} [input.book]         账本对象（调用方已经读过时传进来，免得同一次操作读两遍）
  * @param {string} input.postId         目标岗位
  * @param {string} input.actorSessionId 读取者会话 id（权限判定唯一来源）
+ * @param {boolean} [input.full]        true＝摘要不做截断（`/context --full`）；默认限量，按需再看全文
  *
  * @returns {object} 成功形状：
  * ```
@@ -173,10 +190,15 @@ export function isInside(root, target) {
  *   ok:true, postId, revision, ownerSessionId, revisionOk:true,
  *   as: {sessionId, role:'owner'|'manager'},
  *   duty:     {text, source:'posts.json#post.note', empty},
- *   project:  {name, root, rootSource, projectFile, projectFileExists,
+ *   project:  {name, root, rootSource, projectFile, relPath, projectFileExists,
  *              sections:{项目共同目标,项目约束,跨岗事项}, legacy:{当前状态,下一步}, gaps:[]},
+ *   phases:   {ok, items:[{title,expected,owner,acceptance,status,statusValid,missing}],
+ *              source:{path, relPath, section}, note},
  *   own:      {relPath, path, status:'present'|'missing'|'invalid',
  *              longTerm:{text, empty}, shortTasks:{text, empty}, header, gaps:[]},
+ *   postlog:  {status:'ok'|'absent'|'empty'|'invalid', ok, dir, dirRelPath, relPath,
+ *              entry:{title,at,breakpoint,decisions,blockers,nextStep,evidence,authorSession,authorPost,authorRole,name},
+ *              skipped:[{file,reason}], note},
  *   gaps:     [{code, message, path?}],
  *   summary:  string
  * }
@@ -244,12 +266,14 @@ export function readPostContext(input = {}) {
     root: facts.root || null,
     rootSource: facts.rootSource || 'none',
     projectFile: facts.skeleton && facts.skeleton.paths ? facts.skeleton.paths.projectFile : null,
+    relPath: '',
     projectFileExists: false,
     sections: {},
     legacy: {},
     gaps: [],
   }
   if (facts.root && projectOut.projectFile) {
+    projectOut.relPath = relPathOf(facts.root, projectOut.projectFile)
     const stat = statSafe(projectOut.projectFile)
     const exists = Boolean(stat && !stat.isDirectory())
     projectOut.projectFileExists = exists
@@ -274,6 +298,42 @@ export function readPostContext(input = {}) {
         }
       }
     }
+  }
+
+  // ── 4b. 当前阶段目标（「项目共同目标」里的 `### 当前阶段目标` 条目；老项目没有是正常的）
+  const phasesOut = { ok: true, items: [], source: null, note: '' }
+  const goalSection = projectOut.sections['项目共同目标']
+  if (goalSection) {
+    phasesOut.source = {
+      path: projectOut.projectFile,
+      relPath: projectOut.relPath || '',
+      section: '项目共同目标',
+    }
+    const items = parsePhases(goalSection.text)
+    phasesOut.items = items
+    phasesOut.note = items.length
+      ? `读到 ${items.length} 条阶段目标`
+      : '这一节里没有「### 当前阶段目标」条目（老项目正常，不是错误）'
+    for (const phase of items) {
+      const title = textOf(phase.title) || '（无标题）'
+      if (phase.missing > 0) {
+        projectOut.gaps.push({
+          code: `phase-fields-missing:${title}`,
+          message: `阶段目标「${title}」缺 ${phase.missing} 个字段（预期结果 / 负责岗 / 验收依据 / 状态）⇒ 不能据此判定验收`,
+          path: projectOut.projectFile,
+        })
+      }
+      if (!phase.statusValid) {
+        projectOut.gaps.push({
+          code: `phase-status-invalid:${title}`,
+          message: `阶段目标「${title}」的状态「${phase.status}」不在允许值里（${PHASE_STATUSES.join(' / ')}）`,
+          path: projectOut.projectFile,
+        })
+      }
+    }
+  } else {
+    phasesOut.ok = false
+    phasesOut.note = '没有读到「项目共同目标」这一节，阶段目标无从解析（见缺项）'
   }
 
   // ── 5. 本岗工作文件（项目根下 progress/<hex>.md）
@@ -347,6 +407,66 @@ export function readPostContext(input = {}) {
     }
   }
 
+  // ── 6. 最新有效的工作断点（`postlog/<hex>/`；缺失 / 空目录 / 全坏 三者分开报）
+  const postlogOut = {
+    ok: false,
+    status: 'unknown',
+    dir: null,
+    dirRelPath: '',
+    relPath: '',
+    entry: null,
+    skipped: [],
+    note: '',
+  }
+  if (facts.root) {
+    const latest = readPostlogLatest(facts.root, post.postId)
+    postlogOut.status = textOf(latest.status) || 'invalid'
+    postlogOut.ok = latest.status === 'ok'
+    postlogOut.note = textOf(latest.note)
+    postlogOut.dir = latest.dir || null
+    postlogOut.dirRelPath = relPathOf(facts.root, latest.dir)
+    postlogOut.skipped = (Array.isArray(latest.skipped) ? latest.skipped : []).map((row) => ({
+      file: relPathOf(facts.root, row && row.file) || '',
+      reason: textOf(row && row.reason) || 'unknown',
+    }))
+    if (latest.entry) {
+      const e = latest.entry
+      postlogOut.relPath = relPathOf(facts.root, e.file)
+      postlogOut.entry = {
+        name: textOf(e.name),
+        relPath: postlogOut.relPath,
+        at: textOf(e.at),
+        title: textOf(e.title),
+        breakpoint: textOf(e.breakpoint),
+        decisions: textOf(e.decisions),
+        blockers: textOf(e.blockers),
+        nextStep: textOf(e.nextStep),
+        evidence: textOf(e.evidence),
+        authorSession: textOf(e.authorSession),
+        authorPost: textOf(e.authorPost),
+        authorRole: textOf(e.authorRole),
+      }
+    }
+    if (latest.status === 'invalid') {
+      gaps.push({
+        code: 'postlog-unusable',
+        message: `工作断点没有一条能用：${postlogOut.note}${postlogOut.skipped.length ? `（已跳过 ${postlogOut.skipped.length} 条）` : ''}`,
+        path: latest.dir || null,
+      })
+    } else if (postlogOut.skipped.length) {
+      gaps.push({
+        code: 'postlog-skipped',
+        message: `有 ${postlogOut.skipped.length} 条工作断点损坏或不属于本岗，已跳过：${postlogOut.skipped
+          .map((row) => `${row.file || '(未命名)'}（${row.reason}）`)
+          .join('；')}`,
+        path: latest.dir || null,
+      })
+    }
+  } else {
+    postlogOut.status = 'unknown'
+    postlogOut.note = '没有确认到项目材料根 ⇒ 工作断点定位不到'
+  }
+
   const dutyText = typeof post.note === 'string' ? post.note : ''
   const context = {
     ok: true,
@@ -360,6 +480,9 @@ export function readPostContext(input = {}) {
     as: { sessionId: actor, role: isOwner ? 'owner' : 'manager' },
     duty: { text: dutyText, source: 'posts.json#post.note', empty: textOf(dutyText) === '' },
     project: projectOut,
+    phases: phasesOut,
+    postlog: postlogOut,
+    full: opts.full === true,
     own,
     gaps: [...gaps, ...projectOut.gaps, ...own.gaps],
   }
@@ -390,25 +513,43 @@ function oneLine(text, limit = 240) {
 
 /**
  * 把读取结果渲染成交付用摘要（任后投递、`/context` 回执、`board({postId})` 的 `summary`）。
- * 顺序固定（B1 §开场与接续工作的内容）：任职 → 职责 → 项目目标 → 本岗目标 → 短期任务 → 缺项。
+ * 顺序固定（B1 §开场与接续工作的内容）：任职 → 职责 → 项目目标 → 当前阶段目标 → 本岗目标 →
+ * 短期任务 → 最新工作断点 → 维护职责 → 缺项。
+ *
+ * 正文**默认限量**（交付摘要要能塞进一条 inject 消息）；`context.full === true` 时不做截断，
+ * 供 `/context --full` 按需看全文。限量只影响展示，不改动 `project/own/postlog` 里保存的原文。
  */
 export function renderPostContext(context) {
   const view = isPlainObject(context) ? context : {}
   if (view.ok !== true) return ''
+  const full = view.full === true
+  const body = (text, short) => (full ? oneLine(text, Number.MAX_SAFE_INTEGER) : oneLine(text, short))
   const lines = []
   lines.push(`岗位：${view.postId}（${textOf(view.name)}，${textOf(view.layer)} 层，版本 ${view.revision}）`)
   lines.push(`任职：${view.ownerSessionId ? `现任 ${view.ownerSessionId}` : '空岗'}`)
-  lines.push(`职责：${view.duty && view.duty.empty ? '（账本里没有写职责）' : oneLine(view.duty && view.duty.text)}`)
+  lines.push(`职责：${view.duty && view.duty.empty ? '（账本里没有写职责）' : body(view.duty && view.duty.text, 240)}`)
   const goal = view.project && view.project.sections ? view.project.sections['项目共同目标'] : null
-  lines.push(`项目共同目标：${goal && !goal.empty ? oneLine(goal.text) : '（未读到）'}`)
+  const phaseItems = view.phases && Array.isArray(view.phases.items) ? view.phases.items : []
+  /* 阶段目标条目在「项目共同目标」正文里；已经单独列出来时，目标那一行去掉阶段块，免得同一段印两遍。 */
+  const goalBody = goal && !goal.empty && phaseItems.length ? splicePhases(goal.text, []) : goal ? goal.text : ''
+  lines.push(`项目共同目标：${goal && !goal.empty ? body(goalBody, 240) || '（这一节只有阶段目标条目）' : '（未读到）'}`)
+  if (phaseItems.length) {
+    if (full) {
+      for (const phase of phaseItems) lines.push(`当前阶段目标：${phaseLine(phase, true)}`)
+    } else {
+      lines.push(`当前阶段目标：${phaseItems.map((phase) => phaseLine(phase, false)).join('；')}`)
+    }
+  } else {
+    lines.push(`当前阶段目标：${view.phases && view.phases.ok === false ? '（读不到，见缺项）' : '（还没有结构化的阶段目标）'}`)
+  }
   const coordination = view.project?.sections?.['跨岗事项']
   if (view.layer !== 'domain' && coordination && !coordination.empty) {
-    lines.push(`跨岗事项：${oneLine(coordination.text, 800)}`)
+    lines.push(`跨岗事项：${body(coordination.text, 800)}`)
   }
   if (view.project && view.project.legacy && view.project.legacy['当前状态']) {
-    lines.push(`当前状态（旧章节，兼容读取）：${oneLine(view.project.legacy['当前状态'].text, 160)}`)
+    lines.push(`当前状态（旧章节，兼容读取）：${body(view.project.legacy['当前状态'].text, 160)}`)
   }
-  lines.push(`本岗长期目标：${view.own && view.own.longTerm && !view.own.longTerm.empty ? oneLine(view.own.longTerm.text) : '（未记录）'}`)
+  lines.push(`本岗长期目标：${view.own && view.own.longTerm && !view.own.longTerm.empty ? body(view.own.longTerm.text, 240) : '（未记录）'}`)
   const tasks = view.own && view.own.shortTasks
   lines.push(
     `短期任务：${
@@ -416,12 +557,51 @@ export function renderPostContext(context) {
         ? '（岗位文件里没有这一节）'
         : tasks.empty
           ? '（明确暂无任务）'
-          : oneLine(tasks.text, 400)
+          : body(tasks.text, 400)
     }`,
   )
   if (view.own && view.own.status === 'missing') lines.push(`岗位工作文件：还没建立（${view.own.relPath}）`)
   if (view.own && view.own.status === 'invalid') lines.push(`岗位工作文件：不可用（见回执 gaps）`)
+
+  /* 最新有效工作断点：缺失 / 空目录 / 全坏 / 有好有坏，四种都如实写。
+     "还没有"不写成"交接完成"——否则新任会把一份空白当成前任的交待。 */
+  const postlog = view.postlog
+  if (postlog && typeof postlog === 'object') {
+    const entry = postlog.entry
+    if (postlog.status === 'ok' && entry) {
+      const where = textOf(postlog.relPath || entry.relPath || postlog.dirRelPath) || 'postlog/'
+      lines.push(`工作断点（${where}${entry.at ? `，${entry.at}` : ''}）：${body(entry.breakpoint, 300) || '（断点这一节空着）'}`)
+      if (textOf(entry.blockers)) lines.push(`阻塞与已知坑：${body(entry.blockers, 200)}`)
+      if (textOf(entry.nextStep)) lines.push(`接手第一步：${body(entry.nextStep, 200)}`)
+      if (textOf(entry.evidence)) lines.push(`证据入口：${body(entry.evidence, 200)}`)
+      if (textOf(entry.decisions)) lines.push(`关键决定：${body(entry.decisions, 200)}`)
+      const skipped = Array.isArray(postlog.skipped) ? postlog.skipped : []
+      if (skipped.length) lines.push(`（另有 ${skipped.length} 条工作断点损坏或不属于本岗，已跳过）`)
+    } else if (postlog.status === 'absent') {
+      lines.push(`工作断点：还没有（${textOf(postlog.dirRelPath) || 'postlog/<hex>'} 还没建）——没有前任留下的断点，接手第一步要自己确认`)
+    } else if (postlog.status === 'empty') {
+      lines.push(`工作断点：目录已建但没有记录（${textOf(postlog.dirRelPath) || 'postlog/<hex>'}）`)
+    } else if (postlog.status === 'invalid') {
+      const skipped = Array.isArray(postlog.skipped) ? postlog.skipped : []
+      lines.push(`工作断点：没有一条能用——${textOf(postlog.note) || '记录损坏'}${skipped.length ? `（已跳过 ${skipped.length} 条：${skipped.map((row) => row.reason).join('、')}）` : ''}`)
+    }
+  }
+
+  lines.push(MAINTENANCE_DUTIES_TEXT)
   const gaps = Array.isArray(view.gaps) ? view.gaps.filter((gap) => gap && gap.code !== 'duty-empty') : []
   if (gaps.length) lines.push(`缺项：${gaps.map((gap) => gap.code).join('、')}`)
   return lines.join('\n')
+}
+
+/** 一条阶段目标的人话（限量与全文共用；`full` 只是不截断字段）。 */
+function phaseLine(phase, full) {
+  const p = isPlainObject(phase) ? phase : {}
+  const limit = (short) => (full ? Number.MAX_SAFE_INTEGER : short)
+  const parts = [`「${textOf(p.title) || '（无标题）'}」`]
+  parts.push(`状态：${textOf(p.status) || '未填'}${p.statusValid === false ? '（无效值）' : ''}`)
+  if (textOf(p.owner)) parts.push(`负责岗：${textOf(p.owner)}`)
+  if (textOf(p.expected)) parts.push(`预期：${oneLine(p.expected, limit(120))}`)
+  if (textOf(p.acceptance)) parts.push(`验收：${oneLine(p.acceptance, limit(120))}`)
+  if (p.missing) parts.push(`缺 ${p.missing} 个字段`)
+  return parts.join('，')
 }

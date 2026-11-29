@@ -38,6 +38,8 @@ import { registerMenuRoutes } from './adapters/dsh/menu.js'
 import { registerHubRoutes } from './adapters/dsh/hub.js'
 import { registerDeskRoutes } from './adapters/dsh/desk.js'
 import { registerDeskSaveTool } from './adapters/dsh/desk-save.js'
+// 2026-11-29（第一阶段）：项目变更记录 / 岗位工作断点的受控写入工具。
+import { registerRecordsTools } from './adapters/dsh/records-tools.js'
 
 export * from './core/shared.js'
 export * from './core/fsx.js'
@@ -255,6 +257,19 @@ export default {
           warn('desk routes registered (/api/dsh-domain-bridge/{desk,desk/me,desk/ticket,desk/post,desk/segment}; read+save need a host-issued session ticket from /desk; the overview detail edit at POST /hub/post is host-owner only and needs no ticket)')
         } catch (error) {
           warn(`desk routes failed: ${error?.message || String(error)}`)
+        }
+        /* 2026-11-29（第一阶段派工）：项目材料记录类工具。
+           `changelog_write` 写入前必须由会话调用（不自动根据文件改动生成记录）；
+           `postlog_write` 写本岗工作断点。两者身份都来自 `exec.agent.id`，
+           路径全部由服务端按账本已确认的项目根算出，参数里没有路径入口。 */
+        try {
+          if (typeof registerRecordsTools === 'function') {
+            const disposeRecords = registerRecordsTools(bridgeCtx, { config })
+            if (typeof disposeRecords === 'function') disposers.push(disposeRecords)
+            warn('records tools registered (changelog_write, postlog_write)')
+          }
+        } catch (error) {
+          warn(`records tools failed: ${error?.message || String(error)}`)
         }
         return () => {
           for (const dispose of disposers) {

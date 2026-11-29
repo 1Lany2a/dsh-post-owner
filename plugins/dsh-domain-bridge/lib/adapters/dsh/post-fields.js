@@ -26,6 +26,7 @@ import path from 'node:path'
 import { readBook } from '../../core/posts.js'
 import { resolveProjectFacts } from '../../core/project-facts.js'
 import { PROGRESS_DIR, isEmptyBody, isInside, progressFileStem, sectionOf, splitSections } from '../../core/post-context.js'
+import { CHANGELOG_DIR, projectSkeletonText } from '../../core/project-materials.js'
 import { createProjectMain } from '../../core/primitives.js'
 import { stateRoot, textOf } from '../../core/shared.js'
 
@@ -101,15 +102,20 @@ export function createProjectWithMaterials(deps, { name, fields, actorSessionId,
   try {
     managedDirectory(parent)
     managedDirectory(root)
-    const request = brief ? [
-      '主岗就任后，请根据下列需求补齐空白的岗位职责、项目共同目标、本岗长期目标和短期任务。保留已经填写的内容。',
-      markdownBody(brief),
-    ].join('\n\n') : '(empty)'
-    writeInitialFile(root, 'PROJECT.md', [
-      `# ${name}`, '', '## 项目共同目标', '', markdownBody(projectGoal), '',
-      '## 项目约束', '', '(empty)', '', '## 跨岗事项', '', request, '',
-    ].join('\n'))
-    writeInitialFile(root, 'CHANGELOG.md', '# 变更记录\n')
+    /* 2026-11-28（B6 补齐项1）：PROJECT.md 骨架与 `/project fill` **同源** ——
+       都走 core/project-materials.js 的 projectSkeletonText()。
+       以前这里手写一份、bootstrap.js 里又写一份，两边会慢慢长成两种形状。
+       「保留表单已填内容」= goal / constraints / crossPost 有值就写进去，没值写 (empty)。 */
+    writeInitialFile(root, 'PROJECT.md', projectSkeletonText({
+      name,
+      goal: projectGoal,
+      crossPost: brief,
+    }))
+    /* 2026-11-28（B6 补齐项2）：项目变更记录改用 **changelog/ 目录**（B6 第 67 行）。
+       旧的 `CHANGELOG.md` 不再新建——那是插件自己的发版史格式，不适用于项目变更记录。
+       目录先只建空的：**只建立规则和模板，真实内容由负责人写**。
+       模板随插件放在 templates/，这里不把模板正文塞进项目（项目里只放自己的记录）。 */
+    managedDirectory(path.join(root, CHANGELOG_DIR))
     const progress = path.join(root, PROGRESS_DIR)
     managedDirectory(progress)
     writeInitialFile(progress, `${progressFileStem(result.postId)}.md`, workFileText(result.postId, {

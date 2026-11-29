@@ -264,7 +264,7 @@ check(runContent(...dutyEdit).ok, true)
 check(runContent(...dutyEdit).replayed, true)
 const work = runContent()
 check(work.duty.text, 'Coordinate project delivery')
-for (const segment of ['projectGoal', 'longTerm', 'shortTasks']) {
+for (const segment of ['projectGoal', 'projectConstraints', 'projectCrossPost', 'longTerm', 'shortTasks']) {
   const read = runContent()
   const versioned = read[segment]
   const edit = [
@@ -279,6 +279,23 @@ for (const segment of ['projectGoal', 'longTerm', 'shortTasks']) {
     check(runContent(...edit, '--operation-id', 'desktop-stale-goal').code, 'VERSION_CONFLICT')
   }
 }
+const afterContentEdits = runContent()
+check(afterContentEdits.projectGoal.text, 'Keep projectGoal current')
+check(afterContentEdits.projectConstraints.text, 'Keep projectConstraints current')
+check(afterContentEdits.projectCrossPost.text, 'Keep projectCrossPost current')
+
+function saveRelayGoal(text, operationId, ...flags) {
+  const snapshot = runContent()
+  return runContent('--segment', 'projectGoal', '--text', text, '--operation-id', operationId,
+    '--expected-revision', String(snapshot.revision), '--expected-file-sha', snapshot.projectGoal.fileVersion.sha256,
+    '--expected-section-sha', snapshot.projectGoal.sha256, ...flags)
+}
+const stageBlock = '### 当前阶段目标：验证材料\n- 预期结果：交付候选\n- 负责岗：desktop:p1\n- 验收依据：回归报告\n- 状态：待验收'
+check(saveRelayGoal('维护项目方向。\n\n' + stageBlock, 'desktop-add-stage').ok, true)
+check(saveRelayGoal('调整长期方向。', 'desktop-edit-direction').ok, true)
+check(runContent().projectGoal.text, '调整长期方向。\n\n' + stageBlock)
+check(saveRelayGoal('调整长期方向。', 'desktop-clear-stage', '--replace-project-phases').ok, true)
+check(runContent().projectGoal.text, '调整长期方向。')
 
 check(releasePost(stateDir, { actorSessionId: desktopActor, postId: projectMain.postId }).ok, true)
 check(claimPost(stateDir, { actorSessionId: desktopActor, postId: projectMain.postId }).ok, true)

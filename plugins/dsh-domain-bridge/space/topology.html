@@ -568,6 +568,15 @@ const TMETA = {
    真正的退役＝注册已撤 / 岗位已释放的终局留痕（/retire 就是这么做的）。 */
 const RAW_NODES = A ? A.nodes : [];
 const SESSION_NODE_TYPES = new Set(['system-session', 'project-session', 'domain-session']);
+const LV = { system: 1, project: 2, domain: 3 };
+const layerOf = (n) => LV[n.type] || 4;
+function topologyEdges(edges, nodes) {
+  return edges.filter((edge) => {
+    const from = edge && nodes.get(edge.from);
+    const to = edge && nodes.get(edge.to);
+    return from && to && Math.abs(layerOf(from) - layerOf(to)) <= 1;
+  });
+}
 const LIVE_SIDS = (() => {
   const set = new Set();
   for (const n of RAW_NODES) {
@@ -581,16 +590,14 @@ const LIVE_SIDS = (() => {
    所以 NODES/EDGES 从 const 改成 let，由 rebuildScene() 统一重建；底图永远来自 space.json，不回写。 */
 const snapshotNodes = () => RAW_NODES.filter((n) => !(n && n.type === 'retired-session' && n.props && LIVE_SIDS.has(String(n.props.sessionId))));
 let NODES = snapshotNodes();
-let NODE_IDS = new Set(NODES.map((n) => n.id));
-let EDGES = (A ? A.edges : []).filter((e) => e && NODE_IDS.has(e.from) && NODE_IDS.has(e.to));
 let byId = new Map(NODES.map((n) => [n.id, n]));
+let EDGES = topologyEdges(A?.edges || [], byId);
 /** 用底图 + 账本叠加层重建 NODES/EDGES/byId（节点对象仍是快照里那一份，只增不减判断）。 */
 function rebuildScene() {
   const merged = applyLedgerNodes();
   NODES = merged.nodes;
-  NODE_IDS = new Set(NODES.map((n) => n.id));
-  EDGES = merged.edges.filter((e) => e && NODE_IDS.has(e.from) && NODE_IDS.has(e.to));
   byId = new Map(NODES.map((n) => [n.id, n]));
+  EDGES = topologyEdges(merged.edges, byId);
   /* 2026-11-24（verification N1）：打包表必须跟场景一起重建。
      旧写法 byLevel/packItems 只在脚本加载时扫一遍 NODES —— 那时账本还没回来，
      补进来的 `ledger-*` 节点永远进不了任何一层 ⇒ 没有 pos ⇒ draw() 每帧读 n.pos[0] 崩。
@@ -674,8 +681,6 @@ let GAP_RATIO = (function () {
   } catch (e) {}
   return null;
 })();
-const LV = { system: 1, project: 2, domain: 3, 'system-session': 4, 'project-session': 4, 'domain-session': 4 };
-const layerOf = (n) => (n.type === 'retired-session' || n.type === 'mission' ? 4 : LV[n.type] || 4);
 const hash01 = (s) => {
   let h = 2166136261;
   for (let i = 0; i < String(s).length; i++) { h ^= String(s).charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -1549,20 +1554,21 @@ const isRetired = (n) => n.type === 'retired-session';
 const isUnregistered = (n) => n.type === 'project' && n.props && n.props.adoption === 'unregistered';
 const isDeclared = (n) => Boolean(n.props && (
   n.props.since ||
-  (n.type === 'domain' && n.props.sessionId) ||
+  ((n.type === 'domain' || n.type === 'project') && n.props.sessionId) ||
   (n.type === 'project' && Array.isArray(n.props.sources) && n.props.sources.includes('declaration'))
 ));
 function liveRowOfNode(n) {
   if (!n || !n.props) return null;
   const direct = n.props.key && LIVE.byKey.get(String(n.props.key));
   if (direct) return direct;
+  if (n.type === 'project') return null;
   const sid = n.props.sessionId ? String(n.props.sessionId) : '';
   if (!sid) return null;
   for (const row of LIVE.byKey.values()) if (row.sessionId && String(row.sessionId) === sid) return row;
   return null;
 }
 function visible(n) {
-  if (n._hidden) return false;
+  if (!n || n._hidden) return false;
   const q = ($('q').value || '').trim().toLowerCase();
   if (q) {
     const hay = [n.name, n.type, n.id, n.hint, JSON.stringify(n.props || {})].filter(Boolean).join(' ').toLowerCase();
@@ -1576,9 +1582,7 @@ function visible(n) {
   if (stateOn.has('unregistered') && !isUnregistered(n)) return false;
   if (stateOn.has('retired') && !isRetired(n)) return false;
   if (stateOn.has('mission') && n.type !== 'mission') return false;
-  /* 账本状态过滤（2026-11-24）：选了任一档 ⇒ 只留"账本里是这些状态"的岗位与它们的负责人。
-     图上没有账本记录的节点不算命中——不猜。 */
-  if (postStateOn.size) {
+  if (n.type === 'domain' && postStateOn.size) {
     const row = liveRowOfNode(n);
     if (!row || !postStateOn.has(String(row.state))) return false;
   }
@@ -1659,6 +1663,7 @@ function livePostWord(state) {
  *   · 现任会话（尤其是外部 Codex 那种不在会话册里的）不补 ⇒ "项目→岗位→会话"这条链断在中间。
  * 现在三段一次补齐，并且每条边都带 id（drawEdges 要读 e.id）。
  */
+const isMainPost = (row) => row.layer === 'system' || row.layer === 'project' || row.projectMain === true;
 function applyLedgerNodes() {
   const baseRaw = (Array.isArray(RAW_NODES) ? RAW_NODES : []).filter((n) => n && !String(n.id).startsWith('ledger-'));
   const edgesRaw = (A && Array.isArray(A.edges) ? A.edges : []).filter((e) => e && !String(e.from).startsWith('ledger-') && !String(e.to).startsWith('ledger-'));
@@ -1680,8 +1685,8 @@ function applyLedgerNodes() {
      所以另外收一份 `${project}\u0000${domain}` 的归一化名单，按名匹配。 */
   const terminatedNames = new Set();
   const normName = (a, b) => `${String(a || '').toLowerCase()}\u0000${String(b || '').toLowerCase()}`;
-  const termList = (LIVE.state && LIVE.state.domainState && Array.isArray(LIVE.state.domainState.terminated))
-    ? LIVE.state.domainState.terminated : [];
+  const terminated = LIVE.state?.domainState?.terminated;
+  const termList = [...LIVE.terminatedRows.values(), ...(Array.isArray(terminated) ? terminated : [])];
   for (const t of termList) {
     if (!t) continue;
     if (t.postId) terminatedKeys.add(String(t.postId));
@@ -1708,16 +1713,44 @@ function applyLedgerNodes() {
     return false;
   };
   const retiredIds = new Set(baseRaw.filter(isRetiredPostNode).map((n) => n.id));
-  /* 这一帧真正生效的底图：剔掉已退役的岗位节点（连带它们的边）。
-     **项目节点保留** —— 项目还在，只是少了个岗位。 */
+  const projects = LIVE.state?.projects || [];
+  const activeRows = [...LIVE.byKey.values()];
+  const mainRows = activeRows.filter(isMainPost);
+  const ordinaryRows = activeRows.filter((row) => !isMainPost(row));
+  const mainByProject = new Map();
+  for (const row of mainRows) {
+    const key = String(row.project || '').toLowerCase();
+    if (!mainByProject.has(key) || row.projectMain === true) mainByProject.set(key, row);
+  }
+  // Older projections can carry the current main appointment on the project row.
+  for (const project of projects) {
+    if (!project) continue;
+    const key = String(project.name || '').toLowerCase();
+    const main = project.isSystem ? project.system : project.main;
+    if (main?.key && !mainByProject.has(key) && !terminatedKeys.has(main.key)) {
+      mainByProject.set(key, { ...main, layer: project.isSystem ? 'system' : 'project' });
+    }
+  }
+  const mergedRows = [...mainRows, ...mainByProject.values()];
+  const mainKeys = new Set(mergedRows.map((row) => row.key));
+  const mainSessions = new Set(mergedRows.map((row) => row.sessionId).filter(Boolean));
+  const ordinarySessions = new Set(ordinaryRows.filter((row) => !mainKeys.has(row.key)).map((row) => row.sessionId).filter(Boolean));
+  for (const node of baseRaw) {
+    const props = node.props || {};
+    const key = props.key || (props.project && `${props.project}:${props.domain || node.name}`);
+    if ((node.type === 'domain' && (mainKeys.has(key) || isMainPost(props))) ||
+        node.type === 'system-session' || node.type === 'project-session' ||
+        (node.type === 'domain-session' && mainSessions.has(props.sessionId) && !ordinarySessions.has(props.sessionId))) {
+      retiredIds.add(node.id);
+    }
+  }
   const base = retiredIds.size ? baseRaw.filter((n) => !retiredIds.has(n.id)) : baseRaw;
   const edges = retiredIds.size ? edgesRaw.filter((e) => !retiredIds.has(e.from) && !retiredIds.has(e.to)) : edgesRaw;
   const projectByName = new Map(base.filter((n) => n.type === 'project').map((n) => [String(n.name || '').toLowerCase(), n]));
   const nodeById = new Map(base.map((n) => [n.id, n]));
   const projectIdOf = (name) => `ledger-project:${name}`;
-  /* ① 项目：账本里有、快照里没有的（新项目 / 空项目） */
-  for (const proj of LIVE.extraProjects || []) {
-    const lname = String(proj.name || '').toLowerCase();
+  for (const proj of [...projects, ...LIVE.extraProjects]) {
+    const lname = String(proj?.name || '').toLowerCase();
     if (!lname || projectByName.has(lname)) continue;
     const id = projectIdOf(proj.name);
     if (!nodeById.has(id)) {
@@ -1726,11 +1759,10 @@ function applyLedgerNodes() {
         type: 'project',
         name: String(proj.name),
         verified: 'api',
-        hint: proj.posts ? '这个项目来自账本 /state，当前快照里没有它的节点：形状与位置按现有图层规则补。'
-          : '这个项目在账本里登记了、但还没有任何岗位（空项目）——仍然画出来，让人看得见它存在。',
+        hint: '这个项目来自当前账本。',
         props: {
           name: String(proj.name), project: String(proj.name), isSystem: Boolean(proj.isSystem),
-          adoption: proj.isSystem ? 'system' : 'adopted', source: proj.source,
+          adoption: proj.isSystem ? 'system' : proj.adoption || 'adopted', source: proj.source,
         },
       };
       base.push(node);
@@ -1738,31 +1770,30 @@ function applyLedgerNodes() {
       projectByName.set(lname, node);
     }
   }
-  /* ② 岗位 + 它到项目的 contains 边 */
-  for (const row of LIVE.byKey.values()) {
-    if (LIVE.hidden.has(row.key)) continue;
-    /* 快照里没有这个项目节点时（新实例的共用候选就是这种情况）先把项目补出来，
-       否则下面的 contains 边会因为端点不存在被整条丢掉 —— 图里只剩一堆飘着的菱形。 */
-    const lproj = String(row.project || '').toLowerCase();
-    if (lproj && !projectByName.has(lproj)) {
-      const pid = projectIdOf(row.project);
-      if (!nodeById.has(pid)) {
-        const node = {
-          id: pid,
-          type: 'project',
-          name: String(row.project),
-          verified: 'api',
-          hint: '这个项目来自当前 /state（底图里没有它）：形状与位置按现有图层规则补。',
-          props: { name: String(row.project), project: String(row.project), adoption: 'adopted', source: 'state（现行）' },
-        };
-        base.push(node);
-        nodeById.set(pid, node);
-        projectByName.set(lproj, node);
-      }
-    }
+  for (const [name, main] of mainByProject) {
+    const node = projectByName.get(name);
+    if (!node) continue;
+    const merged = {
+      ...node,
+      hint: '打开此节点可查看主岗的任职状态与现任会话。',
+      props: {
+        ...node.props,
+        key: main.key,
+        layer: main.layer,
+        sessionId: main.sessionId || null,
+      },
+    };
+    base[base.indexOf(node)] = merged;
+    projectByName.set(name, merged);
+    nodeById.set(merged.id, merged);
+  }
+  // Sessions get a lower-layer node when an ordinary post holds them.
+  for (const row of ordinaryRows) {
+    if (mainKeys.has(row.key) || LIVE.hidden.has(row.key)) continue;
     const projectNode = projectByName.get(String(row.project || '').toLowerCase()) || null;
     /* 快照里已经有这个岗位节点时，拿它的 id（不要再补一个 ledger-post 重复节点） */
-    const existing = nodesOfPostRow(row).domainNode;
+    const match = nodesOfPostRow(row);
+    const existing = match.domainNode && nodeById.get(match.domainNode.id);
     const postId = existing ? existing.id : `ledger-post:${row.key}`;
     if (!existing) {
       const node = {
@@ -1792,7 +1823,8 @@ function applyLedgerNodes() {
     /* ③ 有现任就一并补"负责人"节点：图里该看得见"谁在这个岗"，不能只补一个菱形。 */
     if (row.sessionId) {
       const sid = String(row.sessionId);
-      const sessId = `ledger-session:${sid}`;
+      const ownerNode = match.ownerNode && nodeById.get(match.ownerNode.id);
+      const sessId = ownerNode?.id || `ledger-session:${sid}`;
       if (!nodeById.has(sessId)) {
         const node = {
           id: sessId,
@@ -1808,60 +1840,6 @@ function applyLedgerNodes() {
       edges.push({ id: `ledger-e:holds:${row.key}:${sid}`, from: postId, to: sessId, type: 'holds', verified: 'api', evidence: 'state/posts.json · ownerSessionId' });
     }
   }
-  /* ②b 体系主 / 项目主会话：它们不在 posts[] 里（posts 是岗位表），而在 /state.sessions[]
-     与 /state.projects[].system / .main。底图缺这些节点时同样要补，
-     否则"项目 → 主会话"这条链在新实例上又断了。 */
-  const addSessionNode = (sid, type, name, props) => {
-    const id = String(sid || '');
-    if (!id) return null;
-    const nodeId = `ledger-session:${id}`;
-    if (!nodeById.has(nodeId)) {
-      const node = { id: nodeId, type, name, verified: 'api',
-        hint: '这个会话来自当前 /state（底图里没有它）。',
-        props: { sessionId: id, source: 'state（现行）', ...props } };
-      base.push(node);
-      nodeById.set(nodeId, node);
-    }
-    return nodeId;
-  };
-  const addContains = (fromId, toId, kind) => {
-    if (!fromId || !toId) return;
-    const id = `ledger-e:${kind}:${fromId}->${toId}`;
-    if (!edges.some((e) => e.id === id)) edges.push({ id, from: fromId, to: toId, type: kind, verified: 'api', evidence: 'state（现行）' });
-  };
-  for (const row of (LIVE.state && LIVE.state.projects) || []) {
-    const lname = String((row && row.name) || '').toLowerCase();
-    if (!lname) continue;
-    let pNode = projectByName.get(lname) || null;
-    if (!pNode) {
-      const pid = projectIdOf(row.name);
-      if (!nodeById.has(pid)) {
-        const node = { id: pid, type: 'project', name: String(row.name), verified: 'api',
-          hint: '这个项目来自当前 /state（底图里没有它）。',
-          props: { name: String(row.name), isSystem: Boolean(row.isSystem), adoption: row.adoption || 'adopted', source: 'state（现行）' } };
-        base.push(node);
-        nodeById.set(pid, node);
-      }
-      pNode = nodeById.get(pid);
-      projectByName.set(lname, pNode);
-    }
-    if (row.system && row.system.sessionId) {
-      const s = addSessionNode(row.system.sessionId, 'system-session', `体系主会话 · ${row.system.short || shortId(row.system.sessionId)}`, { role: '体系主会话' });
-      addContains(pNode.id, s, 'has_system_session');
-    }
-    if (row.main && row.main.sessionId) {
-      const s = addSessionNode(row.main.sessionId, 'project-session', `项目主会话 · ${row.main.short || shortId(row.main.sessionId)}`, { role: '项目主会话' });
-      addContains(pNode.id, s, 'has_project_session');
-    }
-  }
-  /* ②c 没有岗位、也没进 projects[] 的空项目：只要 /state 里列了就要有节点。 */
-  for (const p of LIVE.extraProjects || []) {
-    const lname = String((p && p.name) || '').toLowerCase();
-    if (!lname || projectByName.has(lname)) continue;
-    projectIdOf(p.name);
-  }
-  /* ④ 只补"项目的主/体系岗位"时也要连到项目：上面 ② 已经统一用 projectByName 查找，
-     新补的项目节点就在表里，所以 contains 边不会丢。 */
   return { nodes: base, edges };
 }
 function liveDutyBySession() {
@@ -1938,6 +1916,7 @@ function rebuildLiveIndex() {
         source: 'state/posts.json（账本）',
       });
     }
+    if (isMainPost(row)) continue;
     /* ② 该项目里缺节点的岗位。
        ⚠ 2026-11-26（DEF-2）：这里以前不分状态，终结岗位也会被补回图上。
        现在 byKey 已经只装活动行，所以这条分支天然不会再补终结岗位；
@@ -1981,10 +1960,14 @@ function rebuildLiveIndex() {
 }
 /** 当前"这一层该画哪些项目/岗位/会话"的签名：只有它变了才值得重建场景（见 resyncScene）。 */
 function liveSceneSig() {
-  return (LIVE.extraProjects || []).map((p) => `P|${p.name}|${p.isSystem ? 1 : 0}`).sort().join('\n')
-    + '\u0001' + (LIVE.extra || []).map((row) => `${row.key}|${row.state}|${row.sessionId || ''}`).sort().join('\n')
-    + '\u0001' + (LIVE.extraSessions || []).map((s) => `${s.sessionId}|${s.key}`).sort().join('\n')
-    + '\u0000' + [...LIVE.hidden].sort().join(',');
+  const projects = [...(LIVE.state?.projects || []), ...LIVE.extraProjects].filter(Boolean);
+  const terminated = LIVE.state?.domainState?.terminated;
+  const posts = [...LIVE.byKey.values(), ...LIVE.terminatedRows.values(), ...(Array.isArray(terminated) ? terminated : [])].filter(Boolean);
+  return JSON.stringify([
+    projects.map((p) => [p.name, p.isSystem, p.main?.key, p.main?.sessionId, p.system?.key, p.system?.sessionId]).sort(),
+    posts.map((p) => [p.key, p.postId, p.layer, p.projectMain, p.state, p.sessionId, p.revision]).sort(),
+    [...LIVE.hidden].sort(),
+  ]);
 }
 /**
  * 按当前 LIVE 数据重建场景 —— **幂等**：签名没变就一个节点都不动。
@@ -2036,14 +2019,14 @@ function buildPostChips() {
   const wrap = $('postChips');
   if (!wrap) return;
   wrap.innerHTML = '';
-  const rows = [...LIVE.byKey.values()];
+  const rows = [...LIVE.byKey.values()].filter((row) => !isMainPost(row));
   const counts = { staffed: 0, vacant: 0, terminated: 0 };
   for (const row of rows) if (row.state in counts) counts[row.state] += 1;
   const terminated = LIVE.state?.domainState?.terminated;
   counts.terminated = countTerminatedPosts(LIVE.byKey, [
     ...LIVE.terminatedRows.values(),
     ...(Array.isArray(terminated) ? terminated : []),
-  ]);
+  ].filter((row) => row && !isMainPost(row)));
   for (const [key, label] of [['staffed', '在岗'], ['vacant', '空缺'], ['terminated', '已终结']]) {
     wrap.appendChild(chip(label, postStateOn.has(key), (b) => {
       if (postStateOn.has(key)) postStateOn.delete(key); else postStateOn.add(key);
@@ -2100,7 +2083,7 @@ async function loadLivePosts(silent) {
     liveDebug('extra ' + LIVE.extra.length + ' diffs ' + LIVE.diffs.length);
     /* 数据没变就不重建场景、不重排：重建会重算布局，可能把用户的缩放/视角轻微带回，
        也让选中态白白闪一下。只有"这一层的成员真的变了"才走重建。 */
-    resyncScene();
+    if (resyncScene() && selectedId && byId.has(selectedId)) renderDetail(byId.get(selectedId));
     buildPostChips();
     syncMeta();
     buildChips();
@@ -2874,13 +2857,17 @@ function dNote(text) { return el('div', 'dnote', text); }
 function renderDetail(n) {
   const body = $('detailBody');
   body.innerHTML = '';
+  const liveRow = liveRowOfNode(n);
   const meta = TMETA[n.type] || { label: n.type };
-  $('detailKind').textContent = meta.label;
+  const label = n.type === 'project' && n.props?.key
+    ? (n.props.layer === 'system' ? '体系主岗' : '项目 / 主岗')
+    : meta.label;
+  $('detailKind').textContent = label;
 
   // 头卡：kind + 名字 + 状态徽章（v9 卡片头语言：.slot-top / .kind / .nm / .st-chip）
   const head = el('section', 'card dcard');
   const top = el('div', 'slot-top');
-  top.appendChild(el('span', 'kind', '【' + meta.label + '】'));
+  top.appendChild(el('span', 'kind', '【' + label + '】'));
   top.appendChild(el('b', 'nm', n.name));
   head.appendChild(top);
   const badges = el('div', 'slot-meta');
@@ -2899,7 +2886,6 @@ function renderDetail(n) {
   /* ── 岗位（账本）：点岗位或负责人时，把账本里的真实状态摆出来（2026-11-24）──
      图是快照，账本才是"现在谁在这个岗"。这里只说账本里有的字段：状态、版本、现任、
      交接窗口、任期起点；再加一句"在哪看正文"——四段正文与编辑在总览的岗位详情里。 */
-  const liveRow = liveRowOfNode(n);
   if (liveRow) {
     const lc = dCard('岗位（账本）', 'state/posts.json');
     lc._bd.appendChild(dRow('岗位', liveRow.key));
