@@ -56,6 +56,7 @@ import { resolveSystemRoot } from './bootstrap.js'
 // `retire.js` 的 `isRetired()` 读它）。这里只取"全量列出"这一件事。
 import { loadDomainStates } from '../../core/session-records.js'
 import { activePosts, readBook, terminatedPosts, postState } from '../../core/posts.js'
+import { buildTenureIndex } from '../../core/tenure-history.js'
 import { resolveProject } from '../../core/project-resolver.js'
 // A+C（2026-11-12）：骨架位置（项目根 + PROJECT.md 在哪、怎么来的）的唯一解析入口。
 import { resolveProjectFacts } from '../../core/project-facts.js'
@@ -822,12 +823,26 @@ export function buildStateSnapshot(ctx, deps, opts = {}) {
     warnings.push(`岗位段生成失败（${error?.message || String(error)}）⇒ 这一格留空，不猜`)
   }
 
+  /* 2026-11-28（用户项4）：**岗位任职历史**——由 session-title 岗（p4）的
+     `lib/core/tenure-history.js` 从账本直接回放（纯读、无宿主依赖），这里只负责挂到 /state。
+     供首页「项目详情」展示「会话 + 最后任职岗位 + 离岗时间」，以及岗位三态里的「离岗」。
+     ⚠ 数据源是账本任职事件，**不是** state.history（那是 session 级暂停/退役记录，
+       时间戳是记录落盘时间，不是离岗事件时间——正是要换掉的那份证据源）。 */
+  let tenure = null
+  try {
+    tenure = buildTenureIndex(book)
+    for (const w of (tenure && Array.isArray(tenure.warnings) ? tenure.warnings : [])) warnings.push(w)
+  } catch (error) {
+    warnings.push(`任职历史生成失败（${error?.message || String(error)}）⇒ 项目详情里的历史留空`)
+  }
+
   return {
     ok: true,
     plugin: VERSION,
     generatedAt: new Date().toISOString(),
     reads,
     posts,
+    tenure,
     postsCounts: {
       total: posts.length,
       staffed: posts.filter((row) => row.state === 'staffed').length,

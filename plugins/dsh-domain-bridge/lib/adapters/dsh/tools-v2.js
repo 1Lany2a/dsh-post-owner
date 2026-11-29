@@ -25,6 +25,7 @@
  */
 
 import { tool, warn } from './tools.js'
+import { POSTLOG_LEAVING_HINT } from '../../core/maintenance-duties.js'
 import { hostIdentity, projectFromCwd, forgedIdentityHints } from '../../core/identity.js'
 import { resolveProjectForState } from '../../core/project-resolver.js'
 import { claimPost, handoffPost, openPost, releasePost, setDuty, terminatePost } from '../../core/primitives.js'
@@ -33,6 +34,7 @@ import { readBook, heldPostOf } from '../../core/posts.js'
 import { readPostContext } from '../../core/post-context.js'
 import { stateRoot } from '../../core/shared.js'
 import { deliverPostContext } from './context-delivery.js'
+import { withPostlogNotice } from './postlog-notice.js'
 import { withTenureTitle } from './session-title.js'
 
 function textOf(value) {
@@ -291,7 +293,8 @@ export function buildPostOwnerTools(ctx, config) {
       '**交接**（五原语之一）：同一把锁里把岗位从旧负责人换给新负责人，**岗位状态不变**（仍有人在岗）。' +
         '前置：岗位存在且有人、目标会话当前无岗、目标不是现任负责人。' +
         '授权：**现任负责人自己**可以交接；其他人必须持覆盖该岗位的权限（system / 同项目 main）。' +
-        '有进行中的交接窗口时，目标必须与窗口一致、且窗口未过期。**没有 force。**',
+        '有进行中的交接窗口时，目标必须与窗口一致、且窗口未过期。**没有 force。**' +
+        POSTLOG_LEAVING_HINT,
       {
         postId: { type: 'string', description: '岗位 id；与 name 二选一' },
         name: { type: 'string', description: '岗位名' },
@@ -323,7 +326,9 @@ export function buildPostOwnerTools(ctx, config) {
         /* p4（2026-11-25）：换任是**一件**账本事件、**两条**会话的任职变化——
            前任按【离岗】、继任按【在岗】各更新一次，两边的标题时间都用这一次换任的账本时间。 */
         const titled = withTenureTitle(ctx, { stateDir: stateDir(), kind: 'handoff', receipt })
-        return withDelivery(withIdentityNote(titled, src), receipt, { ctx, config, exec, actorSessionId: who.sessionId })
+        const delivered = await withDelivery(withIdentityNote(titled, src), receipt, { ctx, config, exec, actorSessionId: who.sessionId })
+        /* 第二阶段：换任回执带上"原任有没有留工作断点"。只读、只加字段；缺记录不影响交接结果。 */
+        return withPostlogNotice(delivered, { stateDir: stateDir() })
       },
     ),
 
@@ -333,7 +338,8 @@ export function buildPostOwnerTools(ctx, config) {
         '会话继续存在、仍能收发消息。不传 postId 就是退出自己的岗（工具会自己读账本、绑定当前版本；无岗时如实回"没有变更"，不算错）。' +
         '传 postId ＝ 代退出，**必须带 `expectedRevision`**（只给负责人 id 不够：同一会话离岗再上岗时 id 不变，' +
         '只有版本能区分两段任职；`expectedOwnerSessionId` 只能作为附加校验）。' +
-        '带 postId 的授权按 B2 权限表判定（体系主三层、项目主本项目普通岗）。**没有 force。**',
+        '带 postId 的授权按 B2 权限表判定（体系主三层、项目主本项目普通岗）。**没有 force。**' +
+        POSTLOG_LEAVING_HINT,
       {
         postId: { type: 'string', description: '代退出时指定岗位 id；不传＝退出自己当前持有的岗位' },
         expectedRevision: { type: 'number', description: '预期版本（代退出必填）：岗位 revision 不等于它时拒绝（REVISION_CONFLICT）' },
@@ -401,7 +407,10 @@ export function buildPostOwnerTools(ctx, config) {
           src,
         )
         // D2：只给**成功**回执补 notify；拒绝回执原样返回（拒绝路径零通知、零写盘）。
-        return withReleaseNotify(receipt, { ctx, config, exec, actorSessionId: who.sessionId })
+        const notified = await withReleaseNotify(receipt, { ctx, config, exec, actorSessionId: who.sessionId })
+        /* 第二阶段：离岗回执带上"你自己有没有留工作断点"（读的是这条岗位的 postlog，不是别人的）。
+           只加字段、只读；缺记录照样退出成功——这不是退任门槛。 */
+        return withPostlogNotice(notified, { stateDir: stateDir() })
       },
     ),
 

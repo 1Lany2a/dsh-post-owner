@@ -123,6 +123,31 @@ const suites = [
   // RETIRED (T16a-1)：验的是 domains.json 的并发抢写，1.0 已不写该文件。替代者 posts-concurrency。
   'robustness.test.mjs',
   'state.test.mjs',
+  /* 2026-11-28（p4，项目主派工）：**任职生命周期索引**——界面上的「历史会话 / 离岗时间」只认
+     岗位账本的任职事件（claim/handoff/release/terminate），按 from/to 形状判类型、不认 reason 文本；
+     覆盖本人退出、换任前任、再次上岗、跨项目、终结岗位、迁移旧数据缺字段与事件缺 at。 */
+  'tenure-history.test.mjs',
+  /* 2026-11-28：守「/state.tenure 是数组不是对象」这条契约。
+     没有它的话，hub 按对象索引数组（离岗恒 0、项目历史恒空）在 67/67 全绿下也发现不了。 */
+  'tenure-shape.test.mjs',
+  /* 2026-11-28 返修：会话选择器（原生 select → 自绘 listbox）+ 下拉主题判据。
+     这两条在 68/68 全绿时仍然存在，只有真浏览器交互才看得见。 */
+  'picker-theme.test.mjs',
+  /* 2026-11-28（B6 补齐）：PROJECT.md 骨架同源 + changelog/ 目录与模板 +
+     受控位置解析 + "缺失/空骨架/部分待维护/齐全/旧格式" 五种反馈各不同。 */
+  'project-materials.test.mjs',
+  /* 2026-11-29（第一阶段）：项目记录类材料——变更记录受控写入（正常/重试/越权/路径/冲突）、
+     岗位工作断点（hex 子目录/换任续写/损坏跳过/同名隔离）、阶段目标、项目文件里的 postlog 入口、
+     以及 desk-save 权限矩阵与被修正的误导文案。 */
+  'project-records.test.mjs',
+  /* 2026-11-29（第一阶段复核）：模板作者规则两处一致、PROJECT.md 三节受控保存、
+     阶段块替换/清空（含多条与未结构化正文）、文件自身标识的幂等、多项目任职判定、
+     验收补记关联、真实路径边界、主岗代留的作者归属。 */
+  'project-records-review.test.mjs',
+  /* 2026-11-29（第一阶段）：受控写入工具的**注册面**——工具是否注册、参数里有没有 sessionId 入口、
+     以及"作者只认 exec.agent.id、args 里伪造的 sessionId 一律无效"。 */
+  'records-tools-registration.test.mjs',
+  'project-context-phase2.test.mjs',
   'ui-open.test.mjs',
   // v0.9.x（68 写入层）：事件流 ledger 的形状/落盘/收口/读侧/并发。
   'ledger.test.mjs',

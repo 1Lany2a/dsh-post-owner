@@ -17,14 +17,23 @@ import path from 'node:path'
 
 import { authorityOf, readBook, resolvePost } from '../../core/posts.js'
 import { readPostContext } from '../../core/post-context.js'
+import { parsePhases, preserveProjectPhases } from '../../core/project-materials.js'
 import { stateRoot, textOf } from '../../core/shared.js'
 import { withFileLock } from '../../core/fsx.js'
 import { workFileText } from './post-fields.js'
 import { tool } from './tools.js'
 
-/** 三段各自的来源与标题（与 B6 / 前端交接契约同一套名字）。 */
+/**
+ * 受控保存的段（与 B6 三节骨架、前端交接契约同一套名字）。
+ *
+ * 2026-11-29（第一阶段复核）：补上 `projectConstraints` / `projectCrossPost` 两段。
+ * 上一版只有 `projectGoal` 一段能写 PROJECT.md，可派工要求**三节都要能由项目主受控保存**；
+ * 这三段走的是**同一条**读版本 + 章节切片路径（`source:'project'`），没有任何新机制。
+ */
 export const SEGMENTS = {
   projectGoal: { title: '项目共同目标', source: 'project', where: 'PROJECT.md#项目共同目标' },
+  projectConstraints: { title: '项目约束', source: 'project', where: 'PROJECT.md#项目约束' },
+  projectCrossPost: { title: '跨岗事项', source: 'project', where: 'PROJECT.md#跨岗事项' },
   longTerm: { title: '本岗长期目标', source: 'work', where: 'progress/<hex>.md#本岗长期目标' },
   shortTasks: { title: '短期任务', source: 'work', where: 'progress/<hex>.md#短期任务' },
 }
@@ -125,17 +134,36 @@ function targetFileOf(context, segment) {
   return textOf(context && context.own && context.own.path) || null
 }
 
+/**
+ * 谁能改哪一段（**权限矩阵的唯一实现**，测试 `desk-permission-matrix.test.mjs` 逐格钉住）。
+ *
+ * 2026-11-29（第一阶段派工）修正的**误导文案**：
+ *   这一段原来对 `longTerm/shortTasks` 写的是「同项目项目主代维护（岗位空缺时）」，
+ *   但代码里并没有判 `ownerSessionId === ''`——同项目项目主**在岗与否都能写**。
+ *   项目主已明确：**保持这个行为**（协作上项目主维护目标与优先级，现任维护执行进展），
+ *   所以这里改文案、不改放行条件，并把矩阵写成测试防回退。
+ *
+ * | 主体 | projectGoal / projectConstraints / projectCrossPost | longTerm / shortTasks |
+ * | --- | --- | --- |
+ * | 体系主 | 可 | 可 |
+ * | 同项目项目主 | 可 | 可（**在岗岗位也可**，代维护） |
+ * | 本岗现任 | 否（只能提修订） | 可 |
+ * | 他岗负责人 | 否 | 否 |
+ * | 跨项目项目主 | 否 | 否 |
+ * | 无岗 | 否 | 否 |
+ */
 function authorityAllowsSegment(book, post, segment, sessionId) {
   const authority = authorityOf(book, sessionId)
   if (!authority) return { ok: false, why: `会话 ${sessionId} 在账本里没有任何任职 ⇒ 不改文件` }
   if (authority.layer === 'system') return { ok: true, why: '体系主岗' }
   const sameProject = textOf(authority.project) && textOf(authority.project) === textOf(post.project)
-  if (segment === 'projectGoal') {
-    if (authority.layer === 'project' && sameProject) return { ok: true, why: '同项目项目主维护项目共同目标' }
-    return { ok: false, why: '项目共同目标只由体系主 / 同项目项目主维护（岗位负责人只能提修订）' }
+  if (SEGMENTS[segment] && SEGMENTS[segment].source === 'project') {
+    if (authority.layer === 'project' && sameProject) return { ok: true, why: `同项目项目主维护${SEGMENTS[segment].title}` }
+    return { ok: false, why: `${SEGMENTS[segment].title}只由体系主 / 同项目项目主维护（岗位负责人只能提修订，不能直接写共用目标）` }
   }
   if (textOf(post.ownerSessionId) === textOf(sessionId)) return { ok: true, why: '本岗现任维护本岗记录' }
-  if (authority.layer === 'project' && sameProject) return { ok: true, why: '同项目项目主代维护（岗位空缺时）' }
+  /* 文案修正点：不再说「岗位空缺时」——它在岗也放行，这是已确认的协作口径。 */
+  if (authority.layer === 'project' && sameProject) return { ok: true, why: '同项目项目主代维护本岗记录（在岗与否都可以）' }
   return { ok: false, why: '本岗长期目标 / 短期任务由现任维护（或体系主 / 同项目项目主）' }
 }
 
@@ -257,9 +285,23 @@ export function saveSegment(deps, input) {
 
     /* 新建文件时先补齐**文件头 + 两个章节**，再只替换目标章节：
        少了 `post-id:` 文件头，读侧会判成“这份文件不属于这个岗位”而拒绝解释。 */
-    const spliced = spliceSection(fileCreated ? workFileText(post.postId, {}) : current, meta.title, nextText)
+    const keepPhases = segment === 'projectGoal' && input.replaceProjectPhases !== true
+    const previousBody = section?.bodyText || ''
+    const body = keepPhases
+      ? preserveProjectPhases(previousBody, nextText)
+      : nextText
+    const spliced = spliceSection(fileCreated ? workFileText(post.postId, {}) : current, meta.title, body)
     if (spliced.ok !== true) return deny('SPLICE_FAILED', '章节切片失败', { postId: post.postId, file })
     const after = parseSections(spliced.text).sections.find((row) => row.title === meta.title) || null
+    if (keepPhases) {
+      const visibleStages = new Set(parsePhases(after?.bodyText).map(({ title }) => title))
+      const unavailable = parsePhases(previousBody).find(({ title }) => !visibleStages.has(title))
+      if (unavailable) {
+        return deny('PROJECT_PHASE_UNREADABLE', `草稿会使阶段「${unavailable.title}」无法从项目共同目标读取。请检查代码块与章节标题。`, {
+          postId: post.postId, file, current: { fileSha256: currentFileSha, text: section?.trimmed || '' },
+        })
+      }
+    }
     const temp = `${file}.${process.pid}.${Date.now()}.tmp`
     try {
       if (fileCreated) fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -298,6 +340,10 @@ export function saveSegment(deps, input) {
       postId: post.postId,
       segment,
       title: meta.title,
+      /* 把权限理由带出去：不给的话，`authorityAllowsSegment` 算出的 `why` 谁也用不上，
+         "同项目项目主能不能写在岗岗位"这种问题就只能在代码里查。
+         （2026-11-29：这条是反向注入时发现——测试想断言文案，却无从观察。） */
+      authorizedBy: allowed.why,
       file,
       relPath: relPathOf(file, context),
       created: spliced.created === true || fileCreated,
@@ -346,13 +392,15 @@ export function registerDeskSaveTool(ctx, deps) {
   if (!tools || typeof tools.register !== 'function') return () => {}
   const definition = tool(
     'desk_save_segment',
-    '**岗位台受控保存**：只改岗位工作文件或 PROJECT.md 的**一个章节**（本岗长期目标 / 短期任务 / 项目共同目标）。' +
+    '**岗位台受控保存**：只改岗位工作文件或 PROJECT.md 的**一个章节**（项目共同目标 / 项目约束 / 跨岗事项 / 本岗长期目标 / 短期任务）。' +
       '提交时必须带页面读到的文件摘要与章节摘要；版本对不上就不写并回当前内容。同一个 `operationId` 重试只落盘一次。' +
-      '文件头和其它章节逐字不动。职责不走这里（用 `set_duty` / `/duty`）。',
+      '文件头和其它章节逐字不动。保存项目共同目标时保留未提交的阶段条目，修改已有阶段请提交完整条目。' +
+      '职责不走这里（用 `set_duty` / `/duty`）。',
     {
       postId: { type: 'string', description: '岗位 id（项目:岗位名）' },
-      segment: { type: 'string', enum: Object.keys(SEGMENTS), description: '哪一段：projectGoal / longTerm / shortTasks' },
+      segment: { type: 'string', enum: Object.keys(SEGMENTS), description: '哪一段：projectGoal / projectConstraints / projectCrossPost / longTerm / shortTasks' },
       text: { type: 'string', description: '这一节的**新正文**（只写这一节，不含标题行）' },
+      replaceProjectPhases: { type: 'boolean', description: '仅 projectGoal 使用。明确替换阶段清单时传 true，并在正文中提供完整的阶段清单。' },
       expectedFileSha: { type: 'string', description: '页面读到的**文件**摘要（sha256）；不接受缺省' },
       expectedSectionSha: { type: 'string', description: '页面读到的**这一节**摘要（sha256）；可选，但给了就必须一致' },
       operationId: { type: 'string', description: '这次保存的操作标识；重试请沿用同一个' },
@@ -368,6 +416,7 @@ export function registerDeskSaveTool(ctx, deps) {
       text: args && args.text,
       expectedFileSha: args && args.expectedFileSha,
       expectedSectionSha: args && args.expectedSectionSha,
+      replaceProjectPhases: args && args.replaceProjectPhases,
       operationId: args && args.operationId,
       sessionId: exec && exec.agent ? textOf(exec.agent.id) : '',
     })

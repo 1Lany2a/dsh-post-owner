@@ -75,6 +75,17 @@ try {
     eq(typeof body, 'string', `D2.${i + 1} script 块是可抽取的字符串`)
     ok(!/^\s*<script/.test(body), `D3.${i + 1} script 块没被 HTML 标签污染`)
   }
+
+  const clientText = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const confirmStart = clientText.indexOf('function renderConfirm(option) {')
+  const confirmation = clientText.slice(confirmStart, clientText.indexOf('const needsAck', confirmStart))
+  const isLeavingPost = String.raw`/^\/(?:handoff|exit)(?:\s|$)/.test(option.line || '')`
+  ok(confirmation.includes(isLeavingPost) &&
+     confirmation.includes("confirmEl.append(el('p', 'dbhm-confirm-desc', POSTLOG_CONFIRMATION_NOTE))"),
+  'E1 交接与离岗在确认界面显示断点提醒')
+  const newHandoffHint = clientText.indexOf("if (handoff) wrap.append(el('p', 'dbhm-form-sub', POSTLOG_CONFIRMATION_NOTE))")
+  ok(newHandoffHint >= 0 && newHandoffHint < clientText.indexOf("handoff ? '创建并交接'"),
+    'E2 新建继任会话在提交前展示断点提醒')
 } catch (error) {
   fail += 1
   fails.push(`未捕获异常：${error && error.message ? error.message : String(error)}`)

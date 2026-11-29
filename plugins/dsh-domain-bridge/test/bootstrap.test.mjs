@@ -76,7 +76,9 @@ function assertLossless(value, label) {
   // B6（2026-11-16）：默认清单只剩 PROJECT.md / 提案 / .gitignore。
   // KNOWLEDGE.md / KNOWLEDGE / projectlog 已退出默认初始化与检查（旧文件保留、可按材料权限读取），
   // 所以这里**必须**不再出现——它们再回来就意味着"新项目又被要求先建知识库和审计目录"。
-  eq(out.wouldCreate.map((entry) => entry.path).sort(), ['.gitignore', 'PROJECT.md', '提案'].sort(), 'check 档应报告默认清单的全部缺失项（知识库与 projectlog 不在此列）')
+  // 2026-11-28（B6 补齐项2）：`changelog/` 进清单——用户确认项目变更记录放在该目录，
+  // 每次变更单独一份 Markdown。它是**目录**，补全档只建空目录，模板随插件分发。
+  eq(out.wouldCreate.map((entry) => entry.path).sort(), ['.gitignore', 'PROJECT.md', 'changelog', '提案'].sort(), 'check 档应报告默认清单的全部缺失项（知识库与 projectlog 不在此列，changelog 在列）')
   eq(out.manual.length, 0, '缺失项不是「需人工」，只是「待创建」')
   ok(typeof out.hint === 'string' && out.hint.includes('只读'), 'check 档 hint 应说清本次只读')
   assertLossless(out, 'c1')
@@ -98,8 +100,9 @@ function assertLossless(value, label) {
   eq(out.changed, true, '补全档建了东西 ⇒ changed:true')
   eq(out.project, 'misas', '项目名 = 项目根目录名（小写）')
   eq(out.existed.length, 0, '全新项目里没有「已存在」项')
-  eq(out.created.length, 3, '应建 3 项（PROJECT.md / 提案 / .gitignore）——知识库与 projectlog 已退出默认清单')
-  for (const dir of ['提案']) {
+  /* 2026-11-28（B6 补齐项2）：changelog/ 进清单 ⇒ 4 项。 */
+  eq(out.created.length, 4, '应建 4 项（PROJECT.md / changelog / 提案 / .gitignore）——知识库与 projectlog 已退出默认清单')
+  for (const dir of ['提案', 'changelog']) {
     ok(fs.statSync(path.join(projectRoot, dir)).isDirectory(), `${dir}/ 应已建成目录`)
   }
   for (const gone of ['KNOWLEDGE', 'KNOWLEDGE.md', 'projectlog']) {
@@ -134,10 +137,20 @@ function assertLossless(value, label) {
 
   const out = await run({ config: { systemRoot }, args: {}, cwd: projectRoot })
 
-  eq(out.existed.map((entry) => entry.path).sort(), ['PROJECT.md', '.gitignore'].sort(), '已有项应进「已存在」栏')
-  // 旧知识库文件还在项目里，但它已不是默认清单的一员 ⇒ 回执既不报「已存在」也不动它。
-  eq(out.created.map((entry) => entry.path).sort(), ['提案'].sort(), '只建默认清单里缺失的目录')
-  eq(out.manual.length, 0, '无失败项')
+  /* 2026-11-28（B6 补齐项1）：已有文件**一字不改**，但要把"有没有内容"分开报。
+     这份 PROJECT.md 只有旧式 `## Current State`（没有现行三节），判定为 legacy ⇒
+     进「需人工」栏并写明是旧格式，而不是笼统的「已存在」。
+     —— 这正是要区分的反馈：「有文件但内容是旧格式/空骨架」≠「都齐了」。 */
+  eq(out.existed.map((entry) => entry.path).sort(), ['.gitignore'].sort(), '本来就齐的项进「已存在」栏')
+  eq(out.created.map((entry) => entry.path).sort(), ['changelog', '提案'].sort(), '只建默认清单里缺失的目录')
+  ok(out.manual.some((entry) => entry.path === 'PROJECT.md'), '内容不全的 PROJECT.md 进「需人工」栏（不是笼统的"已存在"）')
+  /* ⚠ 正则别写死连续词：真实文案是「3 节待项目主维护」——「待」和「维护」之间隔着"项目主"，
+     /待维护/ 匹配不到。这类断言要按**语义关键词**写，不要按我脑子里的一句话写。 */
+  ok(out.manual.every((entry) => /维护|旧格式|迁移|补全/.test(entry.statusNote || '')), '「需人工」栏要写清是待维护还是旧格式')
+  /* 关键区分：**只有空骨架** ≠ 缺失 ≠ 齐全。回执必须把这三者说成三句话。 */
+  const projectRow = out.manual.find((entry) => entry.path === 'PROJECT.md')
+  eq(projectRow.contentState, 'skeleton', '三节全空 ⇒ contentState=skeleton')
+  ok(/3 节待项目主维护/.test(projectRow.statusNote), '空骨架回执要写出还有几节待维护')
   for (const rel of Object.keys(existing)) {
     eq(readBytes(path.join(projectRoot, rel)), before.get(rel), `${rel} 内容必须一字不改（字节级）`)
   }
@@ -248,7 +261,7 @@ function assertLossless(value, label) {
   fs.mkdirSync(systemRoot, { recursive: true })
 
   const first = await run({ config: { systemRoot }, args: {}, cwd: projectRoot })
-  eq(first.created.length, 3, '第一次应建 3 项（默认清单）')
+  eq(first.created.length, 4, '第一次应建 4 项（PROJECT.md / changelog / 提案 / .gitignore）')
 
   const snapshot = readdirRecursive(projectRoot)
   const bytes = new Map(snapshot.map((rel) => [rel, readBytes(path.join(projectRoot, rel))]))
@@ -304,7 +317,7 @@ function assertLossless(value, label) {
   eq(out.ok, true, '体系根缺失不该让项目层补全失败')
   eq(out.system.exists, false, 'system.exists 应为 false')
   eq(out.system.reason, 'system-root-unavailable', 'system.reason 应说明体系根不可用')
-  eq(out.created.length, 3, '体系根缺失不影响项目层补全（默认清单 3 项）')
+  eq(out.created.length, 4, '体系根缺失不影响项目层补全（默认清单 4 项）')
   assertLossless(out, 'c10')
   stats.cases++
 }
@@ -336,7 +349,7 @@ function assertLossless(value, label) {
 
   eq(out.ok, false, '项目根是文件 ⇒ 该失败但仍活着回话')
   eq(out.error, 'project-root-not-a-directory', 'error 应说清是「同名路径是文件、不是目录」')
-  eq(out.manual.length, 3, '默认清单 3 项都应落「需人工」')
+  eq(out.manual.length, 4, '默认清单 4 项都应落「需人工」')
   for (const entry of out.manual) {
     ok(entry.statusNote.includes('不是目录'), `${entry.path} 应带上具体原因`)
   }

@@ -226,10 +226,19 @@ const routeOf = (name) => routes.find((route) => route.path.endsWith(name === 'h
   ok(page.includes('/api/dsh-domain-bridge/state'), '总览应直连只读的 /state')
   /* 2026-11-24：详情弹窗要能按段保存，所以页面第一次有了写请求。它只许打**这一个**
      host-owner 端点（`POST /hub/post`，JSON），不直连岗位台的受控写入口、也不自己写账本。 */
-  ok((page.match(/method:\s*'POST'/g) || []).length === 1 && page.includes("headers: { 'content-type': 'application/json' }"),
-    '页面只有一处写请求，且走 JSON')
-  ok(page.includes('fetch(POST_DETAILS_URL, {') && !page.includes('/desk/segment') && !page.includes('/desk/post'),
-    '写请求只打总览自己的详情端点，不直连岗位台入口')
+  /* 2026-11-28（用户项4）：页面新增第二处写请求 `POST /hub/open-reveal`——
+     它只**打开文件所在位置**，不写账本、不写状态，且和后端一样只接受
+     「项目名 + 白名单种类」（页面**不能传路径**）。所以口径调整为：
+       · 每处写请求都必须走 JSON 且带 content-type；
+       · 写请求只许打总览自己的两个端点（/hub/post 详情段保存、/hub/open-reveal 打开文件位置）；
+       · 仍然**不许**直连岗位台的受控写入口。 */
+  const posts = page.match(/method:\s*'POST'/g) || []
+  ok(posts.length === 2, `页面恰好两处写请求（详情段保存 + 打开文件位置），实际 ${posts.length}`)
+  ok((page.match(/headers:\s*\{ 'content-type': 'application\/json' \}/g) || []).length >= 2,
+    '每处写请求都走 JSON')
+  ok(page.includes('fetch(POST_DETAILS_URL, {') && page.includes('/hub/open-reveal') &&
+    !page.includes('/desk/segment') && !page.includes('/desk/post'),
+    '写请求只打总览自己的端点，不直连岗位台入口')
   ok((page.match(/\$\{postDetailsButton\(s\)\}/g) || []).length === 2, '现任和空岗都提供直接打开详情的入口')
   ok(page.includes('/api/dsh-domain-bridge/hub/post') && page.includes('new URLSearchParams({ postId, revision })') &&
     page.includes("'未找到已填写的内容'"), '总览按岗位版本直接读取详情，正文以文本渲染')

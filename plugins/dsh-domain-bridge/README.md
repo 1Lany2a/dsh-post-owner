@@ -1,10 +1,10 @@
 # dsh-post-owner
 
-适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
+适用：dsh-post-owner 1.0.1（2026-11-29）
 面向：维护者与集成者（**这是工程参考，不是用户手册**；只想用的话先看仓库根 README）
 核对：2026-11-26 p1
 
-**岗位治理插件（1.0.0）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里注册 12 个工具、10 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
+**岗位治理插件（1.0.1）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里提供治理工具、10 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
 
 > 一句话：**岗位（post）是实体，会话只是「谁现在占着它」；`state/posts.json` 是唯一真值，其它都是派生视图。**
 
@@ -55,7 +55,7 @@
 
 ```bash
 # ① 发布包（验收/生产用这一条）
-dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.0.0.tgz
+dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.0.1.tgz
 
 # ② 仓库目录（只给开发调试：会链接整个目录，含 test/ 与 scripts/）
 dsh plugin --profile <profile> add link:<package-dir>
@@ -142,9 +142,9 @@ curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 - 五个工具**都没有 `force`**：不是隐藏，是压根不声明。
 - **谁必须显式给版本**（2026-11-16 收尾）：`/exit <岗位>`、工具 `release` 带 `postId`、CLI `release` 一律要带 `expectedRevision` / `--expected-revision`；**只给负责人 id 不够**——同一会话离岗再上岗时两段任职的 id 一模一样，只有版本能分开。裸 `/exit` 与不带 `postId` 的工具调用自己绑定"我当前那个岗"的版本与现任；工具 `release` 不带 `postId` 时会先读一次账本把版本/现任绑进请求。代退出少了预期，就只会被理解成"动现在那个人的岗"——那正是旧请求退掉继任者的路径。
 
-## 工具面（12 个）
+## 工具面
 
-`lib/bridge.js` 只注册这 12 个（顺序即注册顺序）：
+`lib/bridge.js` 注册以下 12 个基础工具：
 
 | 工具 | 面 | 作用 |
 | --- | --- | --- |
@@ -157,9 +157,11 @@ curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 | `board` | 治理（只读） | 返回岗位表（三态）、计数与最近事件摘要；`refresh:true` 先按**账本 + 活动日志**重建 `board.json` 再读。**任何会话都能看**（含无岗 / 已退役）。给 `postId` ＝ 读**那个岗位的正文**（职责 / 项目共同目标 / 本岗长期目标与短期任务 + 来源与缺项）；只对现任与有权管理它的主体开放，与 `/context` 共用 `lib/core/post-context.js` 一条读取路径 |
 | `send` | 通讯 | 把消息投给一个岗位或会话。身份只认宿主，**没有 `force`**；目标离线时如实报不可达 |
 
+项目材料另有三个受控工具。岗位台用 desk_save_segment 保存单个章节，项目成员用 changelog_write 记录变更，在岗会话用 postlog_write 保存工作断点。
+
 旧的域时代工具面（`list_domain_sessions` / `release_domain` / `post_domain` / `list_domain_owners` 等）在 1.0 下线；`withdraw_domain_message` 与 `list_domain_queue` 是随「暂停」一起消失的能力，**没有 1.0 替代**。
 
-**旧版行为（已下线，别再照旧文档写）**：`send_to_domain` 的 v4 信封、`list_domain_queue` / `withdraw_domain_message`（暂停与队列）、`retire_domain` / `deretire_domain`（退役不是 1.0 的动作）、`register_domain`（认领改走 `claim`）。实装核对方式：宿主启动日志会打一行 `loaded v1.0.0 (tools: …)`，里面正好是上表这 12 个；`/health` 报的是**命令面**（10 条），工具面不在 HTTP 上暴露。
+**旧版行为（已下线，别再照旧文档写）**：`send_to_domain` 的 v4 信封、`list_domain_queue` / `withdraw_domain_message`（暂停与队列）、`retire_domain` / `deretire_domain`（退役不是 1.0 的动作）、`register_domain`（认领改走 `claim`）。实装核对方式：宿主启动日志会打一行 `loaded v1.0.1 (tools: …)`，里面正好是上表这 12 个；`/health` 报的是**命令面**（10 条），工具面不在 HTTP 上暴露。
 
 ## 斜杠命令（10 条）
 

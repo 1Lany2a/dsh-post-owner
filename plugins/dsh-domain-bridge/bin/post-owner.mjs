@@ -16,9 +16,10 @@
  *             recover-system-post               （本机维护：既有空缺体系主岗的代认领）
  *             relay-send --post <id> --operation-id <id> --message <text>
  *             relay-content                     （当前 Codex 项目主岗的内容与版本）
- *             relay-content --segment <duty|projectGoal|longTerm|shortTasks> --text <text>
+ *             relay-content --segment <duty|projectGoal|projectConstraints|projectCrossPost|longTerm|shortTasks> --text <text>
  *               --operation-id <id> --expected-revision <n>
  *               [--expected-file-sha <sha> --expected-section-sha <sha>]
+ *               [--replace-project-phases]
  *             doctor | backup | repair | migrate        （诊断 / 备份 / 修复 / 旧账迁移）
  *   flags:
  *     --state-dir <dir>        账本目录（默认：$DSH_POST_OWNER_STATE_DIR → $DSH_DOMAIN_BRIDGE_HOME/state
@@ -59,7 +60,7 @@ import { bridgeHome, stateRoot } from '../lib/core/shared.js'
 import { desktopRelayBindings, queueRelayMessage } from '../lib/adapters/codex/relay-store.js'
 import { readPostContext } from '../lib/core/post-context.js'
 import { buildDeskPost } from '../lib/adapters/dsh/desk.js'
-import { saveSegment } from '../lib/adapters/dsh/desk-save.js'
+import { SEGMENTS, saveSegment } from '../lib/adapters/dsh/desk-save.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 void here
@@ -95,6 +96,10 @@ function parseArgv(argv) {
       }
       if (key === 'apply') {
         out.flags.apply = true
+        continue
+      }
+      if (key === 'replace-project-phases') {
+        out.flags[key] = true
         continue
       }
       const value = list.shift()
@@ -250,9 +255,15 @@ function relayContent(stateDir, flags, revision) {
     const detail = buildDeskPost(null, deps, { postId, sessionId: actorId, context, subject: { ok: true } })
     if (!detail.ok) return detail
     const { duty, project, own } = detail.segments
+    const projectSegments = {}
+    for (const [key, { title, source }] of Object.entries(SEGMENTS)) {
+      if (source === 'project') {
+        projectSegments[key] = { ...project.sections[title], fileVersion: project.version }
+      }
+    }
     return {
       ok: true, postId, revision: detail.post.revision,
-      duty, projectGoal: { ...project.sections['项目共同目标'], fileVersion: project.version },
+      duty, ...projectSegments,
       longTerm: { ...own.longTerm, fileVersion: own.version }, shortTasks: { ...own.shortTasks, fileVersion: own.version },
     }
   }
@@ -269,6 +280,7 @@ function relayContent(stateDir, flags, revision) {
   return saveSegment(deps, {
     postId, sessionId: actorId, operationId, segment: flags.segment, text: flags.text,
     expectedFileSha: flags['expected-file-sha'], expectedSectionSha: flags['expected-section-sha'],
+    replaceProjectPhases: flags['replace-project-phases'] === true,
   })
 }
 

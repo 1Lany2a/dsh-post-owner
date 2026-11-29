@@ -1,6 +1,6 @@
 {
   "name": "dsh-post-owner",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "岗位治理：五条身份原语（post / claim / handoff / release / terminate）+ 单一账本 state/posts.json + 通讯面（send / board）。身份只认宿主注入，判定读账本不读回执。",
   "type": "module",
   "main": "lib/bridge.js",
@@ -41,6 +41,7 @@
     "lib/",
     "bin/",
     "space/desk.html",
+    "templates/",
     "cordis.patch.yml",
     "README.md",
     "CHANGELOG.md",

@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
     const QUICK_ID = 'post-owner-desk-quick'
     const SOURCE_PAGE = 'dsh-post-desk'
     const SOURCE_HOST = 'dsh-post-desk-host'
+    const POSTLOG_CONFIRMATION_NOTE = '确认前请让当前在岗会话通过 postlog_write 保存工作断点。'
 
     const COMMAND_LABELS = {
       status: { own: true, cn: '查看身份与所在岗位', hint: '查看当前会话的身份和任职' },
@@ -390,6 +391,103 @@ body[data-ds-dark-theme] .dbhp-host,.dbhp-host[data-dbhp-theme="dark"]{--dbhp-r-
 .dbhm-form-input[hidden],.dbhm-form-field[hidden],.dbhm-ack[hidden],.dbhm-search[hidden]{display:none}
 .dbhm-form-input:focus{border-color:var(--dbhp-accent-line)}
 .dbhm-form-input::placeholder{color:var(--dbhp-dim2)}
+/* 2026-11-28（返修项2）：下拉菜单跟随**宿主实际主题**。
+   原生 <select> 展开的那一层由浏览器自己画，CSS 管不到它的外框，
+   但 color-scheme 能决定它用深底还是浅底。
+
+   ⚠ 我第一版写的是 html[data-theme="dark"] —— **这个选择器在真宿主里永远不成立**：
+     · 宿主设置深色时，是给 body 加 data-ds-dark-theme 属性；
+     · html 上根本没有 data-theme（那是 space/ 下总览页自己的三态方案，两套体系不同）。
+   所以 computed color-scheme 恒为 light，深色下列表仍是白的。
+   现在改用与其它主题样式**同一套判据**：body[data-ds-dark-theme] + .dbhp-host[data-dbhp-theme="dark"]
+   （见上面暗档那条规则），两份口径对齐，不再各写各的。 */
+.dbhm-form-input[data-field="model"],
+.dbhm-form-input[data-field="agentPreset"],
+.dbhm-form-input[data-field="permissionPreset"],
+.dbhm-form-input[data-field="workspaceId"],
+.dbhm-form-input[data-field="targetSessionId"],
+.dbhm-form-input[data-field="reasoningEffort"]{color-scheme:light}
+body[data-ds-dark-theme] .dbhm-form-input[data-field="model"],
+body[data-ds-dark-theme] .dbhm-form-input[data-field="agentPreset"],
+body[data-ds-dark-theme] .dbhm-form-input[data-field="permissionPreset"],
+body[data-ds-dark-theme] .dbhm-form-input[data-field="workspaceId"],
+body[data-ds-dark-theme] .dbhm-form-input[data-field="targetSessionId"],
+body[data-ds-dark-theme] .dbhm-form-input[data-field="reasoningEffort"],
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-form-input[data-field="model"],
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-form-input[data-field="agentPreset"],
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-form-input[data-field="permissionPreset"],
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-form-input[data-field="workspaceId"],
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-form-input[data-field="targetSessionId"],
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-form-input[data-field="reasoningEffort"]{color-scheme:dark}
+.dbhm-form-input option,
+.dbhm-form-input optgroup{background:var(--dbhp-well);color:var(--dbhp-fg)}
+.dbhm-form-input option:checked,
+.dbhm-form-input option:hover{background:var(--dbhp-accent-line);color:var(--dbhp-fg)}
+.dbhm-form-input optgroup{font-weight:600;color:var(--dbhp-dim)}
+
+/* ---------- 2026-11-28（返修项1）：会话选择器=自定义浮层 ----------
+   为什么不能用原生 <select>：点"列出 DSH 宿主所有会话"要在**原处刷新列表**，
+   而原生弹层只要 innerHTML 一换、或 disabled 一设，就**必然收起**（浏览器行为，改不了）。
+   所以换成按钮 + 自绘弹层：弹层是我们自己的 DOM，刷新时它不关，只换内容。
+
+   键盘：Enter/Space 开关并选中，↑↓ Home/End 移动，Esc 关闭，Tab 关闭并正常移交焦点。
+   无障碍：button 带 aria-haspopup="listbox" / aria-expanded，弹层 role="listbox"，
+   每项 role="option" + aria-selected，活动项用 aria-activedescendant 指向。 */
+.dbhm-pick{position:relative}
+.dbhm-pick-btn{
+  box-sizing:border-box;width:100%;display:flex;align-items:center;gap:8px;
+  padding:6px 9px;border:1px solid var(--dbhp-line-soft);border-radius:var(--dbhp-r-well);
+  background:var(--dbhp-well);color:var(--dbhp-fg);font:inherit;font-size:11.5px;line-height:1.5;
+  text-align:left;cursor:pointer;outline:none;
+  box-shadow:inset 0 1px 2px rgba(60,60,70,.06);
+}
+.dbhm-pick-btn:hover{border-color:var(--dbhp-line)}
+.dbhm-pick-btn:focus-visible{border-color:var(--dbhp-accent-line)}
+.dbhm-pick[data-open="true"] .dbhm-pick-btn{border-color:var(--dbhp-accent-line)}
+.dbhm-pick-value{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 未选中时**真实显示未选**：灰色占位，不能用第一项冒充已选 */
+.dbhm-pick-value.is-placeholder{color:var(--dbhp-dim2)}
+.dbhm-pick-caret{flex:none;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--dbhp-dim);transition:transform 140ms}
+.dbhm-pick[data-open="true"] .dbhm-pick-caret{transform:rotate(180deg)}
+.dbhm-pick-pop{
+  position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;
+  /* 2026-11-28（返修2.1）：**浮动高度由 JS 按父级可视区算**（见 placePop()），
+     这里只给兜底上限。原来固定 236px、又向下展开，在弹窗里会伸到 .dbhm-foot 底下——
+     项目主实测「列出全部」的中心点命中 .dbhm-foot，必须先滚父级 22px 才点得到。
+     现在的口径：要么向下开满、要么向上翻、要么压矮，**永远不盖住底栏**。 */
+  max-height:min(236px, var(--dbhm-pick-max, 236px));overflow:auto;padding:3px;
+  border:1px solid var(--dbhp-line);border-radius:var(--dbhp-r-well);
+  background:var(--dbhp-card-bg,rgba(26,26,29,.98));color:var(--dbhp-fg);
+  box-shadow:0 16px 34px -16px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.02) inset;
+  overscroll-behavior:contain;
+}
+/* 2026-11-28（返修2.1c）：方向由 JS 显式算好 top / max-height 写进内联样式，
+   这里只保留默认的向下定位——真正的定位在 placePop() 里，别让 CSS 规则跟内联打架。 */
+.dbhm-pick .dbhm-pick-pop{top:calc(100% + 4px)}
+/* 2026-11-28（返修2.1b）：**点中浮层空白不该被当成"点空"**。
+   项目主实测的坐标问题在这里：浮层有 3px 内边距、选项之间也有缝，
+   真实鼠标落在缝里时命中的是 .dbhm-pick-pop 本身，选项的 click 根本不触发
+   （trace 里能直接看到 target=dbhm-pick-pop）。
+   现在把这份"缝隙点击"转交给相邻的选项：向上找最近一项。
+   ⚠ 这是真实鼠标路径才有的问题，用 el.click() 直接派发测不出来。 */
+.dbhm-pick-opt{padding-top:5px;padding-bottom:5px}
+.dbhm-pick-pop[hidden]{display:none}
+.dbhm-pick-group{padding:6px 7px 3px;font-size:10px;letter-spacing:.05em;color:var(--dbhp-dim)}
+.dbhm-pick-opt{
+  display:flex;align-items:baseline;gap:6px;padding:5px 7px;border-radius:calc(var(--dbhp-r-well) - 1px);
+  font-size:11.5px;line-height:1.45;cursor:pointer;color:var(--dbhp-fg);
+}
+.dbhm-pick-opt .dbhm-pick-sid{flex:none;font-family:var(--dbhp-mono);font-size:10px;color:var(--dbhp-dim2)}
+.dbhm-pick-opt .dbhm-pick-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dbhm-pick-opt[aria-selected="true"]{background:var(--dbhp-accent-soft);color:var(--dbhp-fg);font-weight:600}
+.dbhm-pick-opt.is-active{background:var(--dbhp-accent-line);color:var(--dbhp-on-accent,var(--dbhp-fg))}
+.dbhm-pick-opt[aria-disabled="true"]{color:var(--dbhp-dim);cursor:default}
+.dbhm-pick-sep{margin:4px 3px;height:1px;background:var(--dbhp-line-soft)}
+.dbhm-pick-note{padding:6px 8px;font-size:10.5px;color:var(--dbhp-dim2)}
+
+/* 同一套主题判据（见 color-scheme 那段说明）：深色下浮层用暗底 */
+body[data-ds-dark-theme] .dbhm-pick-pop,
+.dbhp-host[data-dbhp-theme="dark"] .dbhm-pick-pop{background:var(--dbhp-card-bg,rgba(26,26,29,.98));color:var(--dbhp-fg)}
 .dbhm-form-goal{margin-top:10px;padding:8px 9px;border:1px dashed var(--dbhp-dash);border-radius:var(--dbhp-r-well);background:none}
 .dbhm-form-goal-text{margin:0;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:var(--dbhp-mono);font-size:11px;line-height:1.6;color:var(--dbhp-dim)}
 .dbhm-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:11px}
@@ -934,6 +1032,359 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         select.append(option)
       }
 
+      /**
+       * 2026-11-28（返修项1）：会话选择器。
+       *
+       * 需求：点「列出 DSH 宿主所有会话」后，**在同一弹层里原地刷新列表，且弹层保持展开**。
+       * 原生 <select> 做不到——弹层由浏览器维护，innerHTML 一换就收，disabled 一设就收。
+       * 所以这里换成按钮 + 自绘 listbox，弹层是我们的 DOM，刷新时只换内容不关。
+       *
+       * 状态机：
+       *   value       —— 真正选中的会话 id（'' = 未选）
+       *   submitting  —— 是否正在查"所有会话"（期间禁止提交，但弹层不关）
+       *   提交态      —— submit.disabled = !value || submitting，**与视觉显示的选中态同源**
+       *
+       * 键盘：Enter/Space 开关+选中；↑↓ 移动；Home/End 首尾；Esc 关闭；Tab 关闭并把焦点移交。
+       *
+       * @returns {{node: HTMLElement, open: Function, close: Function, refresh: Function,
+       *            value: Function, onChange: Function}}
+       */
+      function buildSessionPicker({ label, loadAll, onSubmitStateChange }) {
+        const field = el('div', 'dbhm-form-field')
+        field.append(el('span', 'dbhm-form-label', label))
+
+        const root = el('div', 'dbhm-pick')
+        root.dataset.open = 'false'
+        const btn = el('button', 'dbhm-pick-btn')
+        btn.type = 'button'
+        btn.setAttribute('aria-haspopup', 'listbox')
+        btn.setAttribute('aria-expanded', 'false')
+        const valueNode = el('span', 'dbhm-pick-value is-placeholder', '选择会话')
+        btn.append(valueNode, el('i', 'dbhm-pick-caret'))
+        const pop = el('div', 'dbhm-pick-pop')
+        pop.setAttribute('role', 'listbox')
+        pop.hidden = true
+        /* 值载体：沿用表单统一的取值约定（[data-act="form-field"][data-field=…]），
+           这样提交逻辑一行都不用改；视觉选中态与这个值同源，不会出现
+           "看着选中了、提交却禁用"的分叉。 */
+        const holder = el('input')
+        holder.type = 'hidden'
+        holder.dataset.act = 'form-field'
+        holder.dataset.field = 'targetSessionId'
+        holder.value = ''
+        root.append(btn, pop, holder)
+        field.append(root)
+
+        let value = ''
+        let labelCache = new Map()
+        let submitting = false
+        let activeIndex = -1
+        let options = []   /* [{ id, name, sid, disabled, sentinel }] */
+        let sentinelVisible = true
+        let allLoaded = false
+        /* 最近一次成功渲染用的分组，失败重试时用它保住已有列表 */
+        let lastGroups = []
+
+        const notify = () => {
+          holder.value = value
+          if (typeof onSubmitStateChange === 'function') onSubmitStateChange(!value || submitting)
+        }
+        const paintValue = () => {
+          if (value && labelCache.has(value)) {
+            valueNode.textContent = labelCache.get(value)
+            valueNode.classList.remove('is-placeholder')
+          } else if (value) {
+            valueNode.textContent = value
+            valueNode.classList.remove('is-placeholder')
+          } else {
+            /* 未选时**真实显示未选**——绝不拿第一项冒充 */
+            valueNode.textContent = '选择会话'
+            valueNode.classList.add('is-placeholder')
+          }
+          btn.setAttribute('aria-label', `${label}：${value ? valueNode.textContent : '未选择'}`)
+        }
+
+        const paintOptions = () => {
+          pop.replaceChildren()
+          options = []
+          activeIndex = -1
+          if (!allLoaded && sentinelVisible) {
+            options.push({ id: '$all', name: '列出 DSH 宿主所有会话', sid: '', sentinel: true })
+          }
+          return options
+        }
+
+        const renderList = (groups, { expanded, note }) => {
+          if (Array.isArray(groups)) lastGroups = groups
+          pop.replaceChildren()
+          options = []
+          const pushOpt = (opt) => {
+            const row = el('div', 'dbhm-pick-opt')
+            row.setAttribute('role', 'option')
+            row.setAttribute('aria-selected', String(opt.id === value))
+            if (opt.disabled) row.setAttribute('aria-disabled', 'true')
+            row.dataset.id = opt.id
+            if (opt.sentinel) {
+              row.append(el('span', 'dbhm-pick-nm', opt.name))
+            } else {
+              row.append(el('span', 'dbhm-pick-nm', opt.name), el('span', 'dbhm-pick-sid', opt.sid))
+            }
+            row.addEventListener('click', (e) => { e.preventDefault(); choose(opt.id) })
+            row.addEventListener('mouseenter', () => setActive(options.indexOf(opt)))
+            opt.node = row
+            options.push(opt)
+            return row
+          }
+
+          for (const group of groups || []) {
+            const list = (group.sessions || []).filter((s) => s && s.id)
+            if (!list.length) continue
+            pop.append(el('div', 'dbhm-pick-group', group.label || '未分组'))
+            for (const s of list) {
+              labelCache.set(s.id, s.title || '未命名会话')
+              pop.append(pushOpt({ id: s.id, name: s.title || '未命名会话', sid: shortId(s.id) }))
+            }
+          }
+          if (!expanded) {
+            if (options.length) pop.append(el('div', 'dbhm-pick-sep'))
+            pop.append(pushOpt({ id: '$all', name: '列出 DSH 宿主所有会话', sid: '', sentinel: true }))
+          }
+          if (note) pop.append(el('p', 'dbhm-pick-note', note))
+          if (!options.length && !note) pop.append(el('p', 'dbhm-pick-note', expanded ? '宿主没有可选会话。' : '当前工作区没有可选会话。'))
+        }
+
+        const setActive = (idx) => {
+          if (idx < 0 || idx >= options.length) return
+          options.forEach((o, i) => {
+            if (!o.node) return
+            o.node.classList.toggle('is-active', i === idx)
+            if (i === idx) {
+              o.node.id = o.node.id || `dbhm-pick-opt-${Math.random().toString(36).slice(2, 8)}`
+              pop.setAttribute('aria-activedescendant', o.node.id)
+              /* 键盘移动时把活动项滚进视野 */
+              const r = o.node.getBoundingClientRect()
+              const pr = pop.getBoundingClientRect()
+              if (r.top < pr.top) pop.scrollTop -= (pr.top - r.top) + 4
+              else if (r.bottom > pr.bottom) pop.scrollTop += (r.bottom - pr.bottom) + 4
+            }
+          })
+          activeIndex = idx
+        }
+
+        const choose = (id) => {
+          const opt = options.find((o) => o.id === id)
+          if (!opt || opt.disabled) return
+          if (opt.sentinel) { void loadAllSessions(); return }
+          value = id
+          paintValue()
+          options.forEach((o) => o.node && o.node.setAttribute('aria-selected', String(o.id === id)))
+          notify()
+          close(true)
+        }
+
+        /**
+         * 2026-11-28（返修2.1）：把浮层摆进**父级可滚动容器**的可视区。
+         *
+         * 问题（项目主实测）：浮层平时向下展开最多 236px，而 `.dbhm-body` 只有 ~199px 高、
+         * 底下还压着 `.dbhm-foot`。于是「列出 DSH 宿主所有会话」被底栏盖住——
+         * 点它的中心命中的是 `.dbhm-foot`，要先滚父级 22px 才点得到。
+         *
+         * 做法（不依赖任何布局库）：
+         *   1. 找最近的滚动祖先（`.dbhm-body`），拿它的可视矩形；
+         *   2. 量按钮上下各剩多少空间（扣掉 4px 间隙与 8px 余量）；
+         *   3. 下面放得下就向下开，否则上面放得下就向上翻，都不行就选空间大的一侧并压矮；
+         *   4. 把算出的高度写成 CSS 变量，由 `.dbhm-pick-pop` 的 max-height 消费。
+         * 这样"能看到多少"由可视区决定，而不是一个写死的 236px。
+         */
+        const placePop = () => {
+          if (pop.hidden) return
+          /* 找滚动祖先：弹窗里是 .dbhm-body（overflow-y:auto） */
+          let scroller = root.parentElement
+          while (scroller) {
+            const cs = window.getComputedStyle ? window.getComputedStyle(scroller) : null
+            const oy = cs ? cs.overflowY : ''
+            if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') break
+            scroller = scroller.parentElement
+          }
+          const host = scroller && scroller.getBoundingClientRect ? scroller.getBoundingClientRect() : null
+          const btnRect = btn.getBoundingClientRect ? btn.getBoundingClientRect() : null
+          if (!host || !btnRect) return
+          const GAP = 4
+          const PAD = 8
+          const spaceBelow = host.bottom - btnRect.bottom - GAP - PAD
+          const spaceAbove = btnRect.top - host.top - GAP - PAD
+          const WANT = 236
+          let dir = 'down'
+          let avail = spaceBelow
+          if (spaceBelow < 120 && spaceAbove > spaceBelow) {
+            dir = 'up'
+            avail = spaceAbove
+          }
+          const max = Math.max(72, Math.min(WANT, avail))
+          root.dataset.dir = dir
+          root.style.setProperty('--dbhm-pick-max', `${Math.round(max)}px`)
+          /* ⚠ 只压 max-height 不够：弹层是 absolute，内容比可视区高时会向父级外溢出，
+             顶部被 .dbhm-body 裁掉（实测 pop.top 175 < body.top 186）。
+             这里**显式定位**：以按钮为锚，向上/向下摆，再用 top 夹进 [host.top, host.bottom]。
+             位置用相对 root 的坐标算（root 是 position:relative）。 */
+          const rootRect = root.getBoundingClientRect()
+          const anchorTop = btnRect.top - rootRect.top
+          const anchorBottom = btnRect.bottom - rootRect.top
+          const limitTop = host.top - rootRect.top + PAD
+          const limitBottom = host.bottom - rootRect.top - PAD
+          pop.style.bottom = 'auto'
+          if (dir === 'up') {
+            const want = anchorBottom - GAP - GAP
+            const top = Math.max(limitTop, want - max)
+            pop.style.top = `${Math.round(top)}px`
+            pop.style.maxHeight = `${Math.round(Math.min(max, want - top))}px`
+          } else {
+            const top = anchorBottom + GAP
+            pop.style.top = `${Math.round(top)}px`
+            pop.style.maxHeight = `${Math.round(Math.min(max, limitBottom - top))}px`
+          }
+        }
+
+        const open = () => {
+          if (root.dataset.open === 'true') return
+          root.dataset.open = 'true'
+          pop.hidden = false
+          btn.setAttribute('aria-expanded', 'true')
+          placePop()
+          /* 打开时把活动项定位到当前选中项，没有就第一项 */
+          const idx = Math.max(0, options.findIndex((o) => o.id === value))
+          setActive(idx)
+        }
+        const close = (refocus) => {
+          if (root.dataset.open !== 'true') return
+          root.dataset.open = 'false'
+          pop.hidden = true
+          btn.setAttribute('aria-expanded', 'false')
+          pop.removeAttribute('aria-activedescendant')
+          if (refocus) btn.focus()
+        }
+
+        async function loadAllSessions() {
+          if (submitting) return
+          submitting = true
+          notify()
+          /* **不关闭弹层**：保持展开，只在列表尾部提示"正在读取"，成功后原地替换 */
+          const pending = el('p', 'dbhm-pick-note', '正在读取宿主会话…')
+          pop.append(pending)
+          open()
+          /* 2026-11-28（返修2.2）：鼠标点「列出全部」后，焦点会停在被点掉的旧选项上
+             （随后 replaceChildren 把那个节点删了 ⇒ activeElement 掉到 body），
+             refresh 结束后方向键和 Enter 就没人接。所以：
+               · 刷新前把焦点放回按钮（视觉上仍是展开态）；
+               · 刷新后再放一次（列表节点被整体替换过，焦点可能再次丢失）。
+             ⚠ 只在**弹层还开着**时抢焦点，关闭后不要把焦点偷回来。 */
+          if (root.dataset.open === 'true') btn.focus()
+          try {
+            const expanded = await loadAll()
+            if (!root.isConnected) return
+            allLoaded = true
+            renderList(expanded.groups, { expanded: true })
+            paintValue()
+            open()
+            if (root.dataset.open === 'true') btn.focus()
+          } catch (error) {
+            if (!root.isConnected) return
+            pending.remove()
+            /* 失败可重试：**必须把哨兵项恢复出来**，否则用户没有入口再点一次。
+               （2026-11-28 实测踩到：失败后 allLoaded 仍是 true，哨兵项不再渲染，
+                弹层里只剩旧列表，看着像"点不了"而不是"失败了可以重试"。）
+               保留已加载的列表与已选值，只在末尾追加一条可读的错误说明。 */
+            allLoaded = false
+            const msg = error && error.message ? error.message : '读取失败'
+            const keepGroups = Array.isArray(lastGroups) ? lastGroups : []
+            /* ⚠ 这里必须传 expanded:false —— 哨兵项（「列出 DSH 宿主所有会话」）
+               只在 expanded:false 时渲染；失败后传 true 会让提示写着"可再点一次"、
+               实际却没有可点的入口（2026-11-28 实测踩到）。
+               传 false 的效果：已加载的列表照样保留，末尾再把哨兵项放回来，用户能重试。 */
+            renderList(keepGroups, { expanded: false, note: `${msg}（可再点一次「列出 DSH 宿主所有会话」重试）` })
+            paintValue()
+            open()
+            /* 失败后同样把焦点放回按钮：用户可以立刻用方向键重试 */
+            if (root.dataset.open === 'true') btn.focus()
+          } finally {
+            submitting = false
+            notify()
+          }
+        }
+
+        btn.addEventListener('click', (e) => {
+          e.preventDefault()
+          if (root.dataset.open === 'true') close(true)
+          else open()
+        })
+        btn.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') { if (root.dataset.open === 'true') { e.preventDefault(); close(true) } return }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+            e.preventDefault()
+            if (root.dataset.open !== 'true') { open(); return }
+            const last = options.length - 1
+            if (last < 0) return
+            if (e.key === 'Home') return setActive(0)
+            if (e.key === 'End') return setActive(last)
+            const step = e.key === 'ArrowDown' ? 1 : -1
+            setActive(Math.min(last, Math.max(0, (activeIndex < 0 ? -1 : activeIndex) + step)))
+            return
+          }
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            if (root.dataset.open !== 'true') { open(); return }
+            const active = options[activeIndex]
+            if (active) choose(active.id)
+            return
+          }
+          if (e.key === 'Tab') close(false)
+        })
+
+        /* 点外面关闭（不抢焦点） */
+        const outside = (e) => {
+          if (!root.isConnected) { document.removeEventListener('mousedown', outside, true); return }
+          if (root.dataset.open !== 'true') return
+          if (!root.contains(e.target)) close(false)
+        }
+        document.addEventListener('mousedown', outside, true)
+
+        /* 2026-11-28（返修2.1b）：**点在浮层空白处**要落到最近的选项。
+           项目主的真实鼠标命中 trace 显示：坐标落在选项之间的缝或内边距上时，
+           target 是 `.dbhm-pick-pop` 而不是 `.dbhm-pick-opt`，选项的 click 不触发，
+           于是「点了没反应」。这里按坐标就近分发一次。
+           ⚠ 只用真实点击路径（isTrusted 或带坐标）能触发，`el.click()` 不会——这正是不该只测 el.click 的原因。 */
+        pop.addEventListener('click', (e) => {
+          if (e.target !== pop) return
+          const rows = [...pop.querySelectorAll('.dbhm-pick-opt')]
+          if (!rows.length) return
+          const y = e.clientY
+          let best = null
+          let bestDist = Infinity
+          for (const row of rows) {
+            const r = row.getBoundingClientRect()
+            if (y >= r.top && y <= r.bottom) { best = row; bestDist = 0; break }
+            const d = y < r.top ? r.top - y : y - r.bottom
+            if (d < bestDist) { bestDist = d; best = row }
+          }
+          if (best) {
+            e.preventDefault()
+            choose(best.dataset.id)
+          }
+        })
+
+        renderList([], { expanded: false })
+
+        return {
+          node: field,
+          open,
+          close,
+          refresh: (groups, opts) => { renderList(groups, opts || {}); paintValue() },
+          value: () => value,
+          setValue: (id) => { value = id || ''; paintValue(); notify() },
+          isSubmitting: () => submitting,
+        }
+      }
+
       function appendFormActions(wrap, at, label) {
         const actions = el('div', 'dbhm-form-actions')
         const cancel = el('button', 'dbhm-btn', '返回')
@@ -960,50 +1411,28 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         )
 
         if (!creating) {
-          const sessions = appendFormField(wrap, 'targetSessionId', handoff ? '继任会话' : '认领会话', { select: true })
+          /* 2026-11-28（返修项1）：改用自定义浮层选择器。
+             原生 <select> 无法满足"原地展开并刷新列表"——它的弹层由浏览器维护，
+             innerHTML 一变就收、disabled 一设就收，这是浏览器行为，改不掉。
+             新选择器见 buildSessionPicker()。 */
+          const submit = appendFormActions(wrap, at, handoff ? '下一步：交接' : '下一步：认领')
+          const picker = buildSessionPicker({
+            label: handoff ? '继任会话' : '认领会话',
+            loadAll: () => loadSessionChoices('sessions', { ...context, scope: 'all' }),
+            /* 提交态与"真实选中的值"同源：没选就是禁用，选了才放行；
+               刷新期间也禁用，但**弹层保持展开**，不会因此收起。 */
+            onSubmitStateChange: (blocked) => { submit.disabled = blocked },
+          })
           const status = el('p', 'dbhm-form-sub')
           status.setAttribute('role', 'status')
-          wrap.append(status)
-          const allChoice = '$all'
-          const showGroups = (groups, expanded) => {
-            sessions.replaceChildren()
-            appendFormOption(sessions, '', '选择会话')
-            let count = 0
-            for (const group of groups || []) {
-              const options = document.createElement('optgroup')
-              options.label = group.label || '未分组'
-              for (const session of group.sessions || []) {
-                if (session.id === post.sessionId) continue
-                appendFormOption(options, session.id, `${session.title || '未命名会话'} · ${shortId(session.id)}`)
-                count += 1
-              }
-              if (options.children.length) sessions.append(options)
-            }
-            if (!expanded) appendFormOption(sessions, allChoice, '列出 DSH 宿主所有会话')
-            status.textContent = count ? '' : (expanded ? '宿主没有可选会话。' : '当前工作区没有可选会话。')
+          /* 初始候选：当前工作区里的会话 + 末尾一条"列出全部" */
+          picker.refresh(choices.groups, { expanded: false })
+          wrap.insertBefore(picker.node, submit.parentElement)
+          if (!(choices.groups || []).some((g) => (g.sessions || []).length)) {
+            status.textContent = '当前工作区没有可选会话。'
           }
-          showGroups(choices.groups, false)
-          const submit = appendFormActions(wrap, at, handoff ? '下一步：交接' : '下一步：认领')
+          wrap.insertBefore(status, submit.parentElement)
           submit.disabled = true
-          sessions.addEventListener('change', async () => {
-            if (sessions.value !== allChoice) {
-              submit.disabled = !sessions.value
-              return
-            }
-            sessions.value = ''
-            sessions.disabled = true
-            submit.disabled = true
-            status.textContent = '正在读取宿主会话…'
-            try {
-              const expanded = await loadSessionChoices('sessions', { ...context, scope: 'all' })
-              if (wrap.isConnected) showGroups(expanded.groups, true)
-            } catch (error) {
-              if (wrap.isConnected) status.textContent = error.message
-            } finally {
-              sessions.disabled = false
-              if (wrap.isConnected) sessions.focus()
-            }
-          })
           return wrap
         }
 
@@ -1069,6 +1498,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         wrap.append(el('p', 'dbhm-form-sub', handoff
           ? '交接建议来自现有岗位材料。你可以先修改，新会话正式接任后会收到这段文字。'
           : '发送前可以修改提示词。新会话认领岗位后会收到这条消息。'))
+        if (handoff) wrap.append(el('p', 'dbhm-form-sub', POSTLOG_CONFIRMATION_NOTE))
         const submit = appendFormActions(wrap, at, handoff ? '创建并交接' : '创建并认领')
         if (choices.canCreate === false) {
           submit.disabled = true
@@ -1184,6 +1614,9 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         confirmEl.append(el('p', 'dbhm-confirm-title', confirmation.title || `执行 /${state.command}？`))
         if (confirmation.description) {
           confirmEl.append(el('p', 'dbhm-confirm-desc', confirmation.description))
+        }
+        if (/^\/(?:handoff|exit)(?:\s|$)/.test(option.line || '')) {
+          confirmEl.append(el('p', 'dbhm-confirm-desc', POSTLOG_CONFIRMATION_NOTE))
         }
         const needsAck = Boolean(confirmation.acknowledgeLabel)
         let ackInput = null
@@ -1362,7 +1795,10 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
                 return
               }
               const label = `${action === 'handoff' ? '交接' : '认领'} ${post.key || post.postId}`
-              const title = form.querySelector('select')?.selectedOptions?.[0]?.textContent || shortId(targetSessionId)
+              /* 2026-11-28（返修项1）：选择器已从原生 select 换成自绘浮层，
+                 标题要从**选中项**读（data-id 对应的 .dbhm-pick-nm），不能再看 select。 */
+              const picked = form.querySelector(`.dbhm-pick-opt[aria-selected="true"] .dbhm-pick-nm`)
+              const title = picked?.textContent || shortId(targetSessionId)
               renderConfirm({
                 label,
                 line: `/${action} ${post.postId} --to ${targetSessionId}${suffix}`,

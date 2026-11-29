@@ -311,7 +311,8 @@ await kase(5, '10 个纯函数搬家前后同结论（手写期望值，不依�
 
   // ⑪ 常量：包名/版本/scope/环境变量键
   eq(shared.PLUGIN, 'dsh-domain-bridge', 'PLUGIN 是数据目录名与路由前缀，1.0 故意留在旧值')
-  eq(shared.VERSION, '1.0.0', 'VERSION 必须与 package.json 同步')
+  const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'))
+  eq(shared.VERSION, pkg.version, 'VERSION 必须与 package.json 同步')
   eq(shared.SCOPE_DOMAIN, 'domain', 'SCOPE_DOMAIN 字面量是契约')
   eq(shared.SCOPE_SESSION, 'session', 'SCOPE_SESSION 字面量是契约')
   eq(shared.HOME_ENV, 'DSH_DOMAIN_BRIDGE_HOME', 'HOME_ENV 是配置契约')
