@@ -5,7 +5,8 @@
   "type": "module",
   "main": "lib/bridge.js",
   "bin": {
-    "dsh-post-owner": "bin/post-owner.mjs"
+    "dsh-post-owner": "bin/post-owner.mjs",
+    "dsh-comm-service": "bin/comm-service.mjs"
   },
   "exports": {
     ".": {
@@ -41,6 +42,12 @@
     "lib/",
     "bin/",
     "space/desk.html",
+    "space/hub.html",
+    "space/network.html",
+    "space/topology.html",
+    "space/v9-tokens.css",
+    "space/communication.js",
+    "space/communication.css",
     "templates/",
     "cordis.patch.yml",
     "README.md",

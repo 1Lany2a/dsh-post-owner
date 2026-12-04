@@ -1,0 +1,320 @@
+:root {
+  --receipt-wait: #916000;
+  --event-push: #171719;
+}
+html[data-theme="dark"] {
+  --receipt-wait: #f2bb53;
+  --event-push: #f0f0f2;
+}
+.communication-panel {
+  --flow-gap: 7px;
+  flex: 0 0 auto;
+}
+.communication-panel[hidden], .communication-panel [hidden], .communication-split[hidden],
+.communication-dialog:not([open]) { display: none; }
+.communication-icons { position: absolute; overflow: hidden; }
+.communication-status-beams { position: fixed; z-index: 20; pointer-events: none; }
+.communication-header { flex-wrap: wrap; }
+.communication-counts, .communication-header-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.communication-header-tools { flex: 0 1 auto; margin-inline-start: auto; }
+.communication-scope-button { display: inline-flex; gap: 5px; align-items: center; min-inline-size: 0; max-inline-size: 12rem; }
+.communication-scope-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.communication-scope-button svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.communication-scope-menu {
+  position-area: block-end span-inline-start; margin: 5px 0 0; padding: 4px;
+  min-inline-size: 9rem; max-inline-size: min(20rem, 92vw); max-block-size: 45vh; overflow: auto;
+  color: var(--fg); background: var(--c-card); border: 1px solid var(--line2);
+  border-radius: calc(var(--r-well) + 5px); box-shadow: var(--shadow-card);
+}
+.communication-scope-menu button {
+  width: 100%; padding: 5px 8px; border: 0; background: transparent; color: inherit;
+  border-radius: var(--r-well); font: inherit; font-size: 12px; text-align: start; overflow-wrap: anywhere;
+}
+.communication-scope-menu button:is(:hover, :focus-visible, [aria-current]) { background: var(--well-hover); }
+.communication-scope-menu button[aria-current] { font-weight: 600; }
+
+.communication-panel :is(input:not([type="checkbox"]), select, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  color: var(--fg);
+  background: var(--slot);
+  border: 1px solid var(--slot-line);
+  border-radius: var(--r-well);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.communication-panel select { cursor: pointer; }
+.communication-panel select:disabled { color: var(--dim); cursor: default; }
+.communication-panel input[type="checkbox"] { accent-color: var(--accent); }
+.communication-panel :is(input, select, textarea, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+@supports (appearance: base-select) {
+  .communication-panel select, .communication-panel select::picker(select) { appearance: base-select; }
+  .communication-panel select::picker(select) {
+    margin-block: 5px;
+    padding: 4px;
+    color: var(--fg);
+    background: var(--card);
+    border: 1px solid var(--line2);
+    border-radius: calc(var(--r-well) + 5px);
+    box-shadow: var(--shadow-card);
+    overflow: hidden auto;
+  }
+  .communication-panel select::picker-icon {
+    content: ""; inline-size: 6px; block-size: 6px; align-self: center;
+    margin-inline-start: 9px; border: solid var(--dim); border-width: 0 1px 1px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  .communication-panel select:open::picker-icon { transform: translateY(2px) rotate(225deg); }
+  .communication-panel option {
+    padding: 5px 8px;
+    border-radius: var(--r-well);
+    font-size: 12px;
+  }
+  .communication-panel option:is(:focus-visible, :hover) { background: var(--well-hover); }
+  .communication-panel option:checked { color: var(--fg-strong); background: var(--slot); }
+  .communication-panel option:disabled { color: var(--dim2); }
+}
+.communication-panel .blk-ico {
+  color: var(--dim);
+  box-shadow: var(--shadow-btn);
+}
+.communication-panel .blk-ico:is(:hover, [aria-expanded="true"]) {
+  color: var(--fg);
+  background: var(--slot);
+  border-color: var(--slot-line);
+}
+.communication-panel .blk-ico:disabled { opacity: .55; cursor: default; }
+.communication-tip { max-inline-size: min(19rem, calc(100vw - 16px)); white-space: normal; overflow-wrap: anywhere; }
+.communication-tip code:empty { display: none; }
+.communication-counts, .communication-status { color: var(--dim); font-size: 11.5px; }
+.communication-status { margin: 0; overflow-wrap: anywhere; }
+.communication-status:empty { display: none; }
+
+.communication-lanes {
+  display: grid; grid-template-rows: repeat(2, minmax(68px, 1fr)); gap: var(--flow-gap);
+  height: var(--communication-height, clamp(154px, 24vh, 196px));
+  min-width: 0; padding: 2px 10px 9px; box-sizing: border-box;
+}
+.communication-lane {
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 0; min-height: 0; padding: 4px 6px 5px;
+}
+.communication-lane h2, .communication-dialog :is(h2,h3) { margin: 0; }
+.communication-lane h2 { font-size: 11px; line-height: 1.2; font-weight: 600; padding-inline: 2px; }
+.communication-lane-scope { color: var(--dim); font-weight: 400; font-size: 11px; }
+.communication-lane-scope::before { content: " · "; }
+.communication-lane-scope:empty { display: none; }
+.communication-lane-well, .communication-history-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.communication-lane-well { container: communication-flow / inline-size; }
+.communication-history-area { container: communication-history-cards / inline-size; }
+.communication-strip {
+  --flow-columns: 4;
+  height: 100%; min-height: 0;
+  display: flex; flex-direction: row-reverse; align-items: end; gap: var(--flow-gap);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; scrollbar-width: none;
+  padding: 4px 5px; box-sizing: border-box;
+}
+.communication-well-status {
+  position: absolute; inset: 0; z-index: 2;
+  display: grid; place-items: center;
+  padding-inline: 8px; text-align: center; pointer-events: none;
+}
+:is(.communication-well, .communication-history-area):has(.communication-message) > .communication-well-status {
+  inset: auto 5px 5px auto; max-inline-size: calc(100% - 10px); padding: 3px 6px;
+  background: var(--card); border-radius: var(--r-well); box-shadow: var(--shadow-btn);
+}
+
+.communication-message {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  container: communication-card / inline-size;
+  padding: 4px 6px;
+}
+.communication-strip .communication-message {
+  flex: 0 0 min(260px, calc((100% - (var(--flow-columns) - 1) * var(--flow-gap)) / var(--flow-columns)));
+  block-size: min(100%, 11rem);
+}
+@container communication-flow (width < 725px) {
+  .communication-strip { --flow-columns: 3; }
+}
+@container communication-flow (width < 545px) {
+  .communication-strip { --flow-columns: 2; }
+}
+@container communication-flow (width < 360px) {
+  .communication-strip { --flow-columns: 1; }
+}
+.communication-message[data-unconfirmed] { border-color: var(--receipt-wait); }
+.communication-message[data-event-pushed] { border-color: var(--event-push); }
+.communication-message:focus-within { outline: 1px solid var(--accent-line); outline-offset: 1px; }
+.communication-message-open {
+  position: relative; z-index: 1;
+  flex: 1; min-width: 0; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 2px;
+  text-align: left; color: inherit; font: inherit; padding: 0; border: 0; background: transparent;
+  cursor: pointer;
+}
+.communication-route, .communication-event-heading {
+  display: grid; align-items: center; gap: 4px; min-width: 0;
+  font-size: 12px; line-height: 1.15; font-weight: 600;
+}
+.communication-route { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.communication-route:has(.communication-draft-badge:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; }
+.communication-event-heading { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+.communication-identity > span, .communication-identity small, .communication-event-type, .communication-tags > span {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.communication-identity { display: grid; min-width: 0; }
+.communication-identity small { color: var(--dim); font-size: 9px; font-weight: 400; }
+.communication-direction { color: var(--dim); font-weight: 400; text-align: center; }
+.communication-event-type { color: var(--dim); font-weight: 500; font-size: 10px; white-space: normal; text-align: end; }
+.communication-draft-badge {
+  color: var(--receipt-wait); border-color: currentColor;
+  font-weight: 500; font-size: 9px; line-height: 1.25;
+}
+.communication-summary {
+  color: var(--dim); font-size: 11px; line-height: 1.35; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--preview-lines, 1);
+}
+.communication-tags { display: flex; flex: none; gap: 4px; min-width: 0; }
+.communication-tags > span { max-inline-size: 7rem; line-height: 1.1; }
+.communication-tags > .communication-tag-more { max-inline-size: none; flex: none; }
+.communication-tag-wide { display: none; }
+@container communication-card (min-width: 215px) {
+  .communication-tags > .communication-tag-wide:not([hidden]) { display: inline-block; }
+  .communication-tags > .communication-tag-narrow { display: none; }
+}
+.communication-message:has(.communication-card-control:not([hidden])) .communication-route { padding-inline-end: 23px; }
+.communication-panel .communication-card-control {
+  position: absolute; z-index: 2; inset: 4px 5px auto auto;
+  inline-size: 20px; block-size: 18px;
+}
+.communication-card-control svg { width: 12px; height: 12px; }
+
+.split.communication-split { flex: 0 0 8px; display: block; cursor: row-resize; touch-action: none; }
+.split.communication-split[hidden] { display: none; }
+.communication-split::before {
+  inset: 3px 14px auto; width: auto; height: 2px;
+}
+
+.communication-dialog {
+  width: min(780px, calc(100% - 24px)); max-width: none; max-height: calc(100% - 20px);
+  color: var(--fg); background: var(--panel); border: 1px solid var(--line2);
+  border-radius: calc(var(--r-card) + 4px); box-sizing: border-box; padding: 0;
+  box-shadow: var(--shadow-panel);
+}
+.communication-dialog[open] { display: flex; flex-direction: column; }
+.communication-dialog::backdrop { background: rgb(0 0 0 / 38%); }
+.communication-dialog-head { align-items: center; gap: 8px; padding: 10px 12px; }
+.communication-dialog h2 { font-size: 14px; }
+.communication-dialog h3 { font-size: 12px; }
+#communication-history { height: min(760px, calc(100% - 24px)); background: var(--c-card); }
+.communication-history-layout {
+  flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 16px;
+  display: grid; grid-template-rows: auto repeat(2, minmax(132px, 1fr)); gap: 10px;
+  overscroll-behavior: contain;
+}
+.communication-settings, .communication-history-main, .communication-history-events {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; margin: 0;
+}
+.communication-settings > h3 { margin-bottom: 3px; }
+.communication-setting-line {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 30px; gap: 12px; font-size: 12px;
+}
+.communication-setting-line + .communication-setting-line { border-top: 1px solid var(--hair2); padding-top: 4px; }
+.communication-setting-line :is(output, .communication-setting-value) { color: var(--dim); }
+.communication-setting-line .communication-status { font-size: 10px; margin-top: 2px; }
+.communication-setting-line select { flex: none; }
+.communication-setting-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-block: 6px;
+}
+.communication-setting-row label { font-size: 12px; }
+.communication-setting-row .communication-status { font-size: 10px; margin-top: 2px; }
+.communication-setting-row select { flex: none; }
+.communication-board-head, .communication-history-tools { display: flex; align-items: center; gap: 5px; }
+.communication-board-head { justify-content: space-between; gap: 8px; padding-inline: 2px; }
+.communication-history-tools { flex: none; }
+.communication-history-tools [data-new-messages] { color: var(--receipt-wait); border-color: var(--receipt-wait); }
+.communication-filters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 5px 6px; }
+.communication-filters label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.communication-filters input:not([type="checkbox"]) { width: 9em; }
+.communication-filters button { margin-inline-start: auto; }
+
+.communication-history-scroll {
+  height: 100%; min-height: 0; overflow: hidden auto; overflow-anchor: none;
+  scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: transparent transparent;
+}
+.communication-history-scroll.is-wheel-scrolling { scrollbar-color: var(--line2) transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .communication-history-scroll { transition: scrollbar-color 140ms ease-out; }
+}
+.communication-card-motion { position: absolute; overflow: hidden; pointer-events: none; }
+.communication-card-motion > .communication-message { position: absolute; inset: 0 auto auto 0; padding: 6px 7px; }
+.communication-card-motion-strip > .communication-message { container-type: size; padding: 4px 6px; }
+.communication-strip[data-card-push] > .communication-message,
+.communication-history-scroll[data-card-push] .communication-history-grid > .communication-message { visibility: hidden; }
+.communication-history-grid {
+  --history-columns: 4;
+  display: grid; grid-template-columns: repeat(var(--history-columns), minmax(0, 1fr));
+  grid-auto-rows: 68px; align-content: end;
+  box-sizing: border-box; min-height: 100%; gap: var(--flow-gap); padding: 7px;
+}
+.communication-history-grid .communication-message:first-child {
+  grid-column-start: calc(var(--history-columns) - mod(var(--history-count) - 1, var(--history-columns)));
+}
+.communication-history-grid .communication-message {
+  padding: 6px 7px;
+}
+.communication-strip .communication-message { container-type: size; }
+@container communication-card (height >= 65px) {
+  .communication-message-open { --preview-lines: 2; justify-content: start; }
+}
+@container communication-card (height >= 90px) {
+  .communication-message-open { --preview-lines: 4; gap: 4px; padding-block: 3px; }
+}
+@container communication-card (height >= 128px) {
+  .communication-message-open { --preview-lines: 6; }
+}
+@container communication-history-cards (width < 736px) {
+  .communication-history-grid { --history-columns: 3; }
+}
+@container communication-history-cards (width < 556px) {
+  .communication-history-grid { --history-columns: 2; }
+}
+@container communication-history-cards (width < 371px) {
+  .communication-history-grid { --history-columns: 1; }
+}
+
+.communication-detail { width: min(640px, calc(100% - 24px)); }
+.communication-detail-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 12px 12px; overscroll-behavior: contain; }
+.communication-detail-body > .communication-status:not(:empty) { margin: 8px 0; }
+.communication-detail-body .post-detail-section { margin-top: 8px; }
+.communication-detail-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.communication-detail-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.communication-detail-party, .communication-body-text { padding: 7px 8px; overflow-wrap: anywhere; }
+.communication-detail-party b, .communication-detail-party small { display: block; }
+.communication-detail-party small { color: var(--dim); }
+.communication-detail-id { font-family: var(--mono); font-size: 10.5px; color: var(--dim); overflow-wrap: anywhere; }
+.communication-unconfirmed { color: var(--receipt-wait); }
+.communication-body-text { white-space: pre-wrap; margin-top: 5px; min-height: 42px; }
+.communication-event-items, .communication-timeline { font-size: 11.5px; margin: 5px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.communication-event-items li, .communication-timeline li { margin-bottom: 4px; }
+.communication-draft-edit { display: grid; gap: 8px; margin-top: 5px; }
+.communication-draft-edit textarea { width: 100%; min-height: 110px; resize: vertical; }
+.communication-draft-edit > div { display: flex; justify-content: flex-end; gap: 6px; }
+.communication-detail footer { display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--hair2); gap: 6px; }
+.communication-detail footer button, .communication-draft-edit button { margin: 0; }

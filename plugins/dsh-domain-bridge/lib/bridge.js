@@ -40,6 +40,9 @@ import { registerDeskRoutes } from './adapters/dsh/desk.js'
 import { registerDeskSaveTool } from './adapters/dsh/desk-save.js'
 // 2026-11-29（第一阶段）：项目变更记录 / 岗位工作断点的受控写入工具。
 import { registerRecordsTools } from './adapters/dsh/records-tools.js'
+// 2026-11-30（通信首轮）：DSH 侧通信适配器（默认关闭；只有部署配置显式给 endpoint + 令牌才注册）。
+import { registerDshCommunication } from './adapters/dsh/communication/wiring.js'
+import { registerCommunicationUserRoutes } from './adapters/dsh/communication/user-routes.js'
 
 export * from './core/shared.js'
 export * from './core/fsx.js'
@@ -71,6 +74,8 @@ export default {
       // config degrades to empty/candidate paths that the readers already treat as "no data", so
       // apply still registers all 11 tools and reports "0 domains" instead of throwing.
       const runtime = resolveRuntime(rawConfig)
+      const communicationConfig = rawConfig?.communication
+      const governedMessaging = communicationConfig?.enabled !== false && Boolean(String(communicationConfig?.endpoint ?? '').trim())
       const config = {
         home: runtime.home,
         configFile: runtime.configFile,
@@ -169,7 +174,8 @@ export default {
       // 而全仓测试一条都没红：apply 的契约是"永不抛"，测试只断言"不抛"。
       let postOwnerTools = null
       try {
-        postOwnerTools = buildPostOwnerTools(ctx, config)
+        // Lifecycle notices still use the internal sender after a committed ledger change.
+        postOwnerTools = buildPostOwnerTools(ctx, governedMessaging ? { ...config, defs } : config)
         // 1.0（体系主 2026-11-02）：命令层走**独立通道** `primitives`。
         // 不再往 `defs` 里塞 `postClaim` 这种近名键——那正是"同名不同物"这个坑的复刻。
         for (const definition of Object.values(postOwnerTools)) {
@@ -178,7 +184,7 @@ export default {
         // T9/J11：通讯面在 1.0 里保留（退役/无岗也要能收发）。新入口叫 `send`，**参数表里没有 force**：
         // 内部转调旧投递实现，但把 force 从入口一层就剥掉（不是隐藏，是新面根本不声明）。
         const sendDef = defs.send
-        if (sendDef) {
+        if (sendDef && !governedMessaging) {
           const { force: _force, ...sendProps } = (sendDef.parameters && sendDef.parameters.properties) || {}
           const sendV2 = {
             name: 'send',
@@ -198,6 +204,28 @@ export default {
       } catch (error) {
         // 新工具注册失败不许影响旧工具可用（apply 永不抛是既有纪律）。
         warn(`post-owner tools (v1.0) failed to register: ${error?.message || String(error)}`)
+      }
+      // ── 通信适配器（2026-11-30，首轮消息闭环）：默认不注册。
+      // 只有部署配置 `communication.endpoint` 且环境里存在实例令牌时，才注册 comm_* 工具并起投递轮询；
+      // 未配置时工具面与 1.0 发布版**逐字一致**（回归不新增工具、不改日常宿主）。
+      // 适配器只做身份注入 / 消息形状 / 三档证据 / 按策略提交 / 重启对账；权限与存储都在核心服务。
+      let disposeCommunication = () => {}
+      try {
+        disposeCommunication = registerDshCommunication(ctx, {
+          raw: communicationConfig,
+          config,
+        })
+      } catch (error) {
+        warn(`communication adapter wiring failed: ${error?.message || String(error)}`)
+      }
+      if (governedMessaging && communicationConfig?.userGatewayTokenEnv) {
+        ctx.inject(['webServer', 'connection'], (userCtx) => {
+          try {
+            return registerCommunicationUserRoutes(userCtx, communicationConfig)
+          } catch (error) {
+            warn(`communication user routes failed: ${error?.message || String(error)}`)
+          }
+        })
       }
       // v0.7.0：宿主斜杠命令（1.0 是九条：/register /initialize /handoff /retire /release /post /newpost /unpost /deretire）。
       // v0.8.0：同一批定义既注册成命令，也挂到 popup 菜单路由上——一个实现，两个入口。
@@ -284,7 +312,7 @@ export default {
       warn(
         // 1.0 工具面：**逐条点名**，不许只报个数字（数字对了但漏注册某个工具，没人看得出来）。
         `loaded v${VERSION} (tools: create_domain_session, list_models, set_model, set_default_model, ` +
-          `post, claim, handoff, release, terminate, set_duty, board, send; ` +
+          `post, claim, handoff, release, terminate, set_duty, board${governedMessaging ? '' : ', send'}; ` +
           `home: ${config.home || '(none)'}; ` +
           `config: ${runtime.configFile || '(none)'}${runtime.configError ? ` [read failed: ${runtime.configError}]` : ''}; ` +
           `indexFile: ${config.indexFile} [${runtime.indexFileSource}]; ` +
@@ -301,7 +329,19 @@ export default {
           `stateDir: ${stateRoot(config.stateDir)})`,
       )
       codexRelay.resume()
-      return codexRelay.stop
+      const stopRelay = codexRelay.stop
+      return () => {
+        try {
+          if (typeof stopRelay === 'function') stopRelay()
+        } catch {
+          /* 停止中继失败不许挡住通信适配器的清理 */
+        }
+        try {
+          if (typeof disposeCommunication === 'function') disposeCommunication()
+        } catch {
+          /* 清理失败只影响定时器/日志，不影响已注册的其它能力 */
+        }
+      }
     } catch (error) {
       // apply 永不抛错：宁可少几个工具，也不能让加载器硬失败。
       warn(`apply failed: ${error?.message || String(error)}`)

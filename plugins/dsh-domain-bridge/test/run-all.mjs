@@ -117,6 +117,9 @@ const suites = [
   'client-desk.test.mjs',
   'client-menu-order.test.mjs',
   'codex-relay.test.mjs',
+  'communication-core.test.mjs',
+  'communication-adapter.test.mjs',
+  'communication-http.test.mjs',
   'lifecycle.test.mjs',
   'menu.test.mjs',
   'owner-sessions.test.mjs',
@@ -262,6 +265,8 @@ for (const suite of suites) {
   const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
   const code = run.status === null ? 1 : run.status
   const cases = /用例\s*(\d+)/.exec(output)
+  const scenarios = /^(?:=== communication[- ](?:adapter|http): )?\d+\/(\d+) (?:scenarios )?passed(?: ===)?\r?$/m.exec(output)
+  const caseCount = cases?.[1] ?? scenarios?.[1]
   // 跳过数：套件自己打的 `[SKIP]` 行。**必须汇总到总行**——否则 "25/25 通过" 会被读成全绿，
   // 而实际上有几条根本没验（2026-11-02 体系主点名的最后一处"套件假绿"）。
   const skipped = (output.match(/\[SKIP\]/g) || []).length
@@ -269,7 +274,7 @@ for (const suite of suites) {
   rows.push({
     suite,
     code,
-    cases: cases ? Number(cases[1]) : null,
+    cases: caseCount === undefined ? null : Number(caseCount),
     skipped,
     ms: Date.now() - started,
     last: lines.length ? lines[lines.length - 1].trim() : '(no output)',

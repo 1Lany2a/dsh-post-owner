@@ -137,7 +137,7 @@ input{font:inherit;color:inherit}
 @media (max-width:1100px){.stage{--col-w:280px}}
 @media (max-width:920px){.stage{--col-w:248px}}
 @media (max-width:760px){.stage{--col-w:210px}}
-#view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none;background:var(--bg)}
 #view.dragging{cursor:grabbing}
 
 /* ---------- 右侧单列：筛选锚顶、详情锚底 ----------
@@ -385,7 +385,6 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   <header class="top">
     <div class="brand">
       <b class="brand-main">体系拓扑图</b>
-      <span class="brand-sub">分层：体系 · 项目 · 岗位 · 会话</span>
     </div>
     <nav class="tabs" aria-label="视图切换">
       <a id="lnkHub" href="hub.html" data-tip="返回体系总览（会话状态入口）"><span class="ico" aria-hidden="true">⌂</span><span class="tname">入口</span></a>
@@ -649,9 +648,6 @@ const LAYOUT = {
   band: { gapScale: 1 / 3, gapMinPx: 12, fill: 0.93, fillW: 0.97, labelCap: 16, pitchMax: 1.6, gapCapPx: 60, gapRatio: 0.35, marginMax: 0.08 },   // 目标占可用高 92% / 可用宽 94%；far 档最多 16 条标签
   jitterY: 3,                       // 只在 Y 上抖几单位，防止共面闪烁
 };
-/* 层带辨识度开关（?band=tint|wash|shelf|spine），默认 wash：tint 只留极淡底色；wash 底色加强
-   （暗 0.034/亮 0.054）；shelf=wash+中脊线（会压字，弃）；spine=shelf+前左角刻度（增益太小，弃）。只做底色、不描边。 */
-const BAND_STYLE = new URLSearchParams(location.search).get('band') || 'wash';
 /* 自动档的层间距＝层内竖向格距的多少倍（世界单位口径，与 LAYOUT.cell.d 同量纲）。
    **130%（2026-11-04 第七修，用户明确指定）**：350% 那版四层之间空得过分，
    用户对照后认定「正常的自动间距应该和现在的 130% 一样」。
@@ -879,13 +875,10 @@ function engineTry(mode, rows, cell) {
   };
   const maxR = {};
   for (const no of [1, 2, 3, 4]) maxR[no] = Math.max(0, ...items[no].map((n) => n.worldR));
-  const halfW = [];
-  const halfD = [];
-  for (const no of [1, 2, 3, 4]) {
-    halfW[no - 1] = packs[no].w / 2 + maxR[no] + LAYOUT.gap.band;
-    halfD[no - 1] = packs[no].d / 2 + maxR[no] + LAYOUT.gap.band;
-  }
-  const worldW = 2 * Math.max(...halfW) + (RETIRED_NODES.length ? 96 : 0);
+  const halfW = Math.max(76, ...[1, 2, 3, 4].map((no) => packs[no].w / 2 + maxR[no] + LAYOUT.gap.band))
+    + (RETIRED_NODES.length ? 35 : 0);
+  const halfD = Math.max(44, ...[1, 2, 3, 4].map((no) => packs[no].d / 2 + maxR[no] + LAYOUT.gap.band));
+  const worldW = 2 * halfW;
   return { packs, maxR, halfW, halfD, worldW, items, rows };
 }
 function engineBox(packs) {
@@ -975,8 +968,8 @@ function applyEngine(mode) {
       for (const it of t.packs[no].list) it.n.pos = [it.x, ys[no - 1] + (hash01(it.n.id) - 0.5) * LAYOUT.jitterY, it.z];
       const band = LAYERS[no - 1];
       band.y = ys[no - 1];
-      band.x1 = -t.halfW[no - 1]; band.x2 = t.halfW[no - 1];
-      band.z1 = -t.halfD[no - 1]; band.z2 = t.halfD[no - 1];
+      band.x1 = -t.halfW; band.x2 = t.halfW;
+      band.z1 = -t.halfD; band.z2 = t.halfD;
       band.count = items[no].filter((n) => n.type !== 'mission').length;
     }
     const top = LAYERS[3];
@@ -1224,7 +1217,7 @@ function relayoutScene() {
 /* ---------------- 相机 / 投影 ---------------- */
 const canvas = $('view');
 const ctx = canvas.getContext('2d', { alpha: false });
-const cam = { yaw: 0.2269, pitch: -0.9599, dist: 1240, panX: 0, panY: -26, focal: 1000 };
+const cam = { yaw: 0.2269, pitch: -PITCH_HOME, dist: 1240, panX: 0, panY: -26, focal: 1000 };
 const HOME = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, panX: cam.panX, panY: cam.panY, focal: cam.focal };
 /* 缩放上下限：不再写死 320/2400，由「场景摆得下」与「最小节点看得清」两头反推（applyFitView 里算） */
 /* 缩放上下限：0＝尚未由 applyFitView 计算（boot 时一定会算）；不是「写死 2400」，
@@ -1381,6 +1374,10 @@ function resize() {
   canvas.width = Math.round(W * DPR);
   canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (!ready) {
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    ctx.fillRect(0, 0, W, H);
+  }
   markDirty();
   /* 为什么必须同步补一帧：改 canvas.width/height 会**立即清空位图**，重绘却要等下一次 rAF。
      拖动中间分割线时首尾两个尺寸同时变 ⇒ ResizeObserver 连续触发 ⇒ 反复出现"清空完还没画"的黑帧
@@ -1536,7 +1533,6 @@ function project(p) {
   // 于是上层更远更小、下层更近更大 —— 这正是「看着像仰视 / 近大远小反了」的根因）
   const zc = cam.dist - z2;
   if (zc <= 8) return null;
-  // 弱透视：四块层板看起来一样大，像工程分层图
   // 真透视：f 随深度连续变化。层轴视角也走这一条，页面里没有正交分支。
   // fitCur＝让位缩放（面板开合时整体缩，不改机位、不进 camSnap）；
   // zoomCur＝用户滚轮缩放（纯屏幕系数，不改 cam.dist ⇒ 透视关系恒定，放大的是"画面"不是"走近"）。
@@ -2221,23 +2217,13 @@ function drawBands() {
     ctx.beginPath();
     corners.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
     ctx.closePath();
-    const washK = BAND_STYLE === 'tint' ? 1 : (C.light ? 1.7 : 2.4);   // 亮色纸面上压到 0.054，避免看起来像脏污
-    ctx.fillStyle = hexA(tint[L.no], (L.no === 1 ? (C.light ? 0.05 : 0.03) : (C.light ? 0.032 : 0.014)) * washK);
+    ctx.fillStyle = hexA(tint[L.no], C.light ? 0.065 : 0.080);
     ctx.fill();
-    /* 不描整圈：四条层的矩形一旦整圈描边，边线会横穿上下相邻层的节点，
-       看起来像「破面」。这里只留前沿一条线 + 四角短刻，层的边界靠底色和层标表达。 */
-    const fe1 = screenAt(L.x1 + 6, L.y, L.z2, L.no);
-    const fe2 = screenAt(L.x2 - 6, L.y, L.z2, L.no);
-    if (fe1 && fe2) {
-      /* 只有体系那一层用实线（它只有 1 个节点，不会撞到别人）；其余层用极淡虚线当「层痕」，
-         实线会横穿上下相邻层的节点，看着像破面。 */
-      ctx.globalAlpha = L.no === 1 ? 0.5 : 0.07;
-      ctx.strokeStyle = L.no === 1 ? C.accent : hexA(tint[L.no], 0.9);
-      ctx.lineWidth = 1.1;
-      if (L.no !== 1) ctx.setLineDash([4, 10]);
-      ctx.beginPath(); ctx.moveTo(fe1.x, fe1.y); ctx.lineTo(fe2.x, fe2.y); ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    ctx.strokeStyle = L.no === 1 ? C.accentLine : C.conn;
+    ctx.globalAlpha = C.light ? 0.62 : 0.7;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
     // 层标：贴在层的前左角下方（落在层与层之间的空档里，且登记占位，节点标签会绕开它）
     const anchor = screenAt(L.x1, L.y, L.z2, L.no);
     if (anchor) {
@@ -2256,31 +2242,6 @@ function drawBands() {
       const x1 = atRight ? lx - tw - 2 : tx - 2;
       labelBoxes.push({ x1, y1: ly - 8, x2: x1 + tw + 4, y2: ly + 8 });
     }
-    /* 层界可选实验（?band=shelf|spine）：中脊线／前左角刻度，都是低对比、不与节点抢视觉 */
-    if (BAND_STYLE === 'shelf' || BAND_STYLE === 'spine') {
-      const s1 = screenAt(L.x1 + 10, L.y, 0, L.no);
-      const s2 = screenAt(L.x2 - 10, L.y, 0, L.no);
-      if (s1 && s2) {
-        ctx.globalAlpha = 0.22;
-        ctx.strokeStyle = hexA(tint[L.no], 0.9);
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.stroke();
-      }
-    }
-    if (BAND_STYLE === 'spine') {
-      const c0 = screenAt(L.x1, L.y, L.z2, L.no);
-      if (c0) {
-        ctx.globalAlpha = 0.5;
-        ctx.strokeStyle = L.no === 1 ? C.accent : hexA(tint[L.no], 0.9);
-        ctx.lineWidth = 1;
-        for (let k = -1; k <= 1; k++) {
-          ctx.beginPath();
-          ctx.moveTo(c0.x - 6, c0.y + k * 6 + 0.5);
-          ctx.lineTo(c0.x + 6, c0.y + k * 6 + 0.5);
-          ctx.stroke();
-        }
-      }
-    }
     ctx.restore();
   }
   // 层与层之间的「脊柱」：右后角一条垂直虚线，确认是上下堆叠
@@ -2292,17 +2253,6 @@ function drawBands() {
     ctx.beginPath(); ctx.moveTo(top.x, top.y); ctx.lineTo(bot.x, bot.y); ctx.stroke();
     ctx.restore();
   }
-  // 图内标题
-  ctx.save();
-  const cx0 = W / 2 + biasX();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  ctx.fillStyle = C.fgStrong;
-  ctx.font = '600 11.5px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
-  ctx.fillText(axisMode ? '层轴视角 · 沿 Y 看｜L1 体系 / L2 项目 / L3 岗位 / L4 会话' : '分层 · 自上而下 L1 体系 → L2 项目 → L3 岗位 → L4 会话', cx0, 14);
-  ctx.fillStyle = C.dim2;
-  ctx.font = '9.5px ui-monospace, Consolas, monospace';
-  ctx.fillText(`体系 ${LAYERS[0].count} · 项目 ${LAYERS[1].count} · 岗位 ${LAYERS[2].count} · 会话 ${LAYERS[3].count}${RETIRED.count ? ` · 退役 ${RETIRED.count}` : ''}`, cx0, 30);
-  ctx.restore();
 }
 function nodeTint(n) {
   if (n.type === 'system') return '#aab0b7';
@@ -2546,6 +2496,36 @@ function nodePos(n) {
   LIVE.unpositioned.add(String((n && n.id) || '?'));
   return null;
 }
+const communicationBeams = [];
+function drawCommunicationActivity() {
+  const renderer = window.dshCommunicationView;
+  if (!renderer || !communicationBeams.length) return;
+  const now = performance.now();
+  for (let index = communicationBeams.length - 1; index >= 0; index--) {
+    if (now - communicationBeams[index].start >= renderer.beamLife) communicationBeams.splice(index, 1);
+  }
+  const position = (postId) => {
+    const row = [...LIVE.byKey.values()].find((item) => item.postId === postId || item.key === postId);
+    const key = row?.key || postId;
+    const n = NODES.find((node) => !SESSION_NODE_TYPES.has(node.type) && proj.has(node.id) &&
+      (node.id === key || node.props?.key === key || node.props?.postId === postId));
+    return n && proj.get(n.id);
+  };
+  const paths = [];
+  for (const { from, to, session, kind, start } of communicationBeams) {
+    const finish = position(to);
+    if (!finish) continue;
+    const first = from && position(from);
+    if (first) paths.push({ points: [first, finish], age: now - start, kind });
+    if (session) {
+      const endpoint = NODES.find((node) => SESSION_NODE_TYPES.has(node.type) &&
+        node.props?.sessionId === session && proj.has(node.id));
+      if (endpoint) paths.push({ points: [finish, proj.get(endpoint.id)], age: now - start, kind });
+    }
+  }
+  renderer.drawBeams(ctx, paths, renderer.beamColors(), 2);
+  if (communicationBeams.length) requestAnimationFrame(markDirty);
+}
 function draw() {
   const t0 = performance.now();
   proj.clear();
@@ -2576,6 +2556,7 @@ function draw() {
     .sort((a, b) => labelPriority(b) - labelPriority(a))
     .forEach((n, i) => labelRank.set(n.id, i));
   drawEdges();
+  drawCommunicationActivity();
   const order = [...proj.entries()].sort((a, b) => b[1].z - a[1].z);
   for (const [id, p] of order) {
     const n = lookupNode(id);
@@ -3775,6 +3756,23 @@ function loop(ts) {
 /* blob: 文档没有 base 路径 → 资源与跳转一律用 origin 拼绝对地址（file: 下退回相对） */
 const ORIGIN = window.__ORIGIN || '';
 const abs = (p) => (ORIGIN ? ORIGIN + '/api/dsh-domain-bridge/hub/view/' : '') + p;
+if (window.parent !== window && new URLSearchParams(location.search).get('embed') === '1') {
+  const script = document.createElement('script');
+  script.src = abs('communication.js');
+  script.onload = markDirty;
+  document.head.append(script);
+  const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)');
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent || ![location.origin, 'null'].includes(event.origin) ||
+        event.data?.type !== 'dsh-communication-beam') return;
+    const signal = event.data;
+    if (signal.clear) communicationBeams.length = 0;
+    else if (allowMotion.matches && ['message', 'event'].includes(signal.kind) && typeof signal.to === 'string') {
+      communicationBeams.push({ ...signal, start: performance.now() });
+    }
+    markDirty();
+  });
+}
 let __booted = false;
 function bootOnce() { if (__booted) return; __booted = true; boot(); }
 /* 入口：把账本叠加层的状态暴露给本页（调试与验收用）。读的仍是同一个 /state，

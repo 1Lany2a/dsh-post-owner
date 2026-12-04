@@ -41,6 +41,8 @@ const HUB_FILES = {
   // 必须按 text/css 发：浏览器对 `rel=stylesheet` 的响应做严格 MIME 检查，
   // 发成 application/octet-stream 会**整份样式被丢掉**（实测 cssRules=0，页面看着"没穿衣服"）。
   'v9-tokens.css': { file: 'v9-tokens.css', type: 'text/css; charset=utf-8' },
+  'communication.css': { file: 'communication.css', type: 'text/css; charset=utf-8' },
+  'communication.js': { file: 'communication.js', type: 'text/javascript; charset=utf-8' },
 }
 
 /** 白名单查表（导出给测试用；未知名字 ⇒ null）。 */
@@ -209,7 +211,7 @@ export function hubRouteDefs(config) {
   return defs
 }
 
-/** 把上面 6 条路由挂到 host 的 webServer 上；拿不到服务就安静退化成"没有工作台"。 */
+/** 把工作台资源路由挂到宿主的 webServer 上。 */
 export function registerHubRoutes(ctx, config) {
   const server = typeof ctx?.get === 'function' ? ctx.get('webServer') : null
   if (!server || typeof server.register !== 'function') return () => {}

@@ -357,10 +357,11 @@ html[data-pref="auto"] #btnTheme::after{
    作用范围就是"项目卡外框"这一层，别的控件一个字节都不受影响。
    读数：深 6+6=12px、浅 9+6=15px…… 但浅色目标是 14，所以 `+6` 只对深色成立；
    下面是按主题分别给值的写法，避免"一个增量套两个主题"这种隐式耦合。 */
-.card{--r-board:12px}
+.communication-board,.card{--r-board:12px}
+html[data-theme="light"] .communication-board,
 body[data-theme="light"] .card,
 html[data-theme="light"] .card{--r-board:14px}
-.card{
+.communication-board,.card{
   background:var(--card);
   border:1px solid var(--hair);border-top-color:var(--lip);
   border-radius:var(--r-board);
@@ -459,7 +460,7 @@ html[data-theme="light"] .card{--r-board:14px}
    做法：托盘只留 1px 侧边，卡片本身用负外边距把四边撑到托盘边上（再各多 0.5px 压住描边），
    于是肉眼看到的就是"一张卡浮在一块浅凹槽上"，而不是"槽里塞了一张小卡"。
    圆角全套锁成托盘那一档（--post-r），不再出现上圆下尖两种弧度。 */
-.post-slot{
+.communication-well,.post-slot{
   --post-r:calc(var(--r-well) + 3px);
   --post-tray-r:calc(var(--r-well) + 6px);
   min-width:0;padding:1px;border:1px solid var(--hair2);container-type:inline-size;
@@ -470,7 +471,7 @@ html[data-theme="light"] .card{--r-board:14px}
 .post-slot.is-empty{border-color:var(--line2)}
 .post-slot > .slot{margin:-2px;border-radius:var(--post-r)}
 .post-slot .slot{box-shadow:var(--shadow-slot)}
-.slot{
+.communication-message,.communication-setting-row,.slot{
   margin-top:0;padding:7px 8px 6px;
   background:var(--slot);
   border:1px solid var(--slot-line);border-top-color:var(--slot-lip);
@@ -494,7 +495,7 @@ html[data-theme="light"] .card{--r-board:14px}
    2026-11-25 追加（用户："负责人卡比主岗卡暗，提亮到主岗那一档"）：
    **只把底色换成主岗那一档** var(--slot-main)，投影继续用 --shadow-slot-up（用户明确"不用"更厚那档）。
    卡头（.is-main / .is-sys-main）不动 —— 主岗卡是标准，不是被改的对象。 */
-.slot[data-sid]:not(.is-vacant):not(.is-terminated){
+.communication-message,.slot[data-sid]:not(.is-vacant):not(.is-terminated){
   background:var(--slot-main);
   border-top-color:var(--slot-line);
   box-shadow:
@@ -518,7 +519,7 @@ html[data-theme="light"] .card{--r-board:14px}
   border-color:var(--slot-line);
   border-top-color:var(--slot-line);
 }
-.slot[data-sid]:not(.is-vacant):not(.is-terminated)::after{
+.communication-message::after,.slot[data-sid]:not(.is-vacant):not(.is-terminated)::after{
   /* 收边：沿着圆角描一圈"厚度"，顶边留空（顶面已有高光带），左右与底部各 1px */
   content:"";position:absolute;inset:0;
   border-radius:inherit;pointer-events:none;
@@ -1048,6 +1049,10 @@ body{margin:0;overflow-x:hidden}
    注意：**不**给 body 加 overflow:hidden 去掩盖 —— 那是把「被切」变成「内容丢失」。 */
 body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .topbar{flex:none}
+.workspace-column{display:flex;flex-direction:column;min-width:0;min-height:0}
+.workspace-column>#paneRight{flex:1 1 auto}
+#paneRight>.pane-bd-flush{border-radius:0 0 calc(var(--r-card) + 3px) calc(var(--r-card) + 3px)}
+html[data-hub-view="sessions"] .workspace-column{display:none}
 
 .panes{
   display:grid;grid-template-columns:var(--left,1fr) 8px minmax(0,1fr);
@@ -1431,6 +1436,7 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 
   <div class="split" id="split" role="separator" aria-orientation="vertical" tabindex="0" data-tip="拖动调整两栏宽度；双击复位为等宽"></div>
 
+  <div class="workspace-column">
   <section class="pane" id="paneRight">
     <header class="pane-hd">
       <h2 class="pane-title">协作空间</h2>
@@ -1453,6 +1459,172 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
       </div>
     </div>
   </section>
+  <div class="split communication-split" id="communication-split" role="separator" tabindex="0"
+       aria-label="调整通信面板高度" aria-orientation="horizontal" aria-controls="communication-panel" hidden></div>
+  <section class="pane communication-panel" id="communication-panel" aria-label="消息与事件流" hidden>
+    <svg class="communication-icons" aria-hidden="true" width="0" height="0"><defs>
+      <symbol id="communication-icon-close" viewBox="0 0 14 14"><path d="M4 4l6 6m0-6-6 6"/></symbol>
+      <symbol id="communication-icon-detail" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5"/><path d="M7 6.5v3m0-5h.01"/></symbol>
+      <symbol id="communication-icon-filter" viewBox="0 0 14 14"><path d="M2 2.5h10L8.5 7v3.4L5.5 12V7z"/></symbol>
+      <symbol id="communication-icon-older" viewBox="0 0 14 14"><path d="M7 11V3M3.5 6.5 7 3l3.5 3.5"/></symbol>
+      <symbol id="communication-icon-latest" viewBox="0 0 14 14"><path d="M7 2v7M3.5 5.5 7 9l3.5-3.5M2.5 12h9"/></symbol>
+      <symbol id="communication-icon-pause" viewBox="0 0 14 14"><path d="M5 3v8m4-8v8"/></symbol>
+      <symbol id="communication-icon-play" viewBox="0 0 14 14"><path d="M5 2.8 11 7l-6 4.2z"/></symbol>
+      <symbol id="communication-icon-check" viewBox="0 0 14 14"><path d="m3 7 2.5 2.5L11 4"/></symbol>
+      <symbol id="communication-icon-edit" viewBox="0 0 14 14"><path d="m3 8.5 6-6 2.5 2.5-6 6L2.5 11.5zM8 3.5 10.5 6"/></symbol>
+      <symbol id="communication-icon-retry" viewBox="0 0 14 14"><path d="M11.5 6a4.7 4.7 0 1 0-.6 3.6M11.5 2.7V6h-3.3"/></symbol>
+      <symbol id="communication-icon-scope" viewBox="0 0 14 14"><path d="m4 5.5 3 3 3-3"/></symbol>
+    </defs></svg>
+    <header class="pane-hd communication-header">
+      <h2 class="pane-title">消息流-事件流</h2>
+      <div class="communication-counts"><span id="communication-message-count">消息 —</span><span id="communication-event-count">事件 —</span></div>
+      <div class="communication-header-tools">
+        <button class="blk-all communication-scope-button" type="button" id="communication-scope" popovertarget="communication-scope-menu" data-tip="切换通信展示范围">
+          <span id="communication-scope-label">整个体系</span><svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-scope"/></svg>
+        </button>
+        <div class="communication-scope-menu" id="communication-scope-menu" popover aria-label="通信展示范围"></div>
+        <button class="blk-all blk-ico" type="button" id="communication-history-open" aria-label="查看消息与事件历史" data-tip="查看消息与事件历史">
+          <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-detail"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="communication-lanes">
+      <section class="communication-lane communication-board" aria-labelledby="communication-message-heading">
+        <h2 id="communication-message-heading">消息流</h2>
+        <div class="communication-well communication-lane-well">
+          <p class="communication-status communication-well-status" id="communication-status" role="status">正在读取消息…</p>
+          <div class="communication-strip" id="communication-recent" tabindex="0" aria-label="滚轮浏览消息"></div>
+        </div>
+      </section>
+      <section class="communication-lane communication-board" aria-labelledby="communication-event-heading">
+        <h2 id="communication-event-heading">事件流</h2>
+        <div class="communication-well communication-lane-well">
+          <p class="communication-status communication-well-status" id="communication-event-status" role="status"></p>
+          <div class="communication-strip" id="communication-event-recent" tabindex="0" aria-label="滚轮浏览事件"></div>
+        </div>
+      </section>
+    </div>
+    <dialog class="communication-dialog" id="communication-history" aria-labelledby="communication-history-title">
+      <header class="post-details-head">
+        <h2 id="communication-history-title">消息与事件流 <span class="communication-lane-scope" id="communication-history-scope">整个体系</span></h2>
+        <form method="dialog"><button class="act post-details-close" type="submit" aria-label="关闭消息与事件流" data-tip="关闭消息与事件流">
+          <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M4 4l6 6m0-6-6 6"/></svg>
+        </button></form>
+      </header>
+      <div class="communication-history-layout">
+      <section class="communication-settings post-detail-section" aria-labelledby="communication-settings-title">
+        <h3 id="communication-settings-title">通信设置</h3>
+        <div class="communication-setting-line">
+          <div><label for="communication-route-setting">路由拓扑</label>
+            <p class="communication-status" id="communication-route-status" role="status"></p></div>
+          <select id="communication-route-setting" disabled><option>读取中</option></select>
+        </div>
+        <div class="communication-setting-line">
+          <span>审批模式</span><span class="communication-setting-value">暂未开放配置</span>
+        </div>
+        <div class="communication-setting-line">
+          <div><label for="communication-confirmation-setting">消息确认后投递</label>
+            <p class="communication-status" id="communication-settings-status" role="status"></p></div>
+          <select id="communication-confirmation-setting" disabled>
+            <option value="" disabled>读取中</option><option value="confirm">开启</option><option value="automatic">关闭</option>
+          </select>
+        </div>
+      </section>
+      <section class="communication-history-main post-detail-section" aria-labelledby="communication-history-messages">
+        <header class="communication-board-head">
+          <h3 id="communication-history-messages">消息历史</h3>
+          <div class="communication-history-tools">
+            <button class="blk-all blk-ico" type="button" id="communication-message-filter-toggle" aria-label="展开消息筛选"
+                    data-tip="展开消息筛选" aria-expanded="false" aria-controls="communication-filters">
+              <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-filter"/></svg>
+            </button>
+            <button class="blk-all blk-ico" type="button" id="communication-older" aria-label="更早记录" data-tip="更早记录" hidden>
+              <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-older"/></svg>
+            </button>
+            <button class="blk-all blk-ico" type="button" id="communication-latest" aria-label="返回最新" data-tip="返回最新">
+              <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-latest"/></svg>
+            </button>
+          </div>
+        </header>
+        <form class="communication-filters" id="communication-filters" hidden>
+          <label>相关方 <select name="addressType"><option value="postId">岗位</option><option value="sessionId">会话</option></select>
+            <input name="addressId" maxlength="200" placeholder="标识" aria-label="相关岗位或会话标识"></label>
+          <label>接收确认 <select name="receipt"><option value="">全部</option><option value="confirmed">已确认接收</option>
+            <option value="unconfirmed">尚未确认接收</option></select></label>
+          <label><input type="checkbox" name="pending">仅待确认投递</label>
+          <button class="blk-all blk-ico" type="submit" aria-label="应用消息筛选" data-tip="应用消息筛选">
+            <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-check"/></svg>
+          </button>
+        </form>
+        <div class="communication-history-area">
+          <p class="communication-status communication-well-status" id="communication-history-status" role="status"></p>
+          <div class="communication-history-scroll" id="communication-history-scroll" tabindex="0" aria-label="消息历史记录">
+            <div class="communication-history-grid" id="communication-history-grid"></div>
+          </div>
+        </div>
+      </section>
+      <section class="communication-history-events post-detail-section" aria-labelledby="communication-history-event-title">
+        <header class="communication-board-head">
+          <h3 id="communication-history-event-title">事件历史 <span class="communication-lane-scope" id="communication-event-history-scope"></span></h3>
+          <div class="communication-history-tools">
+            <button class="blk-all blk-ico" type="button" id="communication-event-filter-toggle" aria-label="展开事件筛选"
+                    data-tip="展开事件筛选" aria-expanded="false" aria-controls="communication-event-filters">
+              <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-filter"/></svg>
+            </button>
+            <button class="blk-all blk-ico" type="button" id="communication-event-older" aria-label="更早事件" data-tip="更早事件" hidden>
+              <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-older"/></svg>
+            </button>
+          </div>
+        </header>
+        <form class="communication-filters" id="communication-event-filters" hidden>
+          <label>本机日期 <input type="date" name="date" required></label>
+          <label>类别 <select name="category"><option value="all">全部</option><option value="post">岗位事件</option>
+            <option value="work">工作事件</option></select></label>
+          <label>类型 <select name="eventType"><option value="">全部</option></select></label>
+          <label>岗位 <input name="postId" maxlength="200" placeholder="岗位 ID"></label>
+          <label>主动推送 <select name="dispatched"><option value="">全部</option>
+            <option value="true">已推送</option><option value="false">未推送</option></select></label>
+          <button class="blk-all blk-ico" type="submit" aria-label="查询事件" data-tip="查询事件">
+            <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-check"/></svg>
+          </button>
+        </form>
+        <div class="communication-history-area">
+          <p class="communication-status communication-well-status" id="communication-event-history-status" role="status"></p>
+          <div class="communication-history-scroll" id="communication-event-scroll" tabindex="0" aria-label="事件历史记录">
+            <div class="communication-history-grid" id="communication-event-grid"></div>
+          </div>
+        </div>
+      </section>
+      </div>
+      <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
+    </dialog>
+    <dialog class="communication-dialog communication-detail" id="communication-event-detail" aria-labelledby="communication-event-detail-title">
+      <header class="post-details-head communication-dialog-head"><h2 id="communication-event-detail-title">事件详情</h2>
+        <form method="dialog"><button class="blk-all blk-ico" type="submit" aria-label="关闭事件详情" data-tip="关闭事件详情" autofocus>
+          <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
+        </button></form></header>
+      <div class="communication-detail-body">
+        <p class="communication-status" id="communication-event-detail-status" role="status"></p>
+        <div id="communication-event-detail-content"></div>
+      </div>
+      <footer><form method="dialog"><button class="blk-all" type="submit">确认</button></form></footer>
+      <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
+    </dialog>
+    <dialog class="communication-dialog communication-detail" id="communication-detail" aria-labelledby="communication-detail-title">
+      <header class="post-details-head communication-dialog-head"><h2 id="communication-detail-title">消息详情</h2>
+        <button class="blk-all blk-ico" type="button" id="communication-detail-close" aria-label="关闭消息详情" data-tip="关闭消息详情" autofocus>
+          <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
+        </button></header>
+      <div class="communication-detail-body">
+        <p class="communication-status" id="communication-detail-status" role="status"></p>
+        <div id="communication-detail-content"></div>
+      </div>
+      <footer><button class="blk-all" type="button" id="communication-draft-reject" hidden>拒绝投递</button>
+        <button class="blk-all" type="button" id="communication-detail-confirm">确认</button></footer>
+      <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
+    </dialog>
+  </section>
+  </div>
   <div class="toast" id="toast"></div>
 </main>
 
@@ -2071,13 +2243,15 @@ function findSession(c, sid){
 /* ============================================================
    悬浮提示（固定层）
    ============================================================ */
-const tips = [$('#tip'), $('#post-details .tipbox')];
+let visibleTip = null;
 function showTip(src){
   const label = src.dataset.tip;
   const cmd = src.dataset.cmd || src.dataset.cmd2;
   if (!label) return;
   hideTip();
-  const tipEl = src.closest('#post-details') ? tips[1] : tips[0];
+  const tipEl = src.closest('dialog')?.querySelector('.tipbox') || $('#tip');
+  visibleTip = tipEl;
+  tipEl.classList.toggle('communication-tip', Boolean(src.closest('.communication-panel')));
   tipEl.querySelector('b').textContent = label;
   tipEl.querySelector('code').textContent = cmd || '';
   tipEl.hidden = false;
@@ -2096,7 +2270,10 @@ function showTip(src){
   tipEl.style.left = left + 'px';
   tipEl.style.top = top + 'px';
 }
-function hideTip(){ for (const tip of tips) tip.hidden = true; }
+function hideTip(){
+  if (visibleTip) visibleTip.hidden = true;
+  visibleTip = null;
+}
 
 /* ============================================================
    事件
@@ -2342,6 +2519,20 @@ function setTheme(t){
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   let STATE = null, lastOk = 0, loading = false, selNodeId = null, pollTimer = null;
+  let communication = null;
+  if (!sessionsView) {
+    const assets = ORIGIN + '/api/dsh-domain-bridge/hub/view/';
+    const styles = document.createElement('link');
+    styles.rel = 'stylesheet';
+    styles.href = assets + 'communication.css';
+    const script = document.createElement('script');
+    script.src = assets + 'communication.js';
+    script.addEventListener('load', () => {
+      communication = window.dshCommunicationView?.mount(ORIGIN);
+      if (STATE) communication?.setWorkspace(STATE);
+    }, { once: true });
+    document.head.append(styles, script);
+  }
   let collaboration = null;
   let collaborationReady = false;
   const receiveButton = document.getElementById('hub-test-delivery');
@@ -2602,7 +2793,10 @@ function setTheme(t){
         clearTimeout(killer);
         f.removeEventListener('load', onLoad);
         f.dataset.loading = '0';
-        if (ok) f.dataset.loaded = '1';
+        if (ok) {
+          f.dataset.loaded = '1';
+          syncFrameTheme(f);
+        }
         resolve(ok);
       };
       const tick = () => {
@@ -2724,20 +2918,15 @@ function setTheme(t){
    * 只有已经加载完的层才发（正在加载的层会从自己的 url 拿到新主题）；
    * 还没加载过的层不用管——它下次 load 时 `frameUrl()` 会带上当前主题。
    */
+  function syncFrameTheme(frame) {
+    const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    try { frame.contentWindow?.postMessage({ type: 'space-theme', theme }, '*'); } catch (e) {}
+  }
   function reloadFramesForTheme() {
     if (!frames.topology) return;
-    const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
     for (const v of FRAME_VIEWS) {
       const f = frames[v];
-      if (!f) continue;
-      if (f.dataset.loaded !== '1' || f.dataset.loading === '1') continue;
-      try {
-        const w = f.contentWindow;
-        if (w) w.postMessage({ type: 'space-theme', theme }, '*');
-      } catch (e) {
-        /* 跨源 / blob 上下文里拿不到 contentWindow 也不该炸：换色是锦上添花，
-           拿不到就等下次冷启动用 url 里的 theme。 */
-      }
+      if (f?.dataset.loaded === '1' && f.dataset.loading !== '1') syncFrameTheme(f);
     }
   }
 
@@ -3160,6 +3349,7 @@ function setTheme(t){
       paintIdentityBadge(j);
       paintWriteMode();
       DATA = mapState(j);
+      communication?.setWorkspace(j);
       /* 数据没变就不重建左栏 DOM（2026-11-04 第六修：用户反馈「GUI 很重」）。
          实测左栏 727 个节点 / 38KB innerHTML，全量重建一次约 6.8ms（其中 0.9ms 是解析、
          其余是同步布局）；以前每 5 秒无条件重建一次 —— 数据常年不变时这是纯浪费，
