@@ -148,7 +148,7 @@ try {
     const book = R.readBook(dir)
     eq(book.ok, true, 'A22 整套跑完账本仍然可读')
     const gov = await mod('core/recovery.js')
-    eq(gov.systemGovernanceOf(dir).healthy, true, 'A23 顶层治理健康（体系主仍在岗）')
+    eq(gov.systemGovernanceOf(dir).reason, 'staffed-unverified', 'A23 账本记录体系主在岗，尚无宿主核验')
 
     // A24 harness-b 的内存能力也能用（建会话 / 投递 / 在线判定）
     const created = adapter.createSession({ cwd: 'hb:/tmp' })
@@ -257,6 +257,8 @@ try {
       // 为什么在 core：core 不能 import adapters，而摘要（post-context）与三个适配器都要同一段话；
       // 它只是常量，零 import、零宿主调用、不参与任何判定（C6 逐行验）。
       'maintenance-duties.js': '材料维护职责文案（changelog/postlog 何时写）：纯常量，零依赖、零宿主调用',
+      'doctor.js': '核对治理状态并备份账本，由调用方提供会话证据',
+      'migrate.js': '稳定的旧账来源键与迁移幂等规则',
     }
     // 收口波（wave8）**应当**从 core 删掉的转发层。它们不是"丢了"，
     // 是"使命完成"——外部 import 已全部改指 adapters/dsh。
@@ -308,7 +310,7 @@ try {
     // `post-owner doctor --reset-bootstrap`，而 `doctor` 分支只跑自检、根本不重置；
     // 真实入口是 `post-owner reset-bootstrap --session … --confirm RESET-BOOTSTRAP`。
     // 判据没动、逻辑没动、零宿主调用（C6 仍逐行验）——改的只是"别把人指向不存在的出口"。
-    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js', 'posts.js', 'recovery.js'])
+    const KNOWN_EDITED_CORE = new Set(['shared.js', 'primitives.js', 'handoff-card.js', 'retire.js', 'bindings.js', 'posts.js', 'recovery.js', 'doctor.js', 'migrate.js'])
     // C1 git 层面：core 与基线的 diff 必须为空
     let diff = ''
     let gitOk = true

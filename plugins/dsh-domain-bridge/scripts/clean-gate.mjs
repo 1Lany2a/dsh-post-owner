@@ -108,7 +108,9 @@ function lineOf(text, needle) {
  * 结构校验：不读规则表，直接按"这件事能不能用"来断言。
  * 这一组的存在理由写在文件头口径第 4 条——痕迹规则会给出虚假的通过信号。
  */
-function structuralHits(root) {
+const GENERATED_SPACE_FILES = new Set(['space/space.data.js', 'space/space.json'])
+
+function structuralHits(root, release) {
   const hits = []
   const add = (file, line, ruleId, why, match) => hits.push({ file, line, rule: ruleId, why, match, text: '' })
   const pkgPath = path.join(root, 'package.json')
@@ -168,7 +170,14 @@ function structuralHits(root) {
     const raw = String(entry)
     const clean = raw.replace(/^!/, '')
     if (clean.includes('*')) continue
-    if (!exists(clean)) add('package.json', lineOf(text, raw), 'files-entry-missing', STRUCTURAL_RULES[5].why, raw)
+    if (!exists(clean) && (release || !GENERATED_SPACE_FILES.has(clean))) {
+      add('package.json', lineOf(text, raw), 'files-entry-missing', STRUCTURAL_RULES[5].why, raw)
+    }
+  }
+  if (release) {
+    for (const asset of GENERATED_SPACE_FILES) {
+      if (!pkg.files?.includes(asset)) add('package.json', 0, 'files-entry-missing', '发布白名单缺少生成的工作台资源', asset)
+    }
   }
 
   for (const name of ['LICENSE', 'LICENCE', 'LICENSE.md']) {
@@ -215,7 +224,7 @@ function expandEntry(root, entry, out) {
  * `!` 开头的条目是**排除**项（npm 语义）：先按白名单展开、再把命中的路径剔掉。
  * 例：`"lib/"` + `"!lib/client.js"` ⇒ client.js 不进包、也就不该被扫。
  */
-function publishFiles(root) {
+function publishFiles(root, release) {
   const pkg = readJson(path.join(root, 'package.json'))
   const set = new Set(['package.json'])
   for (const name of ['README.md', 'LICENSE', 'LICENCE', 'CHANGELOG.md']) {
@@ -231,7 +240,7 @@ function publishFiles(root) {
     const before = set.size
     const bucket = []
     expandEntry(root, entry, bucket)
-    if (!bucket.length && before === set.size) {
+    if (!bucket.length && before === set.size && (release || !GENERATED_SPACE_FILES.has(pattern))) {
       process.stderr.write(`提示：files 里的 "${entry}" 在磁盘上找不到对应文件/目录（npm 也会跳过）。\n`)
     }
     for (const f of bucket) set.add(f)
@@ -271,21 +280,22 @@ function main() {
   const argv = process.argv.slice(2)
   const asJson = argv.includes('--json')
   const listOnly = argv.includes('--list')
-  const unknown = argv.filter((a) => !['--json', '--list'].includes(a))
+  const release = argv.includes('--release')
+  const unknown = argv.filter((a) => !['--json', '--list', '--release'].includes(a))
   if (unknown.length) {
-    process.stderr.write(`不认识的参数：${unknown.join(' ')}\n用法：node scripts/clean-gate.mjs [--json] [--list]\n`)
+    process.stderr.write(`不认识的参数：${unknown.join(' ')}\n用法：node scripts/clean-gate.mjs [--json] [--list] [--release]\n`)
     process.exitCode = 2
     return
   }
 
-  const files = publishFiles(ROOT)
+  const files = publishFiles(ROOT, release)
   if (listOnly) {
     process.stdout.write(files.join('\n') + '\n')
     return
   }
 
   const traceHits = files.flatMap((rel) => scanFile(ROOT, rel))
-  const structHits = structuralHits(ROOT)
+  const structHits = structuralHits(ROOT, release)
   const hits = [...traceHits, ...structHits]
   if (asJson) {
     process.stdout.write(`${JSON.stringify({

@@ -41,6 +41,8 @@ const HUB_FILES = {
   // 必须按 text/css 发：浏览器对 `rel=stylesheet` 的响应做严格 MIME 检查，
   // 发成 application/octet-stream 会**整份样式被丢掉**（实测 cssRules=0，页面看着"没穿衣服"）。
   'v9-tokens.css': { file: 'v9-tokens.css', type: 'text/css; charset=utf-8' },
+  'communication.css': { file: 'communication.css', type: 'text/css; charset=utf-8' },
+  'communication.js': { file: 'communication.js', type: 'text/javascript; charset=utf-8' },
 }
 
 /** 白名单查表（导出给测试用；未知名字 ⇒ null）。 */
@@ -70,11 +72,7 @@ export function packageRootDir() {
 /**
  * 包内 GUI 资产目录 `<plugin root>/space`（v0.8.19 / V02-B）。
  *
- * 为什么要有它：GUI 资产（hub.html 等）以前**只**在 `<home>/space`，于是 `npm i` 装上包的用户
- * 打开工作台只能看到空态——包里的代码有、页面却不在任何目录。现在仓库自带一份 `space/`
- * （源码进 git，供版本管理与自建副本），运行时在 `<home>/space` 缺席时回退到这里。
- * ⚠️ npm 包的 `files` 白名单**刻意不含** `space/`（包体积），所以"装包用户"仍要靠
- * `<home>/space`；这条回退保证的是**从仓库/自建副本运行**的那条路（以及将来若把资产打进包）。
+ * 安装包包含页面、脚本、样式，以及打包前生成的文件图数据。
  */
 export function packageSpaceDir() {
   const root = packageRootDir()
@@ -106,10 +104,9 @@ function holdsHub(dir) {
 /**
  * 工作台资源目录。优先级（**前一层胜出，不合并**）：
  *   ① 显式 `config.spaceDir`（配了就用，哪怕那里没有文件——那是运维的明确选择，由空态文案提示）；
- *   ② `<home>/space`（历史默认，真机部署就在这儿）；
- *   ③ **包内** `<plugin root>/space`（v0.8.19 新增的最后一级回退，相对插件根解析，不猜盘符；
+ *   ② **包内** `<plugin root>/space`（与插件版本一致，相对插件根解析；
  *      测试/嵌入方可用 `config.bundledSpaceDir` 覆盖，见 `bundledSpaceDirOf()`）；
- *   ④ 都没有 ⇒ 有 home 就回 `<home>/space`（让空态文案指向要放文件的地方），连 home 都没有 ⇒ ''。
+ *   ③ `<home>/space`（仅供缺少包内资源的历史部署）；连 home 都没有 ⇒ ''。
  * ②③ 都要求 `hub.html` 真的在：只建了个空目录不算"有 GUI"，否则空目录会把包内可用的那份挡住。
  */
 export function hubDirOf(config) {
@@ -118,11 +115,9 @@ export function hubDirOf(config) {
   const home = config && config.home ? String(config.home).trim() : ''
   // 连 home 都拿不到 ⇒ 保持旧语义：空串（调用方回空态），不去猜任何路径。
   if (!home) return ''
-  const runtimeSpace = path.join(home, 'space')
-  if (holdsHub(runtimeSpace)) return runtimeSpace
   const bundled = bundledSpaceDirOf(config)
   if (holdsHub(bundled)) return bundled
-  return runtimeSpace
+  return path.join(home, 'space')
 }
 
 /** 与 menu.js 同一口径的本机判定（Host 头，挡住跨站 / 非本机访问）。 */
@@ -165,7 +160,7 @@ function placeholderHtml(dir) {
     '<p>需要这几个文件（GUI 岗位交付）：<code>hub.html</code> <code>network.html</code> <code>topology.html</code> ',
     '<code>space.data.js</code> <code>space.json</code></p>',
     '<p>想换目录：在插件配置里写 <code>spaceDir</code>，或把文件放进 <code>&lt;home&gt;/space/</code>。',
-    '插件包内若自带 <code>space/</code>，会在 <code>&lt;home&gt;/space/</code> 缺席时自动顶上（v0.8.19）。</p>',
+    '正常安装使用包内资源。用自定义目录时，请把同一版本的资源一并放入。</p>',
     '</main>',
   ].join('')
 }
@@ -209,7 +204,7 @@ export function hubRouteDefs(config) {
   return defs
 }
 
-/** 把上面 6 条路由挂到 host 的 webServer 上；拿不到服务就安静退化成"没有工作台"。 */
+/** 把工作台资源路由挂到宿主的 webServer 上。 */
 export function registerHubRoutes(ctx, config) {
   const server = typeof ctx?.get === 'function' ? ctx.get('webServer') : null
   if (!server || typeof server.register !== 'function') return () => {}

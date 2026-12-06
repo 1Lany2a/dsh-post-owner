@@ -191,14 +191,15 @@ window.__ModuleLoader__.load({
         if (post) {
           const line = `/claim ${post.postId}`
           const system = post.layer === 'system'
+          const codexEligible = post.layer === 'project' || post.layer === 'domain'
           const assign = (sid) => manage(system ? 'claim-system' : 'claim', post, sid)
           if (!path.length) return [
             ...(sessionId && !target.overview ? [confirmed(`由当前会话认领 ${labelOf(post)}`, line + withRevision(post), system ? assign(sessionId) : undefined)] : []),
             { id: 'existing', label: '让已有会话认领', enter: true, path: ['existing'] },
             ...(!system ? [{ id: 'new', label: '新建会话并认领', enter: true, path: ['new'] }] : []),
-            ...(post.layer === 'project' ? [{ id: 'codex', label: '指派 Codex 聊天', enter: true, path: ['codex'] }] : []),
+            ...(codexEligible ? [{ id: 'codex', label: '指派 Codex 聊天', enter: true, path: ['codex'] }] : []),
           ]
-          if (path[0] === 'codex' && post.layer === 'project') {
+          if (path[0] === 'codex' && codexEligible) {
             if (path.length === 1) return [{ input: { placeholder: 'Codex 聊天 ID', submitLabel: '下一步' } }]
             const threadId = path[1].trim().toLowerCase()
             if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(threadId)) return info('请输入完整的 Codex 聊天 ID。')

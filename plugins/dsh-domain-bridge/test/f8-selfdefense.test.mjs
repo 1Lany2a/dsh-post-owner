@@ -125,7 +125,7 @@ try {
     eq(killed.ok, false, 'A3 项目主不能终结空着的体系主岗（F8 的核心闸）')
     eq(killed.code, R.CODES.AUTHORITY_DENIED, 'A4 拒绝码 AUTHORITY_DENIED')
     eq(killed.detail && killed.detail.reason, 'system-protected', 'A5 理由 system-protected')
-    ok(/reset-bootstrap/.test(String(killed.message)), 'A6 拒绝文案指路到受控恢复命令')
+    ok(/release-stale-system-post.*recover-system-post/.test(String(killed.message)), 'A6 拒绝文案指路到受控恢复命令')
     ok(before.equals(hashPosts(root)), 'A7 拒绝零写盘（账本一个字节都不变）')
 
     // 体系主自己也不能终结（此刻它已经没岗，闸仍在）
@@ -320,7 +320,7 @@ try {
 
     // 新体检在健康时也不许误报
     const root2 = mk()
-    eq(REC.systemGovernanceOf(seed(root2)).healthy, true, 'D7 健康体系里体检不误报')
+    eq(REC.systemGovernanceOf(seed(root2), { ownerEvidence: () => ({ live: true }) }).healthy, true, 'D7 已确认现任可用时体检不误报')
     eq(REC.systemGovernanceOf(dirOf(mk())).healthy, true, 'D8 全新体系（账本不存在）算健康')
     eq(REC.systemGovernanceOf(dirOf(mk())).reason, 'fresh', 'D9 全新体系的理由码是 fresh')
   }

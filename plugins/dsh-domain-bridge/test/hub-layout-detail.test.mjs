@@ -35,6 +35,8 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
   const net = readPage('network.html')
 
   ok(hub.includes('<h2 class="pane-title">协作空间</h2>'), '总览右侧面板标题是「协作空间」')
+  ok(hub.includes('grid-template-columns:minmax(0,var(--left,1fr)) 8px minmax(0,2fr);'),
+    '工作台默认左栏占三分之一，手动宽度仍通过分隔条控制')
   ok(!topo.includes('<b>会话协作空间</b>') && !net.includes('<b>会话协作空间</b>'),
     '两个子页不再各自画一遍「会话协作空间」标题（图2 两个同名标题）')
   ok(/\.embed \.brand,\.embed \.tabs/.test(topo) && !/\.embed \.brand span\{display:none\}/.test(topo),
@@ -117,6 +119,34 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
     ok(shared.nodes.filter((n) => n.type === 'domain-session').length === 1 &&
       shared.edges.some((e) => e.type === 'holds' && e.to === 'ledger-session:' + main.sessionId),
       '同一会话兼任主岗与普通岗位时，普通岗位仍有真实的会话连线')
+
+    const system = { key: 'org:system', project: 'org', name: 'system', layer: 'system', sessionId: 's-system' }
+    const systemProjects = [{ name: 'org', isSystem: true }, ...projects]
+    const fresh = buildTopology({ projects: systemProjects, posts: [system, main, worker, vacant] })
+    const root = fresh.nodes.find((node) => node.type === 'system')
+    const governed = fresh.edges.filter((edge) => edge.type === 'governs')
+    ok(root?.props.key === system.key && root.props.sessionId === system.sessionId && root.props.isSystem,
+      '空底图用岗位账本建立体系节点，并保留现任')
+    ok(governed.length === 3 && governed.every((edge) => edge.from === root.id && edge.id) &&
+      fresh.nodes.filter((node) => node.type === 'project').every((node) => governed.some((edge) => edge.to === node.id)),
+      '体系节点向每个项目生成一条相邻层的管辖线，包括空项目')
+    ok(fresh.edges.some((edge) => edge.type === 'contains') && fresh.edges.some((edge) => edge.type === 'holds'),
+      '体系连线与原有项目、岗位、会话层关系同时存在')
+    const legacyProject = { id: 'old-org-project', type: 'project', name: 'org' }
+    const wrongType = buildTopology({ projects: systemProjects, posts: [system, main] }, [legacyProject])
+    ok(wrongType.nodes.find((node) => node.id === legacyProject.id)?.type === 'system',
+      '账本确认体系身份时沿用旧节点 ID 并纠正图层')
+    const legacySystem = { id: 'old-org', type: 'system', name: 'org' }
+    const existingEdge = { id: 'old-governs', type: 'governs', from: legacyProject.id, to: 'old-alpha' }
+    const repaired = buildTopology({ projects: systemProjects, posts: [{ ...system, sessionId: null }, main] },
+      [legacySystem, legacyProject, oldNodes[0]], [existingEdge])
+    ok(repaired.nodes.filter((node) => node.name === 'org').length === 1 &&
+      repaired.nodes.find((node) => node.id === legacySystem.id)?.props.sessionId === null &&
+      repaired.edges.filter((edge) => edge.from === legacySystem.id && edge.to === 'old-alpha').length === 1,
+      '兼容旧快照重复节点与已有管辖线，体系主岗空缺时仍保留顶层')
+    const unflagged = buildTopology({ projects: [{ name: 'org' }, ...projects], posts: [system] })
+    ok(unflagged.nodes.find((node) => node.name === 'org')?.type === 'system',
+      '旧项目投影缺少体系标记时，以体系岗位层级为准')
   }
 
   /* 2026-11-24 verification N1：账本补出来的节点必须进入层内打包，否则没有 pos、也没有 layerNo，

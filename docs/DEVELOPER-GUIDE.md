@@ -1,6 +1,6 @@
 # DSH 岗位体系开发者指南
 
-适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
+适用版本为 dsh-post-owner 1.1.0。
 面向：插件开发者、集成者、维护者
 核对：2026-11-26 p1
 
@@ -79,7 +79,7 @@ flowchart LR
 ```powershell
 $env:DSH_HOME = '你的隔离宿主目录'
 $env:DSH_DOMAIN_BRIDGE_HOME = '你的隔离插件数据目录'
-$candidatePackage = '本次待核对的 dsh-post-owner-1.0.0.tgz 完整路径'
+$candidatePackage = '本次待核对的 dsh-post-owner-1.1.0.tgz 完整路径'
 Get-FileHash -LiteralPath $candidatePackage -Algorithm SHA256
 dsh plugin --profile docs-isolated add $candidatePackage
 dsh --profile docs-isolated --port 19905 --no-open

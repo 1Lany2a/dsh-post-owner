@@ -1,11 +1,12 @@
 {
   "name": "dsh-post-owner",
-  "version": "1.0.1",
-  "description": "岗位治理：五条身份原语（post / claim / handoff / release / terminate）+ 单一账本 state/posts.json + 通讯面（send / board）。身份只认宿主注入，判定读账本不读回执。",
+  "version": "1.1.0",
+  "description": "DSH 岗位治理与通信。管理职责、任期和交接，跟踪消息投递、工作事件和审批。",
   "type": "module",
   "main": "lib/bridge.js",
   "bin": {
-    "dsh-post-owner": "bin/post-owner.mjs"
+    "dsh-post-owner": "bin/post-owner.mjs",
+    "dsh-comm-service": "bin/comm-service.mjs"
   },
   "exports": {
     ".": {
@@ -35,12 +36,21 @@
     "directory": "plugins/dsh-domain-bridge"
   },
   "engines": {
-    "dsh": ">=0.2.0-rc.0 <0.3.0"
+    "dsh": ">=0.2.0-rc.0 <0.3.0-0",
+    "node": ">=22.13.0"
   },
   "files": [
     "lib/",
     "bin/",
     "space/desk.html",
+    "space/hub.html",
+    "space/network.html",
+    "space/topology.html",
+    "space/v9-tokens.css",
+    "space/communication.js",
+    "space/communication.css",
+    "space/space.data.js",
+    "space/space.json",
     "templates/",
     "cordis.patch.yml",
     "README.md",
@@ -62,7 +72,7 @@
   "scripts": {
     "test": "node test/run-all.mjs",
     "clean-gate": "node scripts/clean-gate.mjs",
-    "prepublishOnly": "node scripts/clean-gate.mjs"
+    "prepack": "node scripts/build-space-data.mjs --out-dir space && node scripts/clean-gate.mjs --release"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1"

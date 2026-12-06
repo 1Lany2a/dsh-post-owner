@@ -23,6 +23,7 @@ const ok = (condition, message) => { assert.ok(condition, message); passed++ }
   const first = 'session-437bc88f-b00f-4daa-a9a6-2182b21e95ae'
   const second = 'session-5798c4d7-3c78-42fa-b999-527f81eeeb1d'
   const threadId = '01234567-abcd-4567-9012-1234567890ab'
+  const uxThreadId = 'abcde123-1234-4567-8765-1234567890ab'
   let verifiedThreads = 0
   let admission = { peer: { principal: { kind: 'owner' } } }
   const routes = new Map()
@@ -37,7 +38,7 @@ const ok = (condition, message) => { assert.ok(condition, message); passed++ }
   const primitives = buildPostOwnerTools(routeCtx, config)
   registerMenuRoutes(routeCtx, { config, primitives, verifyCodexThread: async (id) => {
     verifiedThreads++
-    return id === threadId
+    return id === threadId || id === uxThreadId
   } })
   const route = routes.get('/api/dsh-domain-bridge/hub/manage')
   const system = openPost(stateDir, { project: 'demo', name: 'system', note: '建立测试体系。', actorSessionId: 'session-system' })
@@ -132,6 +133,12 @@ const ok = (condition, message) => { assert.ok(condition, message); passed++ }
   ok((await manage(codexClaim)).body.ok && book().posts[codexMain.postId].ownerSessionId === 'codex-' + threadId, '用户可把空项目主岗指派给已验证的 Codex 聊天')
   ok((await manage(codexClaim)).body.ok && book().posts[codexMain.postId].history.length === 1, '同一操作号重试不会重复任职')
   ok(buildStateSnapshot(routeCtx, { config }).posts.find((row) => row.postId === codexMain.postId).host === 'codex', '总览能识别 Codex 项目主岗')
+  const { body: uxOpened } = await manage({ action: 'post', postKey: '协作:UIandUX', operationId: 'ui-owner-codex-open-ux' })
+  ok(uxOpened.ok, '宿主用户创建待认领的普通岗')
+  const uxPost = Object.values(book().posts).find((row) => row.project === '协作' && row.name === 'UIandUX')
+  const uxClaim = { ...codexClaim, postId: uxPost.postId, revision: uxPost.revision, threadId: uxThreadId, operationId: 'ui-owner-codex-claim-ux' }
+  ok((await manage(uxClaim)).body.ok && book().posts[uxPost.postId].ownerSessionId === 'codex-' + uxThreadId, '宿主用户可指派已验证 Codex 聊天认领空缺普通岗')
+  ok(buildStateSnapshot(routeCtx, { config }).posts.find((row) => row.postId === uxPost.postId).host === 'codex', '总览能识别 Codex 普通岗')
   const ownClaim = await primitives.claim.execute({ postId: main.postId, expectedRevision: main.revision, operationId: 'cross-workspace-claim' }, {
     agent: { id: first, cwd: 'D:/separate-workspace' },
   })

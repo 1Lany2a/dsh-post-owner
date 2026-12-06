@@ -291,7 +291,7 @@ export function resetBootstrap(stateDir, args = {}) {
  *
  * 只读，永不抛。
  */
-export function systemGovernanceOf(stateDir) {
+export function systemGovernanceOf(stateDir, { ownerEvidence } = {}) {
   const read = readBook(stateDir)
   if (!read.ok) {
     return { healthy: false, canWrite: false, code: read.code, reason: 'ledger-unreadable', staffed: [], vacant: [], terminated: [], bootstrappedAt: null, resetCount: 0, summary: `账本读不懂：${read.error}` }
@@ -301,14 +301,24 @@ export function systemGovernanceOf(stateDir) {
   }
   const book = read.book
   const systemPosts = Object.values(book.posts || {}).filter((post) => post.layer === 'system')
-  const staffed = systemPosts.filter((post) => !textOf(post.terminatedAt) && textOf(post.ownerSessionId)).map((post) => post.postId)
+  const staffedPosts = systemPosts.filter((post) => !textOf(post.terminatedAt) && textOf(post.ownerSessionId))
+  const staffed = staffedPosts.map((post) => post.postId)
   const vacant = systemPosts.filter((post) => !textOf(post.terminatedAt) && !textOf(post.ownerSessionId)).map((post) => post.postId)
   const terminated = systemPosts.filter((post) => textOf(post.terminatedAt)).map((post) => post.postId)
   const bootstrappedAt = textOf(book.bootstrappedAt) || null
   const resetCount = Number.isFinite(Number(book.bootstrapResetCount)) ? Number(book.bootstrapResetCount) : 0
 
   if (staffed.length) {
-    return { healthy: true, canWrite: true, code: null, reason: 'staffed', staffed, vacant, terminated, bootstrappedAt, resetCount, summary: `顶层治理正常（在岗体系主：${staffed.join('、')}）` }
+    const evidence = staffedPosts.map((post) => {
+      try { return ownerEvidence?.(post.ownerSessionId) } catch { return null }
+    })
+    const verified = evidence.some((item) => item?.live === true)
+    const missing = evidence.every((item) => item?.reason === 'not-found')
+    const reason = verified ? 'staffed' : missing ? 'staffed-owner-missing' : 'staffed-unverified'
+    const summary = verified ? '已确认至少一个体系主岗的现任会话可用'
+      : missing ? '体系主岗仍被占用，所选会话目录中找不到现任的落盘记录。请核对后走本机应急恢复。'
+        : '体系主岗仍被占用，现任是否可用需向宿主核实。'
+    return { healthy: verified, canWrite: true, code: null, reason, staffed, vacant, terminated, bootstrappedAt, resetCount, summary }
   }
   if (vacant.length) {
     return { healthy: true, canWrite: true, code: null, reason: 'vacant', staffed, vacant, terminated, bootstrappedAt, resetCount, summary: `顶层治理正常但体系主岗空着（${vacant.join('、')}）：需要有人认领` }

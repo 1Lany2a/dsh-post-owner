@@ -136,7 +136,7 @@ input{font:inherit;color:inherit}
 @media (max-width:1100px){.stage{--col-w:280px}}
 @media (max-width:920px){.stage{--col-w:248px}}
 @media (max-width:760px){.stage{--col-w:210px}}
-#view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none;background:var(--bg)}
 #view.dragging{cursor:grabbing}
 .graph-empty{
   position:absolute;inset:0;display:grid;place-content:center;padding:16px;
@@ -1140,6 +1140,10 @@ function resize() {
   canvas.width = Math.round(W * DPR);
   canvas.height = Math.round(H * DPR);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (!ready) {
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    ctx.fillRect(0, 0, W, H);
+  }
   markDirty();
   /* 为什么必须同步补一帧：改 canvas.width/height 会**立即清空位图**，重绘却要等下一次 rAF。
      拖动中间分割线时首尾两个尺寸同时变 ⇒ ResizeObserver 连续触发 ⇒ 反复出现"清空完还没画"的黑帧。
@@ -2698,6 +2702,8 @@ function boot() {
     $('graphEmpty').hidden = false;
     $('snapMeta').textContent = message;
     $('stErr').textContent = '无数据';
+    ready = true;
+    window.__space = { byId, select, setTheme };
     draw(); kick(); return;
   }
   buildChips();

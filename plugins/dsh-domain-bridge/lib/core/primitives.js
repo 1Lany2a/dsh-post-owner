@@ -15,8 +15,8 @@
  * 纪律：
  *   · 身份只认调用方传进来的 `actorSessionId`（宿主的 `exec.agent.id` / CLI 的显式参数）；
  *     参数里的 `targetSessionId` / `toSessionId` 永远是**目标**，不是身份。
- *   · 2026-11-15（首批）起，保留的操作者 id 从 `human:gui` 收窄为 `human:local`（＝本机 CLI）。
- *     前端不再是写入方，命令层和工具层都产生不出这个 id。权限由 `posts.js` 的 `authorityOf()`
+ *   · `human:local` 由受控的本机维护 CLI 和经 DSH 宿主认证的所有者路由提供。
+ *     会话命令和工具使用宿主提供的会话身份。权限由 `posts.js` 的 `authorityOf()`
  *     唯一那条豁免给出，**并且在这里被两条边界收紧**：
  *       ① `openPost`：人不能开 layer:'system' 的岗（体系主岗是建制，不是按钮建的）；
  *       ② `claimPost`：人不能当认领目标（否则写出 ownerSessionId=human:local 的僵尸岗）。
@@ -420,9 +420,9 @@ export function claimPost(stateDir, args = {}) {
       }
 
       const authority = authorityOf(book, actor)
-      if (verifiedCodexThreadId && (!authority?.human || post.layer !== 'project' || localMaintenance ||
+      if (verifiedCodexThreadId && (!authority?.human || !['project', 'domain'].includes(post.layer) || localMaintenance ||
           expectedRevision === null || target !== `codex-${verifiedCodexThreadId}`)) {
-        return reject(CODES.AUTHORITY_DENIED, 'Codex 聊天只能由宿主用户在指定的空缺项目主岗登记。')
+        return reject(CODES.AUTHORITY_DENIED, 'Codex 聊天只能由宿主用户在指定的空缺项目岗位登记。')
       }
       // 代认领：按动作判定（`authority.js` 的权限表）。收紧的那一格是**体系主岗**——
       // 项目主与体系主的"覆盖项目"都不能用来给人分配体系主权限，只有本机维护能。
@@ -784,6 +784,7 @@ export function releasePost(stateDir, args = {}) {
   const postId = textOf(args.postId)
   const expectedOwner = textOf(args.expectedOwnerSessionId) || null
   const expectedRevision = numberOrNull(args.expectedRevision)
+  const recoveryReason = textOf(args.recoveryReason)
 
   if (!actor) {
     return { ...reject(CODES.AUTHORITY_DENIED, '拿不到调用者身份（宿主没注入 exec.agent.id），拒绝退出', { detail: { reason: 'no-actor' } }), operationId, wrote: false, zeroWrite: true }
@@ -794,7 +795,7 @@ export function releasePost(stateDir, args = {}) {
     operationId,
     correlationId: textOf(args.correlationId) || null,
     kind: textOf(args.kind) || 'work',
-    args: { actor, postId, expectedOwner, expectedRevision },
+    args: { actor, postId, expectedOwner, expectedRevision, ...(recoveryReason ? { recoveryReason } : {}) },
     actorSessionId: actor,
     securityEnabled: args.securityEnabled !== false,
     plan(book) {
@@ -824,6 +825,9 @@ export function releasePost(stateDir, args = {}) {
           }
         }
         post = held.post
+      }
+      if (recoveryReason && (!isLocalActor(actor) || post.layer !== 'system' || !postId || !expectedOwner || expectedRevision === null)) {
+        return reject(CODES.AUTHORITY_DENIED, '应急退出需要本机维护身份、体系主岗、预期现任和预期版本')
       }
       const currentOwner = textOf(post.ownerSessionId) || null
       if (!currentOwner) {
@@ -875,10 +879,12 @@ export function releasePost(stateDir, args = {}) {
       post.ownerSessionId = null
       post.since = null
       post.by = null
+      post.pendingHandoff = null
       post.revision = prevRevision + 1
       post.lastOperationId = operationId
       post.history = Array.isArray(post.history) ? post.history : []
-      post.history.push({ sessionId: prevOwner, from: prevOwner, to: null, reason: 'release', operationId, at })
+      post.history.push({ sessionId: prevOwner, from: prevOwner, to: null, reason: 'release', operationId, at,
+        ...(recoveryReason ? { note: recoveryReason } : {}) })
 
       return {
         ok: true,
@@ -912,7 +918,7 @@ export function releasePost(stateDir, args = {}) {
           prevRevision,
           newRevision: post.revision,
           result: 'ok',
-          reason: null,
+          reason: recoveryReason || null,
         },
       }
     },
@@ -981,7 +987,7 @@ export function terminatePost(stateDir, args = {}) {
           CODES.AUTHORITY_DENIED,
           `体系主岗 ${post.postId}（${post.name}）是顶层治理的唯一来源，**不许终结**：` +
             '墓碑不可复活、自举只此一次 ⇒ 终结它等于让体系永久失去顶层治理。' +
-            '要换人请用 handoff（交接）；体系确实已经失去治理时，用 `post-owner reset-bootstrap --session <谁> --reason <为什么> --confirm RESET-BOOTSTRAP` 受控恢复。',
+            '现任可自行退出。现任会话已不可用时，由本机维护先走 release-stale-system-post，再走 recover-system-post。',
           { postId: post.postId, detail: { reason: 'system-protected', layer: post.layer } },
         )
       }

@@ -33,9 +33,9 @@ function fakeRes() {
 const LOCAL = { headers: { host: '127.0.0.1:3048' }, method: 'GET' }
 const remote = (host) => ({ headers: { host }, method: 'GET' })
 
-// 1. 白名单：只认那七个名字，别的一律 null（目录穿越在结构上不可能）
+// 1. 白名单：未知资源一律返回 null。
 {
-  for (const name of ['hub', 'network', 'topology', 'space.data.js', 'space.json', 'state.json', 'v9-tokens.css']) {
+  for (const name of ['hub', 'network', 'topology', 'space.data.js', 'space.json', 'state.json', 'v9-tokens.css', 'communication.css', 'communication.js']) {
     ok(hubFileDef(name) !== null, `${name} 应在白名单里`)
   }
   for (const name of ['', '../hub.html', 'hub/../secret', 'hub.html', 'HUB', null, 'style.css']) {
@@ -45,18 +45,18 @@ const remote = (host) => ({ headers: { host }, method: 'GET' })
   ok(hubFileDef('space.json').type.startsWith('application/json'), 'space.json 的 content-type 应是 json')
   // 严格 MIME：rel=stylesheet 发错类型会被浏览器整份丢掉（实测 cssRules=0）
   ok(hubFileDef('v9-tokens.css').type.startsWith('text/css'), 'v9-tokens.css 必须是 text/css')
+  ok(hubFileDef('communication.css').type.startsWith('text/css'), '通信样式必须是 text/css')
+  ok(hubFileDef('communication.js').type.startsWith('text/javascript'), '通信脚本必须是 text/javascript')
 }
 
-// 2. 目录优先级：显式 spaceDir > <home>/space > 包内 space（v0.8.19 最后一级）> ''（拿不到就不猜）
+// 2. 目录优先级：显式 spaceDir > 包内 space > 历史 <home>/space
 {
   ok(hubDirOf({ spaceDir: 'D:\\x\\y', home: 'D:\\x' }) === 'D:\\x\\y', '显式 spaceDir 优先')
   ok(hubDirOf({}) === '', '既没 spaceDir 也没 home ⇒ 空串（不猜）')
 
-  // ② <home>/space 里真有 hub.html ⇒ 它胜出，包内那份不许抢（既有语义不变）
   const homeA = path.join(root, 'homeA')
   fs.mkdirSync(path.join(homeA, 'space'), { recursive: true })
   fs.writeFileSync(path.join(homeA, 'space', 'hub.html'), '<!doctype html><title>home hub</title>', 'utf8')
-  ok(hubDirOf({ home: homeA }) === path.join(homeA, 'space'), '缺省 <home>/space（有 hub.html 时胜出）')
 
   // ③ v0.8.19 / V02-B：包内 space 回退。**两条分支都用夹具无条件真跑**（P1-5）：
   //    以前这里用 `if (包内有 space/)` 决定跑哪些断言 ⇒ 仓库 50 条、部署 48 条，
@@ -73,6 +73,7 @@ const remote = (host) => ({ headers: { host }, method: 'GET' })
   const bundledOk = path.join(root, 'bundled-ok')
   fs.mkdirSync(bundledOk, { recursive: true })
   fs.writeFileSync(path.join(bundledOk, 'hub.html'), '<!doctype html><title>bundled hub</title>', 'utf8')
+  ok(hubDirOf({ home: homeA, bundledSpaceDir: bundledOk }) === bundledOk, '包内资源优先于历史 <home>/space')
   ok(
     hubDirOf({ home: homeB, bundledSpaceDir: bundledOk }) === bundledOk,
     `<home>/space 里没有 hub.html ⇒ 回退包内 space（实际 ${hubDirOf({ home: homeB, bundledSpaceDir: bundledOk })}）`,
@@ -112,10 +113,10 @@ const remote = (host) => ({ headers: { host }, method: 'GET' })
   ok(defaultDir === realBundled, `未传 override 时的回退口径必须与 packageSpaceDir() 的实际可用性一致（实际 ${defaultDir}）`)
 }
 
-// 3. 路由表：6 条 exact，路径固定（不接子路径）
+// 3. 资源路由均为 exact，且路径固定。
 {
   const routes = hubRouteDefs({ spaceDir: path.join(root, 'empty') })
-  ok(routes.length === 7, `应有 7 条路由（实际 ${routes.length}）`)
+  ok(routes.length === 9, `应有 9 条路由（实际 ${routes.length}）`)
   ok(
     routes.every((route) => route.kind === 'exact' && typeof route.handler === 'function'),
     '每条都必须 exact + 有 handler',
@@ -197,7 +198,7 @@ const routeOf = (name) => routes.find((route) => route.path.endsWith(name === 'h
     get: (name) => (name === 'webServer' ? { register: (route) => (registered.push(route), () => {}) } : undefined),
   }
   const dispose2 = registerHubRoutes(ctx, { spaceDir: dir })
-  ok(registered.length === 7, `应注册 7 条路由（实际 ${registered.length}）`)
+  ok(registered.length === 9, `应注册 9 条路由（实际 ${registered.length}）`)
   dispose2()
   ok(true, 'disposer 可调用且不抛')
 }

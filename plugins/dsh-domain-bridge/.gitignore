@@ -18,3 +18,5 @@ projectlog/
 # `D:\dsh\Generated\<日期>\<会话名>\`，不该留在仓库树。这里兜底挡住，
 # 免得并行跑的实测把几百张 PNG 写进 git status（2026-11-09 实测发生过）。
 evidence/
+/space/space.data.js
+/space/space.json

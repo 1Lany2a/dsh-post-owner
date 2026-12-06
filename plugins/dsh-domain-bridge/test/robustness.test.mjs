@@ -5,7 +5,7 @@
  * 但它们各自只钉自己那块。上一轮（2026-10-24）的 48 条鲁棒性用例住在审计产物目录里，
  * 不进仓库、不随每次提交跑。这一套把**本轮新增的风险面**固化成仓库内可复跑的用例：
  *
- *   A. hub 7 条白名单路由（R01–R10）：只允许本机 / 非 GET 405 / 缺 hub 回 200 可执行空态 /
+ *   A. hub 白名单路由（R01–R10）：只允许本机 / 非 GET 405 / 缺 hub 回 200 可执行空态 /
  *      其它缺文件 404 / v9-tokens.css 必须 text/css / 无 webServer 只降级不抛。
  *   B. blob 文档环境（R11–R15）：`blob:` 里相对 URL 在**解析阶段**就抛错（不是 404）⇒ 页面与
  *      GUI 侧必须用 `location.origin` 拼绝对地址；空态 HTML 与 client.js 都不许出现裸相对 URL。
@@ -357,14 +357,14 @@ function kase(id, title, fn, options = {}) {
   CASES.push({ id, title, fn, known: options.known === true })
 }
 
-// ================================================================ A. hub 7 条白名单路由
+// ================================================================ A. hub 白名单路由
 
-const HUB_NAMES = ['hub', 'network', 'topology', 'space.data.js', 'space.json', 'state.json', 'v9-tokens.css']
+const HUB_NAMES = ['hub', 'network', 'topology', 'space.data.js', 'space.json', 'state.json', 'v9-tokens.css', 'communication.css', 'communication.js']
 
-kase('R01', 'hub 路由表恰好 7 条 exact，路径固定（不接子路径 / 无通配）', async () => {
+kase('R01', 'hub 路由表只注册预期的 exact 路径', async () => {
   const dir = tmpDir('hub-empty')
   const routes = hubMod.hubRouteDefs({ spaceDir: dir })
-  eq(routes.length, 7, `应有 7 条路由（实际 ${routes.length}）`)
+  eq(routes.length, HUB_NAMES.length, '路由数应与白名单一致')
   ok(
     routes.every((route) => route.kind === 'exact' && typeof route.handler === 'function'),
     '每条都必须 exact + 有 handler',
@@ -378,19 +378,21 @@ kase('R01', 'hub 路由表恰好 7 条 exact，路径固定（不接子路径 / 
     '/api/dsh-domain-bridge/hub/view/space.json',
     '/api/dsh-domain-bridge/hub/view/topology',
     '/api/dsh-domain-bridge/hub/view/v9-tokens.css',
+    '/api/dsh-domain-bridge/hub/view/communication.css',
+    '/api/dsh-domain-bridge/hub/view/communication.js',
   ].sort()
   eq(paths, expected, '路由路径集合变了（新增/改名都要同步改测试）')
   ok(!paths.some((item) => item.includes('..')), '路径里不许出现 ..')
 })
 
-kase('R02', 'hub 白名单只认 7 个名字（大小写 / 穿越 / 双扩展名 / 子目录一律 null）', async () => {
+kase('R02', 'hub 白名单只认预期文件名', async () => {
   for (const name of HUB_NAMES) ok(hubMod.hubFileDef(name) !== null, `${name} 应在白名单里`)
   for (const name of ['', '../hub.html', 'hub/../secret', 'hub.html', 'HUB', null, undefined, 'style.css', 'hub/network', 'space.data.js.map']) {
     ok(hubMod.hubFileDef(name) === null, `${String(name)} 不该在白名单里`)
   }
 })
 
-kase('R03', 'hub 7 路由：非本机 Host 一律 403（矩阵 7/7）', async () => {
+kase('R03', 'hub 路由对非本机 Host 一律返回 403', async () => {
   const dir = tmpDir('hub-local')
   const routes = hubMod.hubRouteDefs({ spaceDir: dir })
   for (const route of routes) {
@@ -401,7 +403,7 @@ kase('R03', 'hub 7 路由：非本机 Host 一律 403（矩阵 7/7）', async ()
   }
 })
 
-kase('R04', 'hub 7 路由：非 GET 一律 405（矩阵 7/7）', async () => {
+kase('R04', 'hub 路由对非 GET 请求一律返回 405', async () => {
   const dir = tmpDir('hub-method')
   const routes = hubMod.hubRouteDefs({ spaceDir: dir })
   for (const route of routes) {
@@ -428,7 +430,7 @@ kase('R05', '缺 hub.html ⇒ /hub 回 200 + 可执行空态（说清放哪、�
   ok(html.includes('spaceDir'), '空态要说清怎么换目录')
 })
 
-kase('R06', '其它 6 条缺文件一律 404，且 body 点名缺的是哪个文件', async () => {
+kase('R06', '缺失的工作台附属资源返回 404 并标识文件名', async () => {
   const dir = tmpDir('hub-missing')
   const routes = hubMod.hubRouteDefs({ spaceDir: dir })
   for (const name of HUB_NAMES.filter((item) => item !== 'hub')) {
@@ -440,7 +442,7 @@ kase('R06', '其它 6 条缺文件一律 404，且 body 点名缺的是哪个文
   }
 })
 
-kase('R07', '文件就位：7/7 按白名单发出，v9-tokens.css 必须是 text/css', async () => {
+kase('R07', '工作台资源保留原内容与对应 MIME 类型', async () => {
   const dir = tmpDir('hub-filled')
   const contents = {
     hub: '<!doctype html><title>hub</title>',
@@ -450,6 +452,8 @@ kase('R07', '文件就位：7/7 按白名单发出，v9-tokens.css 必须是 tex
     'space.json': '{"nodes":[]}',
     'state.json': '{"ok":true}',
     'v9-tokens.css': ':root{--accent:#6ea79a}',
+    'communication.css': '.communication-panel{display:grid}',
+    'communication.js': 'window.dshCommunicationView={}',
   }
   for (const [name, body] of Object.entries(contents)) {
     fs.writeFileSync(path.join(dir, hubMod.hubFileDef(name).file), body, 'utf8')
@@ -469,7 +473,7 @@ kase('R07', '文件就位：7/7 按白名单发出，v9-tokens.css 必须是 tex
   ok(String(res.out.headers['content-type']).startsWith('text/css'), '严格 MIME：rel=stylesheet 发错类型会被浏览器整份丢掉')
 })
 
-kase('R08', 'hub 7/7 响应头带 no-store + nosniff', async () => {
+kase('R08', 'hub 资源的响应头带 no-store 和 nosniff', async () => {
   const dir = tmpDir('hub-headers')
   for (const name of HUB_NAMES) fs.writeFileSync(path.join(dir, hubMod.hubFileDef(name).file), 'x', 'utf8')
   const routes = hubMod.hubRouteDefs({ spaceDir: dir })
@@ -481,7 +485,7 @@ kase('R08', 'hub 7/7 响应头带 no-store + nosniff', async () => {
   }
 })
 
-kase('R09', '拿不到 webServer 只降级不抛；注册 7 条；disposer 全撤', async () => {
+kase('R09', '缺少 webServer 时可降级，注册成功后可撤销所有路由', async () => {
   const noServer = hubMod.registerHubRoutes({ get: () => undefined }, { spaceDir: tmpDir('hub-noserver') })
   ok(typeof noServer === 'function', '拿不到服务也要回一个可调用的 disposer')
   noServer()
@@ -498,9 +502,9 @@ kase('R09', '拿不到 webServer 只降级不抛；注册 7 条；disposer 全�
     },
   }
   const dispose = hubMod.registerHubRoutes({ get: (name) => (name === 'webServer' ? server : undefined) }, { spaceDir: tmpDir('hub-register') })
-  eq(registered.length, 7, `应注册 7 条（实际 ${registered.length}）`)
+  eq(registered.length, HUB_NAMES.length, '应注册所有白名单路由')
   dispose()
-  eq(disposed.length, 7, 'disposer 必须把 7 条全撤掉（重载时旧路由留在表里会一直打旧实例）')
+  eq(disposed.length, HUB_NAMES.length, '应撤销所有已注册路由')
 })
 
 kase('R10', '既没 spaceDir 也没 home ⇒ 回空态；有 home 但 <home>/space 里没 hub.html ⇒ 回退包内 space', async () => {

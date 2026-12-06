@@ -20,6 +20,7 @@ import path from 'node:path'
 import { CODES, postsFile, readBook, readRecentOps, transact, withBookLock, writeBookAtomic } from './posts.js'
 import { boardFile, refreshBoard } from './board.js'
 import { systemGovernanceOf } from './recovery.js'
+import { DatabaseSync } from 'node:sqlite'
 
 function textOf(value) {
   return value === undefined || value === null ? '' : String(value).trim()
@@ -110,7 +111,7 @@ function clearStaleLockOnce(lockFile, judged) {
 }
 
 /** 七项自检。返回 `{ok, canWrite, items[], summary}`；永不抛。 */
-export function selfCheck(stateDir) {
+export function selfCheck(stateDir, options) {
   const dir = textOf(stateDir)
   const items = []
   const push = (id, okFlag, detail) => items.push({ id, ok: okFlag === true, detail })
@@ -209,7 +210,7 @@ export function selfCheck(stateDir) {
   // 为什么单开一项：**旧的七项对"体系已死"全绿**，这正是 F8 一直没人发现的原因。
   // 它检查的是一件很硬的事——"还有没有可用的顶层治理"：在岗体系主 / 空着的体系主岗 / 自举闸没关，
   // 三者都不成立 ⇒ 体系永久失去顶层治理，必须受控恢复（doctor --reset-bootstrap）。
-  const gov = systemGovernanceOf(dir)
+  const gov = systemGovernanceOf(dir, options)
   push('systemGovernance', gov.healthy === true, gov.summary)
 
   const canWrite = read.ok === true
@@ -241,10 +242,12 @@ export function backupState(stateDir, options = {}) {
   try {
     if (!fs.existsSync(dir)) return { ok: false, error: `stateDir 不存在：${dir}`, target, copied: [] }
     fs.mkdirSync(target, { recursive: true })
+    const targetPath = path.resolve(target)
     const walk = (base) => {
       for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
         const full = path.join(base, entry.name)
         const rel = path.relative(dir, full)
+        if (path.resolve(full) === targetPath) continue
         // 跳过备份目录自身（含任何层级的 backups）
         if (entry.isDirectory() && entry.name === 'backups' && base === dir) {
           skipped.push(rel)
@@ -255,9 +258,18 @@ export function backupState(stateDir, options = {}) {
           continue
         }
         if (!entry.isFile()) continue
+        if (/\.(sqlite3?|db)-(wal|shm|journal)$/i.test(entry.name)) {
+          skipped.push(rel)
+          continue
+        }
         const dst = path.join(target, rel)
         fs.mkdirSync(path.dirname(dst), { recursive: true })
-        fs.copyFileSync(full, dst)
+        if (/\.(sqlite3?|db)$/i.test(entry.name)) {
+          const database = new DatabaseSync(full, { readOnly: true })
+          try { database.prepare('VACUUM INTO ?').run(dst) } finally { database.close() }
+        } else {
+          fs.copyFileSync(full, dst)
+        }
         copied.push(rel.split(path.sep).join('/'))
       }
     }

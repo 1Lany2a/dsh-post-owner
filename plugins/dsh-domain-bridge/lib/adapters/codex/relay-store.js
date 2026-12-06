@@ -34,15 +34,30 @@ function currentAssignment(post) {
   return post.history?.findLast((entry) => entry?.from || entry?.to)
 }
 
+function desktopBindingOfPost(post) {
+  const { threadId, operationId } = post?.meta?.codexRelay || {}
+  if (!post || !['project', 'domain'].includes(post.layer) || post.terminatedAt || !isCodexThreadId(threadId) ||
+      post.ownerSessionId !== `codex-${threadId}` || !operationId || currentAssignment(post)?.operationId !== operationId) return null
+  return { actorId: post.ownerSessionId, threadId, postId: post.postId, desktop: true, operationId }
+}
+
+function pairedDesktopPosts(book, sender, target) {
+  if (!sender || !target || sender.project !== target.project || sender.layer === target.layer) return false
+  const [lead, worker] = sender.layer === 'project' ? [sender, target] : [target, sender]
+  return worker.layer === 'domain' && draftLeadOf(book, worker.project)?.postId === lead.postId
+}
+
 export function desktopRelayBindings(book) {
   const posts = Object.values(book?.posts || {})
   return posts.flatMap((post) => {
-    const { threadId, operationId } = post.meta?.codexRelay || {}
-    if (post.layer !== 'project' || post.terminatedAt || !isCodexThreadId(threadId) ||
-        post.ownerSessionId !== `codex-${threadId}` || !operationId || currentAssignment(post)?.operationId !== operationId) return []
-    const dshPostIds = posts.filter((worker) => worker.layer === 'domain' && worker.project === post.project &&
-      !worker.terminatedAt && (!worker.ownerSessionId || isFullSessionId(worker.ownerSessionId))).map((worker) => worker.postId)
-    return [{ actorId: post.ownerSessionId, threadId, postId: post.postId, dshPostIds, desktop: true, operationId }]
+    const binding = desktopBindingOfPost(post)
+    if (!binding) return []
+    const lead = draftLeadOf(book, post.project)
+    const peers = post.layer === 'domain' ? [lead]
+      : lead?.postId === post.postId ? posts.filter((other) => other.layer === 'domain' && other.project === post.project) : []
+    const dshPostIds = peers.filter((other) => other && other.project === post.project && !other.terminatedAt &&
+      (!other.ownerSessionId || isFullSessionId(other.ownerSessionId))).map((other) => other.postId)
+    return [{ ...binding, dshPostIds }]
   })
 }
 
@@ -73,8 +88,9 @@ export function queueRelayMessage(stateDir, binding, direction, request) {
   const held = heldPostOf(ledger.book, senderId)
   const sender = direction === 'codex' ? codexPost : held.post
   const target = direction === 'codex' ? currentPost(ledger.book, targetPostId) : codexPost
+  const desktopPeer = direction === 'codex' && binding.desktop && desktopBindingOfPost(target) && pairedDesktopPosts(ledger.book, sender, target)
   if (!sender || held.conflicts.length || sender.ownerSessionId !== senderId || !target ||
-      (direction === 'codex' ? !binding.dshPostIds.includes(target.postId) :
+      (direction === 'codex' ? !desktopPeer && !binding.dshPostIds.includes(target.postId) :
         target.postId !== targetPostId || !binding.dshPostIds.includes(sender.postId))) {
     return { ok: false, reason: 'relay-post-not-authorized' }
   }
@@ -83,7 +99,7 @@ export function queueRelayMessage(stateDir, binding, direction, request) {
   const self = { id: senderId }
   const envelope = domainEnvelope({ self, text, replyKey: sender.postId, mode, label: '岗位间消息' })
   const record = queuedRecord({ self, key: target.postId, mode, envelope, text, replyTo: sender.postId })
-  record.relay = { destination: direction === 'codex' ? 'dsh' : 'codex', senderPostId: sender.postId, senderRevision: sender.revision }
+  record.relay = { destination: direction === 'codex' && !desktopPeer ? 'dsh' : 'codex', senderPostId: sender.postId, senderRevision: sender.revision }
   if (operationId !== undefined) {
     record.relay.operationId = operationId
     record.id = createHash('sha256').update(JSON.stringify([senderId, sender.postId, target.postId, operationId])).digest('hex')
@@ -145,5 +161,6 @@ export function resolveRelayDelivery(book, binding, record, destination) {
   if (destination === 'dsh') {
     return sender.postId === codexPost.postId && binding.dshPostIds.includes(target.postId) ? target : null
   }
-  return target.postId === codexPost.postId && binding.dshPostIds.includes(sender.postId) ? target : null
+  const desktopPeer = binding.desktop && desktopBindingOfPost(sender) && pairedDesktopPosts(book, sender, target)
+  return target.postId === codexPost.postId && (desktopPeer || binding.dshPostIds.includes(sender.postId)) ? target : null
 }

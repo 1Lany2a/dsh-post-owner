@@ -1,12 +1,8 @@
 # dsh-post-owner
 
-适用：dsh-post-owner 1.0.1（2026-11-29）
-面向：维护者与集成者（**这是工程参考，不是用户手册**；只想用的话先看仓库根 README）
-核对：2026-11-26 p1
+**1.1.0 · DSH 岗位治理与通信**
 
-**岗位治理插件（1.0.1）**：把「谁占着哪个岗位」收成**五条原语 + 一本账**。它在 DSH 宿主里提供治理工具、10 条斜杠命令和一支 CLI，三个入口共用**同一份**判定与写盘代码。
-
-> 一句话：**岗位（post）是实体，会话只是「谁现在占着它」；`state/posts.json` 是唯一真值，其它都是派生视图。**
+本插件提供岗位治理、桌面工作台和独立通信服务。宿主命令、工具与本机 CLI 共用岗位账本。消息、事件、投递回执及审批记录由通信内核保存。 [桌面部署手册](lib/communication/DESKTOP-DEPLOY.md)
 
 ## 这是什么
 
@@ -55,7 +51,7 @@
 
 ```bash
 # ① 发布包（验收/生产用这一条）
-dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.0.1.tgz
+dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.1.0.tgz
 
 # ② 仓库目录（只给开发调试：会链接整个目录，含 test/ 与 scripts/）
 dsh plugin --profile <profile> add link:<package-dir>
@@ -68,9 +64,9 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完**
 curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 ```
 
-安装包由 `package.json` 的 `files` 决定，包含 `lib/`（含宿主客户端）、`bin/post-owner.mjs`、`space/desk.html`、`cordis.patch.yml`、`README.md`、`CHANGELOG.md`、`LICENSE` 和 `package.json`。
+安装包由 `package.json` 的 `files` 决定，包含宿主接线、独立通信服务、岗位台、协作工作台及通信面板的静态资源。启动通信服务可使用 `node bin/comm-service.mjs --help` 查看参数。通信接口和权限见 [通信契约](lib/communication/INTERFACE.md)。
 
-总览、拓扑和文件视图由部署目录提供。单独安装插件时，`/api/dsh-domain-bridge/hub` 返回资产部署提示页。 [空间资产清单](space/README.md)
+安装后通过 `/api/dsh-domain-bridge/hub` 打开工作台。文件三维图的 `space.data.js` 和 `space.json` 需要生成后随实例部署。使用 `spaceDir` 覆盖包内目录时，需在该目录同时部署页面、样式和脚本。[空间资产清单](space/README.md)
 
 全新安装**不需要任何外部台账**：`indexFile` / `domainsFile` 留空即可，两个文件不存在时按「0 个岗位」降级运行，不报错（见「状态目录与配置」）。
 
@@ -142,9 +138,9 @@ curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 - 五个工具**都没有 `force`**：不是隐藏，是压根不声明。
 - **谁必须显式给版本**（2026-11-16 收尾）：`/exit <岗位>`、工具 `release` 带 `postId`、CLI `release` 一律要带 `expectedRevision` / `--expected-revision`；**只给负责人 id 不够**——同一会话离岗再上岗时两段任职的 id 一模一样，只有版本能分开。裸 `/exit` 与不带 `postId` 的工具调用自己绑定"我当前那个岗"的版本与现任；工具 `release` 不带 `postId` 时会先读一次账本把版本/现任绑进请求。代退出少了预期，就只会被理解成"动现在那个人的岗"——那正是旧请求退掉继任者的路径。
 
-## 工具面
+## 工具面（12 个）
 
-`lib/bridge.js` 注册以下 12 个基础工具：
+`lib/bridge.js` 只注册这 12 个（顺序即注册顺序）：
 
 | 工具 | 面 | 作用 |
 | --- | --- | --- |
@@ -157,11 +153,9 @@ curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 | `board` | 治理（只读） | 返回岗位表（三态）、计数与最近事件摘要；`refresh:true` 先按**账本 + 活动日志**重建 `board.json` 再读。**任何会话都能看**（含无岗 / 已退役）。给 `postId` ＝ 读**那个岗位的正文**（职责 / 项目共同目标 / 本岗长期目标与短期任务 + 来源与缺项）；只对现任与有权管理它的主体开放，与 `/context` 共用 `lib/core/post-context.js` 一条读取路径 |
 | `send` | 通讯 | 把消息投给一个岗位或会话。身份只认宿主，**没有 `force`**；目标离线时如实报不可达 |
 
-项目材料另有三个受控工具。岗位台用 desk_save_segment 保存单个章节，项目成员用 changelog_write 记录变更，在岗会话用 postlog_write 保存工作断点。
-
 旧的域时代工具面（`list_domain_sessions` / `release_domain` / `post_domain` / `list_domain_owners` 等）在 1.0 下线；`withdraw_domain_message` 与 `list_domain_queue` 是随「暂停」一起消失的能力，**没有 1.0 替代**。
 
-**旧版行为（已下线，别再照旧文档写）**：`send_to_domain` 的 v4 信封、`list_domain_queue` / `withdraw_domain_message`（暂停与队列）、`retire_domain` / `deretire_domain`（退役不是 1.0 的动作）、`register_domain`（认领改走 `claim`）。实装核对方式：宿主启动日志会打一行 `loaded v1.0.1 (tools: …)`，里面正好是上表这 12 个；`/health` 报的是**命令面**（10 条），工具面不在 HTTP 上暴露。
+**旧版行为（已下线，别再照旧文档写）**：`send_to_domain` 的 v4 信封、`list_domain_queue` / `withdraw_domain_message`（暂停与队列）、`retire_domain` / `deretire_domain`（退役不是 1.0 的动作）、`register_domain`（认领改走 `claim`）。实装核对方式：宿主启动日志会打一行 `loaded v1.0.0 (tools: …)`，里面正好是上表这 12 个；`/health` 报的是**命令面**（10 条），工具面不在 HTTP 上暴露。
 
 ## 斜杠命令（10 条）
 
@@ -227,7 +221,7 @@ curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 
 三个入口共用 `lib/core/post-context.js` 这一条路径：`board({postId})`、`/context`、任后交付摘要。默认只对**现任**与**有权管理该岗位的主体**（体系主 / 同项目项目主）开放；无岗、前任、他岗一律拒绝且不返回正文。缺文件（未知）与文件里写明 `(empty)`（明确暂无任务）是两件事，回执分开显示。
 
-> **体系主岗的换任现在没有可执行入口**：`canManage()` 给本机维护留了 `handoff` 那一格，但首批 CLI 只开 `recover-system-post`（恢复空缺），普通命令又拒绝 `--session human:local` ⇒ 会话侧一律被拒、本机也没有换任命令。要换体系主只能等后续批次；别再照旧回执里那句 `handoff --local` 去试——那个参数不存在。
+体系主岗现任可先退出，再由本机维护认领空缺岗位。若现任会话已不可用，先用 `governance` 和宿主确认现任会话状态。由本机维护执行 `release-stale-system-post --post <岗位ID> --expected-owner <原会话ID> --expected-revision <版本> --reason <原因> --confirm RELEASE-STALE-SYSTEM-POST`，再按新版本执行 `recover-system-post`。应急退出保留岗位与任期历史。
 
 四条口径：
 
@@ -276,7 +270,7 @@ node bin/post-owner.mjs recover-system-post \
 - **只有本机 CLI 能把它作为操作者身份产生**：命令层、工具层、HTTP 路由都产生不出来——它们的身份只认宿主注入的 `agent.id` / `exec.agent.id`。
 - `openPost` 拒绝它开体系主岗；`claimPost` 在它当操作者时拒绝把岗认给自己（必须显式 `targetSessionId`）。
 - **保留身份不能当被指派的目标（已收口 2026-11-15）**：`claim` 拒绝 `targetSessionId: human:local`，回 `AUTHORITY_DENIED` + `detail.reason:"target-is-reserved-identity"`（判据在原语 `claimPost`，CLI/工具/别的插件都绕不过）。
-- 它能做什么由 `canManage()` 按动作决定，但**首批只开了一条入口**：`recover-system-post` → 只放行"既有空缺体系主岗"的代认领。`canManage()` 里 human 那一格仍按动作判（留给后续批次），**体系主岗仍不许终结**。
+- 本机维护可用 `recover-system-post` 代认领既有空缺体系主岗，也可用 `release-stale-system-post` 结束不可用会话的任期。两个入口都核对预期版本，体系主岗继续保留。
 - ⚠️ 这不是鉴权：本机进程之间没有身份校验，这条通道的边界是「本机」。
 
 ## CLI
@@ -308,9 +302,9 @@ node bin/post-owner.mjs <post|claim|handoff|release|terminate|status|recover-sys
 | `--confirm <token>` | 写盘确认口令：`migrate --apply` 要 `YES-MIGRATE`，`reset-bootstrap` 要 `RESET-BOOTSTRAP` |
 | `--target <dir>` / `--yes` | `backup` 备份目标 / `repair` 确认执行 |
 
-`recover-system-post` 只办"空缺体系主岗的代认领"，参数是 `--post <项目>:system --to <会话id> --expected-revision <n>`（三条纪律见上节）。`claim` / `handoff` / `recover-system-post` 在写盘前都会先做**目标会话存在性检查**（见 `--session-store`）。
+`recover-system-post` 办理空缺体系主岗代认领，参数为 `--post <岗位ID> --to <会话id> --expected-revision <n>`。`claim`、`handoff` 和 `recover-system-post` 在写盘前检查目标会话的落盘证据（见 `--session-store`）。`governance` 的 `staffed-unverified` 表示仍需向宿主核实现任可用性，`staffed-owner-missing` 表示在所选会话目录中找不到记录。
 
-两条硬约束：普通命令传 `--session human:local` 会**直接按用法错误退出**（保留身份只给 `recover-system-post`）；`release` 必须带 `--expected-revision`（只给 `--expected-owner` 不够），缺它回 `REVISION_CONFLICT`（`detail.reason:"missing-expected-revision"`）。
+普通命令传 `--session human:local` 会按用法错误退出。`release` 必须带 `--expected-revision`，缺它回 `REVISION_CONFLICT`（`detail.reason:"missing-expected-revision"`）。
 
 `reset-bootstrap` 是另一条受控恢复：清掉自举闸、让体系能重新开第一个体系主岗，需要 `--session`、`--reason` 与 `--confirm RESET-BOOTSTRAP`，只在裸终端能走（工具面与斜杠命令里没有它）。
 
@@ -384,7 +378,7 @@ CLI 的 `--session` 只回答「我以谁的身份做」；**能不能做由账�
 | `claim` | `action, postId, revision, operationId, targetSessionId` | 目标会话＝`targetSessionId` |
 | `handoff` | `action, postId, revision, operationId, targetSessionId` | 同上，也兼容 `toSessionId` |
 | `claim-system` | `action, postId, revision, operationId, targetSessionId` | 只办**既有、空缺**的体系主岗 |
-| `claim-codex` | `action, postId, revision, operationId, threadId` | 只对 `layer=project` 的岗；其余回 400 |
+| `claim-codex` | `action, postId, revision, operationId, threadId` | 宿主用户可指派已验证的 Codex 聊天认领空缺项目主岗或普通岗；体系主岗不支持 |
 | `claim-new` / `handoff-new` | `action, postId, revision, operationId, firstPrompt`（必填，≤12000 字符） | 服务端先建会话再提交；可选 `model` / `agentPreset` / `permissionPreset` / `workspaceId` / `confirmDanger`（`confirmDanger:true` 是对**全盘权限档**的二次确认） |
 | `exit` / `terminate` | `action, postId, revision, operationId` | 不需要目标会话 |
 | `post` | `action, postKey, operationId`（可带 `note`） | 不开会话 |
@@ -423,12 +417,12 @@ lib/adapters/dsh/desk.js     岗位台页面 + 5 条受控路由（详情/取票
 lib/adapters/dsh/desk-auth.js 会话授权票（签发 / 一次性取票 / 校验 / 共用门 / 审计日志）
 lib/adapters/dsh/desk-save.js 文件段的受控写入工具 `desk_save_segment`（版本比对 + 段内替换 + 幂等）
 lib/adapters/dsh/menu.js     只读路由（`/health` `/run` `/state` `/ui-open`；`/menu` 与旧向导已撤下）
-lib/adapters/dsh/hub.js      外置工作台及视图（`/hub` + `/hub/view/{network,topology,space.data.js,space.json,state.json}`，共 6 条；页面文件不进包 ⇒ `/hub` 回提示页、其余 404 `missing:`）
+lib/adapters/dsh/hub.js      工作台及视图（`/hub` 和 `/hub/view/*`），支持部署目录覆盖包内静态资源
 lib/bridge.js                插件注册入口（12 个工具 / 10 条命令 / 15 条路由）
 bin/post-owner.mjs           CLI（复用同一套原语；`human:local` 的唯一来源）
 lib/client.js                客户端插件（**进包并加载**：`package.json` 的 `dsh.client` 声明 web 平台；岗位台复用它的宿主接线——`exec-command` / `open-session` 都从这里走）
-space/desk.html              岗位台页面（**进包**；`files` 里只带这一个 space 文件）
-space/hub.html 等           外置体系总览、拓扑和文件视图（随实例部署）
+space/desk.html              岗位台页面
+space/hub.html 等           已打包的协作工作台、拓扑及通信面板资源
 state/                       运行期数据，默认不随包发布
 ```
 
@@ -505,7 +499,7 @@ state/                       运行期数据，默认不随包发布
    历史状态文件里的 `retiredAt` / `retiredClearedAt` 字段仍然保留，用于 `/state` 的历史展示。
 6. **本机维护能力只办一件事**：`recover-system-post` 只接受"既有（有过首任）、空缺、未终结的体系主岗"；
    普通 CLI 命令不接受 `--session human:local`。要代认领普通岗/项目主岗，用 `claim --to <会话>`（正常代认领，不走维护徽章）。
-7. **包内只带岗位台页面**：`package.json` 的 `files` 只含 `space/desk.html`（岗位台），不含 `space/hub.html`、`network.html`、`topology.html`、`space.data.js`、`space.json`、`v9-tokens.css`、`00-本目录规矩.md`。所以从发布包装出来的副本上：`/hub` 回一张「工作台还没部署」的**提示页（HTTP 200）**；`/hub/view/{network,topology,space.data.js,space.json,state.json}` 回 **404 `missing: <文件名>`**（路由在、资产不在）。两者都**不是装坏了**（`/hub/view/hub` 不是一条路由，落到 SPA 兜底，未登录时回 401）。旧版体系工作台属前端阶段，岗位治理主线、岗位台与五条原语都不依赖它。
+7. **部署目录优先**：如果实例配置了 `spaceDir`，工作台从该目录取文件。升级时同时更新自定义目录的静态资源，或改用包内资源。缺失文件三维图数据时，可用仓库的 `scripts/build-space-data.mjs` 生成数据。
 8. `package.json` 的 `name` 是 `dsh-post-owner`，而**数据目录名仍是 `dsh-domain-bridge`**（`shared.js` 的 `PLUGIN`）：这是刻意保留的兼容，改它等于搬家，会让已有账本"消失"。换数据目录属于安装期动作。
 9. **GUI 半（`lib/client.js`）可能运行在 `blob:dsh-app:` 文档里**：在这种文档中，相对 URL 会在**解析阶段**直接抛 `Failed to parse URL`（不是 404）。所有地址必须用 `location.origin` 拼成绝对地址——现有代码已经是这么写的，改它时别退回相对路径。
 10. ~~`claim` 的 `targetSessionId` 还没拦保留 id~~ **已收口（2026-11-15 首批补修）**：`claim` 现在拒绝把岗位认给保留身份 `human:local`（含别的会话代认领时把它当目标），回 `AUTHORITY_DENIED` + `detail.reason:"target-is-reserved-identity"`，零写盘。判据在**原语层**（`claimPost`），不是只挡 CLI——工具与别的插件绕不过去。
