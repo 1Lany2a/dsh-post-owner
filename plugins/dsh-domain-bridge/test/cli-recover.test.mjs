@@ -112,6 +112,25 @@ await kase('C1', 'recover-system-post：既有空缺体系主岗 + 目标有落�
   assert.match(String(out.json.message), /曾由该宿主落盘/, '文案要写清证据边界')
 })
 
+await kase('C10', '不可用的体系主岗由本机显式结束任期，再恢复原岗位', async () => {
+  const stateDir = caseDir()
+  seedBook(stateDir, { 'p:p1': { postId: 'p:p1', ...postShape({ revision: 4, ownerSessionId: 'session-missing' }) } })
+  const store = makeSessionStore(path.join(ROOT, 'store-c10'), 'session-rescue')
+  const inspection = run(['governance', '--state-dir', stateDir, '--session-store', store])
+  assert.equal(inspection.json.detail.reason, 'staffed-owner-missing')
+  assert.equal(inspection.json.detail.healthy, false)
+  const args = ['release-stale-system-post', '--state-dir', stateDir, '--post', 'p:p1', '--expected-owner', 'session-missing',
+    '--reason', 'host session removed', '--confirm', 'RELEASE-STALE-SYSTEM-POST']
+  assert.equal(run([...args, '--expected-revision', '3']).json.code, 'REVISION_CONFLICT')
+  assert.equal(owner(stateDir, 'p:p1'), 'session-missing')
+  const released = run([...args, '--expected-revision', '4'])
+  assert.equal(released.json.ok, true, released.json.message)
+  assert.equal(owner(stateDir, 'p:p1'), null)
+  assert.equal(run(['recover-system-post', '--state-dir', stateDir, '--post', 'p:p1', '--to', 'session-rescue',
+    '--expected-revision', '5', '--session-store', store]).json.ok, true)
+  assert.equal(owner(stateDir, 'p:p1'), 'session-rescue')
+})
+
 await kase('C2', 'recover-system-post：目标会话没有落盘证据 ⇒ 拒绝，账本零变化', async () => {
   const stateDir = caseDir()
   seedBook(stateDir, { 'p:p1': { postId: 'p:p1', ...postShape({ revision: 4 }) } })

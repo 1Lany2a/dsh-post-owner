@@ -405,4 +405,4 @@ if (failed) {
   for (const item of failures) console.log(`- ${item.id} ${item.title}: ${item.message}`)
   process.exit(1)
 }
-console.log(`\n=== ${passed}/${passed + failed} passed ===`)
+console.log(`\n[tenure-history] 用例 ${passed + failed} 条，PASS ${passed} / FAIL ${failed}`)

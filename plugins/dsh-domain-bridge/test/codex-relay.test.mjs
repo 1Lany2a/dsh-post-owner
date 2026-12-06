@@ -305,4 +305,56 @@ check(queueRelayMessage(stateDir, desktopBinding, 'codex', {
   senderId: desktopActor, targetPostId: desktopWorker.postId, message: 'Stale binding', operationId: 'stale',
 }).reason, 'codex-binding-stale')
 
+const uxThread = 'abcde123-1234-4567-8765-1234567890ab'
+const uxActor = 'codex-' + uxThread
+const currentLead = readBook(stateDir).book.posts[projectMain.postId]
+check(releasePost(stateDir, { actorSessionId: desktopActor, postId: projectMain.postId }).ok, true)
+const vacantLead = readBook(stateDir).book.posts[projectMain.postId]
+check(claimPost(stateDir, {
+  actorSessionId: LOCAL_ACTOR_ID, postId: vacantLead.postId, targetSessionId: desktopActor,
+  expectedRevision: vacantLead.revision, verifiedCodexThreadId: threadId, operationId: 'desktop-bind-lead-again',
+}).ok, true)
+const uxPost = openPost(stateDir, { actorSessionId: desktopActor, project: currentLead.project, name: 'UIandUX' })
+const uxClaim = {
+  postId: uxPost.postId, targetSessionId: uxActor, expectedRevision: uxPost.revision,
+  verifiedCodexThreadId: uxThread, operationId: 'desktop-bind-ux',
+}
+check(claimPost(stateDir, { ...uxClaim, actorSessionId: desktopActor }).ok, false)
+check(claimPost(stateDir, { ...uxClaim, actorSessionId: LOCAL_ACTOR_ID }).ok, true)
+const bound = desktopRelayBindings(readBook(stateDir).book)
+const uxBinding = bound.find((item) => item.threadId === uxThread)
+check(uxBinding.dshPostIds, [])
+function uxRun(...args) {
+  const call = spawnSync(process.execPath, [cli, ...args, '--state-dir', stateDir], {
+    ...cliOptions, env: { ...process.env, CODEX_THREAD_ID: uxThread },
+  })
+  assert.ifError(call.error)
+  return JSON.parse(call.stdout)
+}
+check(uxRun('relay-content').code, 'CODEX_POST_REQUIRED')
+const uxReport = uxRun('relay-send', '--post', vacantLead.postId, '--message', 'Interface inventory ready', '--operation-id', 'ux-report')
+check(uxReport.status, 'pending')
+check(uxRun('relay-send', '--post', desktopWorker.postId, '--message', 'Outside lead link', '--operation-id', 'ux-denied').reason, 'relay-post-not-authorized')
+const uxTask = JSON.parse(execFileSync(process.execPath, [
+  cli, 'relay-send', '--state-dir', stateDir, '--post', uxPost.postId,
+  '--message', 'Inventory the current frontend and interfaces', '--operation-id', 'ux-task',
+], cliOptions))
+check(uxTask.status, 'pending')
+const uxDeliveries = []
+const twoThreadRelay = createDshCodexRelay(desktopCtx, desktopConfig, {
+  allowLegacy: false,
+  threadState: async (id) => [threadId, uxThread].includes(id) ? 'available' : 'missing',
+  desktopSender: async () => async (id, text) => { uxDeliveries.push({ id, text }); return 'accepted' },
+})
+twoThreadRelay.resume()
+try {
+  await waitFor(() => uxDeliveries.length === 2)
+  check(uxDeliveries.find((row) => row.id === threadId)?.text.includes(uxReport.messageId + '\n\nInterface inventory ready'), true)
+  check(uxDeliveries.find((row) => row.id === uxThread)?.text.includes(uxTask.messageId + '\n\nInventory the current frontend and interfaces'), true)
+  check(loadInbox(stateDir, vacantLead.postId).records.find(({ id }) => id === uxReport.messageId).deliveryThreadId, threadId)
+  check(loadInbox(stateDir, uxPost.postId).records.find(({ id }) => id === uxTask.messageId).deliveryThreadId, uxThread)
+} finally {
+  twoThreadRelay.stop()
+}
+
 console.log(`[codex-relay] 用例 ${cases} 条全部通过`)

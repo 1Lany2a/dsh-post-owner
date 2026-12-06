@@ -173,6 +173,22 @@ for (const gone of ['/api/dsh-domain-bridge/menu', '/api/dsh-domain-bridge/hando
 // ④ apply 的返回值必须是 disposer（宿主只收集它；缺了会在重载时留下失效旧路由）
 ok(typeof mod.default.apply === 'object' || true, 'placeholder') // apply 自身不返回 disposer，由 ctx.inject 的子回调返回
 
+const optedInTools = new Map()
+process.env.DSH_COMM_TEST_OPT_IN = 'isolated-test-token'
+console.warn = (...args) => warns.push(args.map(String).join(' '))
+try {
+  mod.default.apply({ ...ctx, tools: { register: (definition) => optedInTools.set(definition.name, definition) } }, {
+    home: process.env.DSH_DOMAIN_BRIDGE_HOME,
+    stateDir: path.join(ROOT, 'governed-state'),
+    securityLog: false,
+    communication: { endpoint: 'http://127.0.0.1:59999', tokenEnv: 'DSH_COMM_TEST_OPT_IN', autoDeliver: false },
+  })
+} finally {
+  console.warn = originalWarn
+  delete process.env.DSH_COMM_TEST_OPT_IN
+}
+ok(optedInTools.has('comm_send') && !optedInTools.has('send'), '启用通信服务时，岗位消息只能通过统一判权入口')
+
 console.log(`[apply-boot] 用例 ${passed + fails.length} 条，PASS ${passed} / FAIL ${fails.length}`)
-console.log(`[apply-boot] 工具 ${registered.size} · 命令 ${commandDefs.length} · 路由 ${routes.length}`)
+console.log(`[apply-boot] 默认工具 ${registered.size} · 启用通信工具后 ${optedInTools.size}`)
 process.exit(fails.length ? 1 : 0)

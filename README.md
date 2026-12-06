@@ -1,86 +1,55 @@
 # DSH 岗位体系
 
-![DSH 岗位体系](docs/img/banner.webp)
+DSH 岗位体系为多会话协作提供岗位、项目和通信工作台。会话负责执行，岗位保留职责、任期和工作记录。换人、换窗口或换模型时，接任者可以从同一份项目目标、工作断点和产物记录继续。
 
-适用：dsh-post-owner 1.0.0（r2.1 候选，2026-11-26）
-面向：在 DSH 里安排、接手、交接工作的人
-核对：2026-11-26 p1
+[快速上手](#快速上手) · [用户指南](docs/USER-GUIDE.md) · [部署与回滚](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md) · [通信架构](docs/architecture-review/COMMUNICATION-ARCHITECTURE.md)
 
-**一句话：岗位保存持续的职责和工作记录，会话负责执行。** 换窗口、换模型、换人，岗位还在；下一任照着同一份记录继续。
+![DSH 岗位体系总览，左侧是项目和岗位，右侧显示从体系连接各项目的拓扑，以及消息流与事件流](docs/img/v1.1.0/workbench.webp)
 
-## 它解决什么
+*1.1.0 在独立 DSH 实例中的工作台。画面使用演示项目和样例数据。*
 
-- **换个会话，工作就断档。** 聊天记录混着背景、临时讨论和正式承诺。岗位把"要做什么、做到哪、产物在哪、谁来验收"放在固定位置。
-- **多项目并行，责任和权限靠猜。** 岗位账本统一回答当前负责人是谁；写操作按岗位和项目范围判权，不看调用方自称。
-- **材料分散，同一目标出现多个版本。** 项目共同目标只有一份 `PROJECT.md`，每个岗位的承诺与验收只有一份工作记录。
+## 工作台能做什么
 
-## 当前状态
-
-| 项 | 值 |
+| 场景 | 工作方式 |
 | --- | --- |
-| 版本 | `dsh-post-owner` 1.0.0（**r2.1 候选**，未正式发布） |
-| 回归 | 66 套件 / 3139 用例（视环境 0–2 SKIP，缺真实文件时如实跳过、不假装通过） |
-| 发布门禁 | `clean-gate` 扫描 69 个发布面文件，零命中 |
-| 候选包 | `838E4BBB…`（514,863 B，70 条归档，无 test/state） |
-| 交付形态 | 插件包 + 6 件配套页面资产（单装包显示"待部署"提示页是设计） |
-| 还没做 | 日常桌面部署、真实模型回合、正式发布与生产回退 |
+| **把工作交给下一任** | 开设岗位、认领、换任或退出。现任身份取自岗位账本，职责和项目材料保留在各自的位置。 |
+| **按岗位派发与跟踪消息** | 支持星形、混合和网状项目拓扑。可按配置要求发送确认，并在工作台查看排队、投递、会话可见和接收方确认。 |
+| **用事件联动上下游** | 工作声明、产物就绪和任务验收有各自的记录。岗位可通过授权挂钩收取通知，项目可披露选定的事件字段。 |
+| **让需要决策的环节有明确负责人** | 项目可启用原生提问前置审核、主岗代答和限定范围内的单次沙箱审批。 |
 
-> ⚠️ **日常 DSH 桌面当前装的不是这份代码**：profile 里 `dsh-post-owner` 指向 2026-11-25 的旧 tgz，
-> 不含任职标题功能。要验最新行为，请用候选包在独立 profile 里装。
+![消息详情展开后展示实际接收与确认的投递时间线](docs/img/v1.1.0/message-receipt.webp)
 
-## 一分钟上手
+*打开消息详情可以核对实际接收和确认记录，并按当前状态执行可用的管理操作。*
 
-```text
-/status          # 我在岗吗
-/claim 项目:岗位  # 接手一个空岗
-/context         # 读职责、项目目标、我的长期目标与短期任务
-```
+## 快速上手
 
-带空格的参数要加引号：`/duty 项目:岗 --note "负责回归验证 与 发布材料"`。
+### 安装
 
-## 三层
-
-| 层 | `layer` | 岗位键 | 管什么 |
-| --- | --- | --- | --- |
-| 体系 | `system` | `<名>:system` | 管它下面所有项目与岗位 |
-| 项目 | `project` | `<项目>:main` | 管本项目内所有岗位 |
-| 岗位 | `domain` | `<项目>:pN` | 只能管它自己 |
-
-体系卡与项目卡平级；岗位按 `layer` 归卡。**一个会话最多占一个未终结岗位。**
-
-## 从这里进
-
-| 我要 | 去读 |
-| --- | --- |
-| 日常使用：接手、派活、换任、退出 | [用户指南](docs/USER-GUIDE.md) |
-| 安装、接口、权限、复验 | [开发者指南](docs/DEVELOPER-GUIDE.md) |
-| 命令、工具、错误码、架构债（维护者参考） | [插件 README](plugins/dsh-domain-bridge/README.md) |
-| 体系模型与架构分层 | [1.0 架构与验收基线](docs/1.0/README.md) |
-| 设计原则与设计索引 | [docs/architecture-review](docs/architecture-review/README.md) |
-| 测试覆盖 | [测试清单](docs/1.0/TEST-INVENTORY.md) |
-| 1.0 之前的设计（历史） | [归档 2026-11](docs/archive/2026-11/README.md) |
-
-## 代码在哪
-
-| 部分 | 位置 |
-| --- | --- |
-| 岗位内核（宿主无关） | `plugins/dsh-domain-bridge/lib/core/` |
-| DSH 适配（命令 / 工具 / 路由 / 投递） | `plugins/dsh-domain-bridge/lib/adapters/dsh/` |
-| 页面（总览 / 拓扑 / 文件图 / 岗位台） | `plugins/dsh-domain-bridge/space/` |
-| 本机维护 CLI | `plugins/dsh-domain-bridge/bin/post-owner.mjs` |
-| 运行期数据（账本、项目材料） | 状态目录，默认 `~/.dsh/dsh-domain-bridge/state/`，**不在仓库里** |
-
-命令面 10 条：`/desk` `/status` `/context` `/project` `/post` `/claim` `/duty` `/handoff` `/exit` `/terminate`。
-
-## 开发
+需要 DSH 0.2 系列和 Node.js 22.13 或更高版本。初次试用可设置独立的 DSH 数据目录，再使用宿主随附的 Web profile。
 
 ```powershell
-Set-Location plugins/dsh-domain-bridge
-npm test           # 66 套件 / 3139 用例
-npm run clean-gate # 发布面门禁
+$env:DSH_HOME = '<隔离 DSH 数据目录>'
+dsh plugin --profile web add ./dsh-post-owner-1.1.0.tgz
 ```
 
-[`docs/archive/0.8/framework/`](docs/archive/0.8/framework/) 是体系 0.8 时代的框架模板（角色模板、协作规范），**不是 1.0 的运行时**，
-只作为历史资产保留；0.8 的说明与变更史见 [旧版资料](docs/legacy/)。
+安装包包含岗位插件、独立通信服务和工作台。启用通信时，先启动独立内核，再在同一个 DSH profile 配置回环地址与岗位账本。启动命令、配置和回滚步骤见[桌面部署手册](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md)。
 
-安全边界见 [SECURITY.md](SECURITY.md)，许可为 [MIT](LICENSE)。
+从 DSH 中打开「体系总览」。登录后可查看当前授权范围的消息、事件及设置。
+
+### 接手第一个岗位
+
+在准备接手工作的 DSH 会话中输入以下命令。将示例中的项目和岗位换成实际名称。
+
+```text
+/status
+/claim 项目:岗位
+/context
+```
+
+已有负责人时，由有权操作者发起交接。接任后用 `/context` 查看职责、项目目标与工作记录。 [用户指南](docs/USER-GUIDE.md)
+
+## 权限和记录
+
+体系主岗负责体系治理，项目主岗在项目范围内管理岗位，普通岗按职责执行。一个会话最多持有一个未终结岗位。岗位账本记录现任和任期，通信内核在本机 SQLite 中记录消息、投递、事件与回执。工作台沿用 DSH 所有者登录。
+
+安装、接口和验收资料见[开发者指南](docs/DEVELOPER-GUIDE.md)、[通信交付说明](docs/COMMUNICATION-DELIVERY.md)和[通信接口](plugins/dsh-domain-bridge/lib/communication/INTERFACE.md)。安全边界见 [SECURITY.md](SECURITY.md)，开源许可为 [MIT](LICENSE)。

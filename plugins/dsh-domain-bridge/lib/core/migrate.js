@@ -104,12 +104,16 @@ export function planMigration(domainsFile, options = {}) {
       skipped.push({ legacyKey: row.legacyKey, reason: 'project-missing' })
       continue
     }
-    // 已迁移过：同项目 + 同名 + 同处置形态已存在 ⇒ skipped（幂等）。
-    // 幽灵岗没有"在岗负责人"可比，改用"同项目同名的墓碑已存在"来判。
+    // Older migrations marked the creator but did not store the original key.
     const isTerminate = Boolean(terminationOf(row.legacyKey))
     const already = Object.values(existingPosts).find((post) => {
+      if (post.meta?.migrationSource) {
+        return post.meta.migrationSource.key === row.legacyKey
+      }
       if (textOf(post.project) !== project) return false
       if (textOf(post.name).toLowerCase() !== textOf(row.name).toLowerCase()) return false
+      if (post.layer !== row.layer) return false
+      if (post.createdBy === 'migration') return true
       if (isTerminate) return Boolean(textOf(post.terminatedAt))
       return textOf(post.ownerSessionId) === textOf(row.ownerSessionId)
     })
@@ -198,6 +202,10 @@ export function applyMigration(domainsFile, options = {}) {
   const planned = planMigration(domainsFile, { stateDir })
   if (!planned.ok) return planned
   const file = postsFile(stateDir)
+  if (planned.plan.posts.length === 0) {
+    return { ok: true, dryRun: false, applied: 0, skipped: planned.counts.skipped, counts: planned.counts, file,
+      bytes: null, backup: { ok: true, skipped: true, target: null, count: 0 }, traceId: TRACE_ID }
+  }
 
   // ── ③ 备份必须成功才写盘。放在锁外：`backupState` 只读文件系统、不加账本锁，
   //    而 `withBookLock` 不可重入 ⇒ 放锁内也不会死锁，但锁内做一次全量目录复制会白白拉长持锁时间。
@@ -229,6 +237,7 @@ export function applyMigration(domainsFile, options = {}) {
     // 锁内重算计划：旧账文件可能在锁外这一小段时间里被改过（确定性计划要求基于最新输入）。
     const fresh = planMigration(domainsFile, { stateDir })
     if (!fresh.ok) return { ok: false, code: fresh.code || CODES.LEDGER_CORRUPTED, error: fresh.error || '迁移计划不可用', race: true }
+    if (fresh.plan.posts.length === 0) return { ok: true, applied: 0, skipped: fresh.counts.skipped, counts: fresh.counts }
     const book = current.book || { schemaVersion: 2, updatedAt: new Date().toISOString(), seq: {}, posts: {} }
     const at = new Date().toISOString()
     for (const row of fresh.plan.posts) {
@@ -248,7 +257,7 @@ export function applyMigration(domainsFile, options = {}) {
         revision: 1,
         lastOperationId: null,
         pendingHandoff: null,
-        meta: {},
+        meta: { migrationSource: { book: row.legacyBook, key: row.from } },
         history: [],
         terminatedAt: row.action === 'terminate' ? at : null,
         terminatedBy: row.action === 'terminate' ? 'migration' : null,

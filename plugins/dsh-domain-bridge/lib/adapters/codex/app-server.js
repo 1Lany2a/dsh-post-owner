@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { setTimeout as pause } from 'node:timers/promises'
+import { VERSION } from '../../shared/text.js'
 
 export async function connectAppServer({ cwd, executable = 'codex', handleToolCall }) {
   const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
@@ -107,7 +108,7 @@ export async function connectAppServer({ cwd, executable = 'codex', handleToolCa
 
   try {
     await request('initialize', {
-      clientInfo: { name: 'dsh_post_owner_relay', title: 'DSH Post Owner Relay', version: '1.0.0' },
+      clientInfo: { name: 'dsh_post_owner_relay', title: 'DSH Post Owner Relay', version: VERSION },
       capabilities: { experimentalApi: true },
     })
     write({ method: 'initialized' })

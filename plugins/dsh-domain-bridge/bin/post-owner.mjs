@@ -14,6 +14,7 @@
  *   node bin/post-owner.mjs <command> [flags]
  *   commands: post | claim | handoff | release | terminate | status
  *             recover-system-post               （本机维护：既有空缺体系主岗的代认领）
+ *             release-stale-system-post         （本机维护：结束不可用的体系主岗任期）
  *             relay-send --post <id> --operation-id <id> --message <text>
  *             relay-content                     （当前 Codex 项目主岗的内容与版本）
  *             relay-content --segment <duty|projectGoal|projectConstraints|projectCrossPost|longTerm|shortTasks> --text <text>
@@ -243,7 +244,9 @@ function desktopBindingOf(book) {
 function relayContent(stateDir, flags, revision) {
   const { book } = readBook(stateDir)
   const binding = desktopBindingOf(book)
-  if (!binding) return { ok: false, code: 'CODEX_POST_REQUIRED', message: '请先在 DSH 指派当前 Codex 聊天担任项目主岗。' }
+  if (!binding || book.posts[binding.postId]?.layer !== 'project') {
+    return { ok: false, code: 'CODEX_POST_REQUIRED', message: '请先在 DSH 指派当前 Codex 聊天担任项目主岗。' }
+  }
   const { postId, actorId } = binding
   if (flags.post && flags.post !== postId) {
     return { ok: false, code: 'AUTHORITY_DENIED', message: '当前命令只维护所绑定的项目主岗。' }
@@ -295,7 +298,7 @@ function main() {
   if (command === 'relay-send') {
     const binding = desktopBindingOf(readBook(stateDir).book)
     if (!binding || !f.post || typeof f.message !== 'string' || typeof f['operation-id'] !== 'string') {
-      print({ ok: false, message: '请在已指派到项目主岗的 Codex 聊天中提供目标岗位、消息和操作号。' })
+      print({ ok: false, message: '请在已指派到项目岗位的 Codex 聊天中提供目标岗位、消息和操作号。' })
       return
     }
     print(queueRelayMessage(stateDir, binding, 'codex', {
@@ -336,7 +339,8 @@ function main() {
 
   // T13/T14：诊断、备份、修复（--yes）、迁移 **dry-run**（只出清单，绝不写）。
   if (command === 'doctor') {
-    print({ ok: true, code: null, message: '自检完成（只读）', operationId: null, detail: selfCheck(stateDir) })
+    print({ ok: true, code: null, message: '自检完成（只读）', operationId: null,
+      detail: selfCheck(stateDir, { ownerEvidence: (id) => findSessionEvidence(id, resolveSessionStore(f)) }) })
     return
   }
   if (command === 'backup') {
@@ -363,7 +367,8 @@ function main() {
     return
   }
   if (command === 'governance') {
-    print({ ok: true, code: null, message: '体系治理体检（只读）', operationId: null, detail: systemGovernanceOf(stateDir) })
+    print({ ok: true, code: null, message: '体系治理体检（只读）', operationId: null,
+      detail: systemGovernanceOf(stateDir, { ownerEvidence: (id) => findSessionEvidence(id, resolveSessionStore(f)) }) })
     return
   }
   if (command === 'repair') {
@@ -492,6 +497,15 @@ function main() {
         targetEvidence: { ...evidence, proves: 'persisted-by-host' },
       },
     })
+    return
+  }
+
+  if (command === 'release-stale-system-post') {
+    if (f.confirm !== 'RELEASE-STALE-SYSTEM-POST' || !String(f.reason ?? '').trim() ||
+        !String(f.post ?? '').trim() || !String(f['expected-owner'] ?? '').trim() || !revision.given) {
+      usage('应急退出需要 --post、--expected-owner、--expected-revision、--reason 及 --confirm RELEASE-STALE-SYSTEM-POST')
+    }
+    print(releasePost(stateDir, { ...common, actorSessionId: 'human:local', recoveryReason: f.reason }))
     return
   }
 

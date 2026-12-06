@@ -479,8 +479,8 @@ async function managePostAsOwner(ctx, deps, req, res) {
     if (!ledger?.ok) return writeJson(res, 503, { ok: false, error: '暂时读不到岗位账本。' })
     if (codexClaim) {
       const threadId = parsed.body.threadId
-      if (!isCodexThreadId(threadId) || ledger.book?.posts[postId]?.layer !== 'project') {
-        return writeJson(res, 400, { ok: false, error: '请选择项目主岗并输入完整的 Codex 聊天 ID。' })
+      if (!isCodexThreadId(threadId) || !['project', 'domain'].includes(ledger.book?.posts[postId]?.layer)) {
+        return writeJson(res, 400, { ok: false, error: '请选择项目岗位并输入完整的 Codex 聊天 ID。' })
       }
       if (!await deps.verifyCodexThread?.(threadId)) {
         return writeJson(res, 400, { ok: false, code: 'CODEX_THREAD_UNVERIFIED', error: '本机 Codex 无法验证这条聊天，请核对聊天 ID 和归档状态。' })

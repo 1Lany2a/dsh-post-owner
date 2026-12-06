@@ -272,6 +272,19 @@ try {
     eq(again.applied, 0, 'H6 二次迁移写入 0 条')
     eq(Object.keys(readBook(root).posts).length, count1, 'H7 账本条数不变（没有重复）')
 
+    const changed = readBook(root)
+    const worker = Object.values(changed.posts).find((post) => post.name === 'asr')
+    eq(worker.meta.migrationSource.key, 'demo:asr', '迁移保留来源键')
+    for (const terminated of [false, true]) {
+      delete worker.meta.migrationSource
+      worker.ownerSessionId = terminated ? null : 'session-new-asr'
+      worker.terminatedAt = terminated ? '2026-11-03T00:00:00.000Z' : null
+      fs.writeFileSync(path.join(dir, 'posts.json'), JSON.stringify(changed))
+      const repeated = M.applyMigration(legacy, { stateDir: dir, confirm: 'YES-MIGRATE' })
+      eq(repeated.applied, 0, '旧版迁移记录在换任或终结后仍能识别')
+      eq(Object.keys(readBook(root).posts).length, count1, '重跑没有创建重复岗位')
+    }
+
     const noDir = M.applyMigration(legacy, { confirm: 'YES-MIGRATE' })
     eq(noDir.ok, false, 'H8 没 stateDir ⇒ 拒绝（不猜路径）')
   }

@@ -31,7 +31,7 @@ import { stateDirs } from './config.js'
  * 换名属于**安装期动作**（改 profile 依赖名 → 重装 → 重启），不在改代码时顺手做。
  */
 export const PLUGIN = 'dsh-domain-bridge'
-export const VERSION = '1.0.0'
+export const VERSION = '1.1.0'
 /**
  * v0.3.6 审计 traceId（项目规则 vibe-audit-logger-lite）：本次三处行为日志共用它，
  * 完整故事线落在 projectlog/2026-10-12-域桥v0.3.6-F1F2F4交接防混乱.md。

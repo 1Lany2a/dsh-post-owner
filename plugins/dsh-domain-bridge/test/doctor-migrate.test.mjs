@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 
 let pass = 0
 let fail = 0
@@ -118,7 +119,7 @@ try {
   {
     const root = mk()
     const dir = seed(root)
-    const check = D.selfCheck(dir)
+    const check = D.selfCheck(dir, { ownerEvidence: () => ({ live: true }) })
     // 2026-11-06（F8）：自检从七项扩到八项——新增 systemGovernance（体系治理体检）。
     // 放宽这一条的理由：旧七项对「体系已死」全绿，正是 F8 一直没被发现的原因。
     // 放宽后仍然守住的是「顺序固定、不许随增删」那条（A2 照旧逐项比对 SELF_CHECK_ITEMS）。
@@ -225,6 +226,21 @@ try {
     ok(fs.existsSync(path.join(done.target, 'ledger', '2026-11-02.jsonl')), 'G3 备份了事件流')
     ok(fs.existsSync(path.join(done.target, 'security.jsonl')), 'G4 备份了安全日志')
     eq(fs.readFileSync(path.join(done.target, 'posts.json'), 'utf8'), fs.readFileSync(path.join(dir, 'posts.json'), 'utf8'), 'G5 备份内容逐字节一致')
+  }
+  {
+    const dir = seed(mk())
+    const database = new DatabaseSync(path.join(dir, 'communication.sqlite'))
+    try {
+      database.exec('PRAGMA journal_mode=WAL; CREATE TABLE fixture(value TEXT); INSERT INTO fixture VALUES (\'committed\');')
+      const result = D.backupState(dir)
+      ok(result.ok, `G6 运行中的 SQLite 可产生一致备份：${result.error}`)
+      if (result.ok) {
+        const snapshot = new DatabaseSync(path.join(result.target, 'communication.sqlite'), { readOnly: true })
+        try { eq(snapshot.prepare('SELECT value FROM fixture').get().value, 'committed', 'G7 备份包含已提交 WAL 内容') }
+        finally { snapshot.close() }
+        ok(!fs.existsSync(path.join(result.target, 'communication.sqlite-wal')), 'G8 无需复制独立 WAL 文件')
+      }
+    } finally { database.close() }
   }
 
   // ── H. 迁移 dry-run：11 条 → 11 条计划、确定性、零写盘
