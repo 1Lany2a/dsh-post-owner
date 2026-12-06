@@ -266,7 +266,9 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
     ok(/实时 \/state/.test(topo), '没有快照时状态栏如实显示"实时 /state"')
     ok(!/window\.__errors\.push\('space\.data\.js 未就绪/.test(topo),
       '快照 404 不写进错误通道（那是预期的资源响应，不是脚本异常）')
-    ok(/sessionId: sid \}/.test(topo), '拓扑回传选中时带上 sessionId（左栏才能对上自己的槽）')
+    ok(/sessionId: sid, postId \}/.test(topo), '拓扑回传所选会话及真实岗位，支持空岗同步选中')
+    ok(topo.indexOf("body.appendChild(graphRelationships(n, liveRow?.postId))") < topo.indexOf("const lc = dCard('岗位（账本）'") &&
+      !topo.includes("dCard('说明')"), '拓扑详情头卡后直接显示关系，不再显示说明卡')
     ok(/boxAt:|clusters: \(\) => CLUSTERS\.map/.test(net), '② 暴露只读的组框自检入口（验收用）')
   }
 
@@ -541,7 +543,8 @@ const readPage = (name) => fs.readFileSync(path.join(spaceDir, name), 'utf8')
   ok(/if \(fromSelf\) return;/.test(hub), '收起 bug：自己发起的回传不再改展开状态')
   /* 右栏点名联动的能力必须还在 */
   {
-    const msg = hub.slice(hub.indexOf("if (d.type !== 'space-select') return;"), hub.indexOf("if (d.type !== 'space-select') return;") + 900)
+    const messageHandler = hub.indexOf("if (d.type !== 'space-select'")
+    const msg = hub.slice(messageHandler, hub.indexOf("function toastMsg", messageHandler))
     ok(/card\.classList\.add\('open'\)/.test(msg), '收起 bug：右栏点名的自动展开仍保留（没把功能删掉）')
   }
   /* 展开/收起本身仍由 .hd 点击驱动 */

@@ -388,6 +388,7 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
   /* 与 topology.html 同一份基址规则：http(s) 来源一律用它（origin 读作 'null' 时退回 URL 目录），
      否则本机打开时导航与资源会指向不存在的 dsh-app://app。 */
   try {
+    if (location.protocol === 'file:') { window.__ORIGIN = ''; return; }
     var o = location.origin;
     if (o && o !== 'null' && o !== undefined) { window.__ORIGIN = o; return; }
     if (/^https?:$/i.test(location.protocol) && location.href) {
@@ -395,13 +396,13 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
       if (!window.__ORIGIN) window.__ORIGIN = location.protocol + '//' + location.host;
       return;
     }
-    window.__ORIGIN = location.protocol === 'file:' ? '' : 'dsh-app://app';
+    window.__ORIGIN = 'dsh-app://app';
   } catch (e) { window.__ORIGIN = 'dsh-app://app'; }
 })();
 (function () {
   var l = document.createElement('link');
   l.rel = 'stylesheet';
-  l.href = (window.__ORIGIN || '') + '/api/dsh-domain-bridge/hub/view/v9-tokens.css';
+  l.href = window.__ORIGIN ? window.__ORIGIN + '/api/dsh-domain-bridge/hub/view/v9-tokens.css' : 'v9-tokens.css';
   document.head.appendChild(l);
 })();
 </script>
@@ -515,17 +516,17 @@ html[data-theme="light"] .panel.left .pbody > .search{box-shadow:inset 0 1px 2px
 </div>
 
 <script>
-/* 数据脚本必须在主脚本之前同步执行（主脚本开头的 S/A/B 是常量）：
-   blob 文档里没有 base，所以用 document.write 同步插入，src 用 origin 拼绝对地址。 */
-(function () {
-  var o = window.__ORIGIN;
-  if (o === undefined) o = '';
-  document.write('<script src="' + o + '/api/dsh-domain-bridge/hub/view/space.data.js"><\/script>');
-})();
-</script>
-<script>
-(() => {
+(async () => {
 'use strict';
+const ORIGIN = window.__ORIGIN || '';
+const abs = (p) => (ORIGIN ? ORIGIN + '/api/dsh-domain-bridge/hub/view/' : '') + p;
+await new Promise((resolve) => {
+  const script = document.createElement('script');
+  script.onload = resolve;
+  script.onerror = resolve;
+  script.src = abs('space.data.js');
+  document.head.appendChild(script);
+});
 const S = window.SPACE || null;
 const A = S ? (S.views ? S.views.topology : S.viewA) : null;
 const V = S ? (S.views ? S.views.network : S.viewB) : null;
@@ -2878,10 +2879,6 @@ function loop(ts) {
      ⚠ 这是本页唯一的「循环终止」逻辑：改回无条件 requestAnimationFrame(loop)，GUI 会立刻回到空转。 */
 }
 
-/* blob: 文档没有 base 路径 → 资源与跳转一律用 origin 拼绝对地址（file: 下退回相对） */
-const ORIGIN = window.__ORIGIN || '';
-const abs = (p) => (ORIGIN ? ORIGIN + '/api/dsh-domain-bridge/hub/view/' : '') + p;
-// The blocking data script has already loaded or failed by this point.
 boot();
 
 })();

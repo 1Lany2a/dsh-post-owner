@@ -34,6 +34,15 @@ const binding = { actorId, threadId, postId: system.postId, dshPostIds: [worker.
 fs.writeFileSync(relayBindingPath(stateDir), JSON.stringify(binding))
 check(readRelayBinding(stateDir), binding)
 
+const otherProject = openPost(stateDir, { actorSessionId: actorId, project: 'other', name: 'main' })
+check(otherProject.ok, true)
+check(claimPost(stateDir, { postId: otherProject.postId, actorSessionId: 'session-foreign' }).ok, true)
+const permissiveLegacyBinding = { ...binding, dshPostIds: [...binding.dshPostIds, otherProject.postId] }
+check(queueRelayMessage(stateDir, permissiveLegacyBinding, 'codex', {
+  targetPostId: otherProject.postId, senderId: actorId, message: 'Cross-project relay attempt', operationId: 'cross-project-relay',
+}).reason, 'cross-project-denied')
+check(loadInbox(stateDir, otherProject.postId).total, 0)
+
 const queued = queueRelayMessage(stateDir, binding, 'codex', { targetPostId: worker.postId, senderId: actorId, message: 'Task A', operationId: 'task-a' })
 check(queued.status, 'pending')
 check(queueRelayMessage(stateDir, binding, 'codex', { targetPostId: worker.postId, senderId: actorId, message: 'Task A', operationId: 'task-a' }).messageId, queued.messageId)

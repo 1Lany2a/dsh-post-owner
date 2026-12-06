@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   createCommunicationServer,
@@ -30,6 +31,7 @@ import {
 } from '../lib/communication/index.js'
 import { createDshCommunicationAdapter } from '../lib/adapters/dsh/communication/adapter.js'
 import { buildCommunicationTools } from '../lib/adapters/dsh/communication/tools.js'
+import { startManagedCommunication, usesManagedCommunication } from '../lib/adapters/dsh/communication/managed.js'
 import { createHttpTransport } from '../lib/adapters/dsh/communication/transport.js'
 import { createDshCommunicationHost, registerQuestionDelegation } from '../lib/adapters/dsh/communication/wiring.js'
 import { DESKTOP_COMMUNICATION_PATH, DESKTOP_MESSAGES_PATH, registerCommunicationUserRoutes } from '../lib/adapters/dsh/communication/user-routes.js'
@@ -351,8 +353,20 @@ async function exerciseDesktopUserRoutes(messageId, revision, event) {
     assert.equal((await (await gatewayUser(`${hooks}/${hook.hookId}${eventScope}`)).json()).item.canRevoke, true)
     const foreignHook = await gatewayUser(`${hooks}/${hook.hookId}?layer=project&project=beta`)
     assert.ok([403, 404].includes(foreignHook.status))
+    const lookup = (postId) => '/post-hooks?postId=' + encodeURIComponent(postId)
+    const incoming = await (await gatewayUser(lookup('alpha:p3'))).json()
+    const outgoing = await (await gatewayUser(lookup('alpha:p2'))).json()
+    assert.deepEqual(incoming.relations.find((row) => row.hookId === hook.hookId), {
+      hookId: hook.hookId, direction: 'in', kind: 'project', from: { project: 'alpha' }, to: { postId: 'alpha:p3' },
+      eventTypes: ['task.blocked'], disclosureId: null,
+    })
+    assert.deepEqual(outgoing.relations.find((row) => row.hookId === hook.hookId)?.from, { postId: 'alpha:p2' })
+    assert.equal((await fetch(listening.url + '/api/v1' + lookup('gamma:main'), {
+      headers: { authorization: 'Bearer ' + reader },
+    })).status, 404)
     const revoke = await gatewayUser(`${hooks}/${hook.hookId}/revoke`, { operationId: 'desktop-management-revoke' })
     assert.equal((await revoke.json()).status, 'revoked')
+    assert.ok(!(await (await gatewayUser(lookup('alpha:p3'))).json()).relations.some((row) => row.hookId === hook.hookId))
     const reverse = await (await gatewayUser(`/messages/${event.sourceMessageId}/events`)).json()
     assert.ok(reverse.events.some((row) => row.eventId === event.eventId))
     for (const resource of ['disclosures', 'task-waits', 'artifacts']) {
@@ -416,12 +430,25 @@ async function verifyCrossProjectDisclosure() {
   assert.equal(forwarded.ok, true, JSON.stringify(forwarded))
   assert.equal(forwarded.notifications, 1)
   assert.deepEqual(forwarded.scope, { layer: 'project', project: 'gamma' })
+  const projectGrants = { projects: ['gamma'] }
+  const receive = service.queryPostHooks({ postId: 'gamma:review' }, projectGrants).relations
+  assert.deepEqual(receive.find((row) => row.kind === 'forwarded'), {
+    hookId: forwarded.hookId, direction: 'in', kind: 'forwarded', from: { postId: 'gamma:main' },
+    to: { postId: 'gamma:review' }, eventTypes: ['task.progressed'], disclosureId: approved.disclosureId,
+  })
+  const sender = service.queryPostHooks({ postId: 'gamma:main' }, { ...projectGrants, system: true }).relations
+  assert.ok(sender.some((row) => row.kind === 'system' && row.direction === 'in' && row.from.system === true))
+  assert.ok(sender.some((row) => row.hookId === forwarded.hookId && row.direction === 'out'))
   await K.tick()
   await K.tick()
   const all = delivered.slice(before).filter((row) => row.message.source.disclosureId === approved.disclosureId)
   assert.deepEqual(all.map((row) => [row.sessionId, row.message.source.stage]), [['session-G', 'system'], ['session-K', 'forwarded']])
   assert.match(all[1].message.content[0].text, /Approved progress/)
   assert.doesNotMatch(all[1].message.content[0].text, /private-alpha-task/)
+  const systemTrace = service.queryWorkEventNotifications({ eventId: approved.disclosureId, scope: { layer: 'system' } }, { system: true })
+  assert.equal(systemTrace.notifications[0].sourcePostId, null, 'system disclosure cannot reveal the source role')
+  const forwardTrace = service.queryWorkEventNotifications({ eventId: approved.disclosureId, scope: forwarded.scope }, projectGrants)
+  assert.equal(forwardTrace.notifications[0].sourcePostId, 'gamma:main', 'forwarding role is known only in the receiving project')
 }
 
 async function verifyTaskDependencies() {
@@ -497,6 +524,8 @@ async function run() {
   assert.equal(store.inspect().deliveries.find((row) => row.message_id === sent.messageId).state, 'delivered')
   const firstReceipt = service.queryMessageDelivery(sent, { projects: ['alpha'] })
   assert.equal(firstReceipt.actualDeliveryMethod, 'followup')
+  assert.equal(firstReceipt.received, false)
+  assert.equal(service.getMessage(sent, { projects: ['alpha'] }).message.received, false)
   assert.equal(firstReceipt.receiverSessionId, null, 'host acceptance alone does not prove receipt in the conversation')
 
   const acked = await I.ack({ exec: { agent: { id: 'session-I' } }, args: { messageId: sent.messageId } })
@@ -507,6 +536,8 @@ async function run() {
   const confirmedReceipt = service.queryMessageDelivery(sent, { actorId: 'fixture-user', manageProjects: ['alpha'] })
   assert.equal(confirmedReceipt.actualDeliveryMethod, 'followup', 'the delivery method survives the agent acknowledgment')
   assert.equal(confirmedReceipt.receiverSessionId, 'session-I')
+  assert.equal(confirmedReceipt.received, true)
+  assert.equal(service.getMessage(sent, { projects: ['alpha'] }).message.received, true)
   const reportSource = buildCommunicationTools(I).find((tool) => tool.name === 'comm_publish_work_event')
   const traced = await reportSource.execute({
     eventType: 'task.started', taskId: 'trace-http-task', summary: 'Work started from the delivered role message', sourceMessageId: sent.messageId,
@@ -852,6 +883,34 @@ async function finish() {
   console.log(`\n=== communication-http: ${results.length - failed}/${results.length} scenarios passed ===`)
   if (failed > 0) process.exit(1)
 }
+
+await scenario('Managed core uses loopback, separate credentials and host-owned lifetime', async () => {
+  const raw = { managed: true }
+  assert.equal(usesManagedCommunication(raw), true)
+  assert.equal(usesManagedCommunication({ ...raw, enabled: false }), false)
+  assert.equal(usesManagedCommunication({ ...raw, endpoint: 'http://127.0.0.1:17890' }), false)
+  const { config, env, stop } = await startManagedCommunication(raw, dir, () => {})
+  const health = config.endpoint + '/health'
+  try {
+    assert.equal(new URL(config.endpoint).hostname, '127.0.0.1')
+    assert.equal(config.autoDeliver, false)
+    assert.equal((await (await fetch(health)).json()).ledger, 'ok')
+    const headers = { authorization: 'Bearer ' + env[config.userGatewayTokenEnv] }
+    const runtime = config.endpoint + '/api/v1/runtime'
+    assert.equal((await fetch(runtime)).status, 401)
+    assert.equal((await fetch(runtime, { headers })).status, 200)
+    headers.authorization = 'Bearer ' + env[config.tokenEnv]
+    assert.equal((await fetch(runtime, { headers })).status, 401)
+  } finally {
+    stop()
+  }
+  const deadline = Date.now() + 6000
+  while (Date.now() < deadline) {
+    try { await fetch(health, { signal: AbortSignal.timeout(500) }) } catch { return }
+    await delay(40)
+  }
+  assert.fail('managed communication process kept serving after disposal')
+})
 
 await scenario('HTTP integration: messages, event disclosure and task dependency delivery', run)
 await finish()

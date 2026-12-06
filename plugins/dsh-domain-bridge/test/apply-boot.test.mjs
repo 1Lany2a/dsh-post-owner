@@ -18,16 +18,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { claimPost, ensureSystemPost } from '../lib/core/primitives.js'
 import { LOCAL_ACTOR_ID, readBook } from '../lib/core/posts.js'
 
-const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-apply-boot-'))
 process.env.DSH_DOMAIN_BRIDGE_HOME = path.join(ROOT, 'home')
 fs.mkdirSync(process.env.DSH_DOMAIN_BRIDGE_HOME, { recursive: true })
 
-const mod = await import(pathToFileURL(path.join(HERE, '..', 'lib', 'bridge.js')).href)
+const mod = await import(new URL('../lib/bridge.js', import.meta.url).href)
 
 let passed = 0
 const fails = []
@@ -64,7 +62,7 @@ const ctx = {
   agents: agentsService,
   commands: commandsService,
   webServer: webServerService,
-  get: (name) => services[name],
+  get(name) { return name === 'tools' ? this.tools : services[name] },
   // 宿主 API：同一个子作用域里注入两个服务（bridge.js 就是这么用的）。
   inject(names, callback) {
     const child = {
@@ -116,7 +114,7 @@ ok(
   '加载日志必须打印（它是 apply 的最后一句：没打印＝中间被异常截断）',
 )
 
-// ① 工具面：恰好 12 个，且就是本轮后端收敛后的那 12 个（多一个少一个都算破面）
+// ① 工具面：校验岗位、记录和受控文件工具的完整清单。
 // 2026-11-16（B1/B6 批次）：`set_duty` 加入——职责维护是 B1 D2 要求的受控写入口，
 // 它和五原语共用同一把事务锁与同一张权限表，所以登记在同一个工具面上。
 const EXPECTED = [
@@ -132,10 +130,13 @@ const EXPECTED = [
   'set_duty',
   'board',
   'send',
+  'changelog_write',
+  'postlog_write',
+  'desk_save_segment',
 ].sort()
 ok(
   JSON.stringify([...registered.keys()].sort()) === JSON.stringify(EXPECTED),
-  `工具面必须恰好是 12 个（实际 ${registered.size}：${[...registered.keys()].join(', ')}）`,
+  `工具面必须与公开工具清单一致（实际 ${registered.size}：${[...registered.keys()].join(', ')}）`,
 )
 
 // ② 命令面：十条（2026-11-09 起；此前是九条）
@@ -188,6 +189,27 @@ try {
   delete process.env.DSH_COMM_TEST_OPT_IN
 }
 ok(optedInTools.has('comm_send') && !optedInTools.has('send'), '启用通信服务时，岗位消息只能通过统一判权入口')
+
+const headlessTools = new Map()
+const headless = {
+  agents: agentsService,
+  tools: {
+    register(definition) {
+      headlessTools.set(definition.name, definition)
+      return () => headlessTools.delete(definition.name)
+    },
+  },
+  get(name) { return name === 'tools' ? this.tools : undefined },
+  inject() { /* Headless has no web or command services. */ },
+}
+const disposeHeadless = mod.default.apply(headless, { stateDir: path.join(ROOT, 'headless'), securityLog: false })
+for (const name of ['changelog_write', 'postlog_write', 'desk_save_segment']) {
+  ok(headlessTools.has(name), 'Headless tool registry includes ' + name)
+}
+disposeHeadless()
+for (const name of ['changelog_write', 'postlog_write', 'desk_save_segment']) {
+  ok(!headlessTools.has(name), 'Plugin unload unregisters ' + name)
+}
 
 console.log(`[apply-boot] 用例 ${passed + fails.length} 条，PASS ${passed} / FAIL ${fails.length}`)
 console.log(`[apply-boot] 默认工具 ${registered.size} · 启用通信工具后 ${optedInTools.size}`)

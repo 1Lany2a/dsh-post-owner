@@ -203,12 +203,12 @@ export function pruneUndefined(value) {
   }
 }
 
-export function tool(name, description, parameters, execute) {
+export function tool(name, description, properties, execute, { required } = {}) {
   return {
     name,
     description,
     // 函数调用要求 object-rooted schema；这里统一包装。
-    parameters: { type: 'object', properties: parameters },
+    parameters: { type: 'object', properties, ...(required ? { required } : {}) },
     output: {
       schema: { type: 'object', additionalProperties: true },
       render(_args, value) {

@@ -1143,7 +1143,9 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
 }
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .slot.is-sel{box-shadow:var(--shadow-slot-main),inset 0 0 0 2px var(--accent-line)}
-.slot[data-sid]:hover{border-color:var(--accent-line)}
+.slot[data-sid]:hover,.slot[data-topology-post]:is(:hover,:focus-visible){border-color:var(--accent-line)}
+.slot[data-topology-post]{cursor:pointer}
+.slot[data-topology-post]:focus-visible{outline:2px solid var(--accent-line);outline-offset:2px}
 @media (max-width:640px){
   /* 窄屏改成上下堆叠：.panes 必须回到「内容多高就多高」并让 body 滚动。
      上面把 body 改成 flex 列容器后，.panes 的 flex:1 会把它锁在视口高度，
@@ -1806,6 +1808,11 @@ function metaHtml(c, s){
 }
 
 /* 填充岗位槽：一个会话一个槽；兼任时标「兼任 · 另挂 X」 */
+function topologySlotAttrs(s) {
+  return s.postId ? ` data-topology-post="${esc(s.postId)}" data-topology-session="${esc(s.sessionId || '')}"
+    tabindex="0"` : '';
+}
+
 function slotHtml(c, s){
   const extraList = extraOf(s);
   const extra = extraList
@@ -1821,7 +1828,7 @@ function slotHtml(c, s){
      岗位行（含体系卡里的 `main` 这种「层级上的主」）保持平权，只带一个层级小标签。 */
   const sysMainCls = (c.isSystem && c.main === s) ? ' is-sys-main' : '';
   const subTag = s.subKind ? `<span class="tag-sub">${esc(s.subKind)}</span>` : '';
-  return `<div class="slot ${s.main ? 'is-main' : ''}${sysMainCls}${handoffCls}"${handoffTitle} data-sid="${esc(s.sid)}" data-domain="${esc(s.domain || '')}" data-state="${esc(s.state)}">
+  return `<div class="slot ${s.main ? 'is-main' : ''}${sysMainCls}${handoffCls}"${handoffTitle} data-sid="${esc(s.sid)}" data-domain="${esc(s.domain || '')}" data-state="${esc(s.state)}"${topologySlotAttrs(s)}>
       <div class="slot-top">
         ${s.main ? '<i class="caret" aria-hidden="true"></i>' : ''}
         <i class="dot ${s.state}"></i>
@@ -1837,7 +1844,7 @@ function vacantSlotHtml(s){
   const canTarget = s.postId && Number.isSafeInteger(s.revision);
   const target = canTarget ? `data-post="${esc(s.postId)}" data-revision="${esc(s.revision)}" data-label="${esc(s.domain)}"` : '';
   const subTag = s.subKind ? `<span class="tag-sub">${esc(s.subKind)}</span>` : '';
-  return `<div class="slot is-vacant" data-domain="${esc(s.domain || '')}" data-state="vacant">
+  return `<div class="slot is-vacant" data-domain="${esc(s.domain || '')}" data-state="vacant"${topologySlotAttrs(s)}>
       <div class="slot-top">
         ${s.main ? '<i class="caret" aria-hidden="true"></i>' : ''}
         <i class="dot" style="background:transparent;border:1px dashed var(--dash)" aria-hidden="true"></i>
@@ -2457,7 +2464,7 @@ $('#cards').addEventListener('click', async (e) => {
 $('#cards').addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
   const t = e.target;
-  if (t.classList.contains('hd')){ e.preventDefault(); t.click(); }
+  if (t.classList.contains('hd') || t.matches('[data-topology-post]')){ e.preventDefault(); t.click(); }
   else if (t.classList.contains('rec')){ e.preventDefault(); t.click(); }
   else if (t.closest?.('[data-hub-detail]')){ e.preventDefault(); t.closest('[data-hub-detail]').click(); }
 });
@@ -2575,7 +2582,12 @@ function setTheme(t){
       try {
         communication = window.dshCommunicationView?.mount(ORIGIN);
         if (!communication) showCommunicationError();
-        else if (STATE) communication.setWorkspace(STATE);
+        else if (STATE) {
+          communication.setWorkspace(STATE);
+          if (framePostRequest) syncTopology('select-post', framePostRequest);
+          if (hoveredPost?.isConnected) syncTopology('hover-post', postRef(hoveredPost));
+          void refreshDetailHooks();
+        }
       } catch { showCommunicationError(); }
     }, { once: true });
     script.addEventListener('error', showCommunicationError, { once: true });
@@ -3398,6 +3410,7 @@ function setTheme(t){
       paintWriteMode();
       DATA = mapState(j);
       communication?.setWorkspace(j);
+      void refreshDetailHooks();
       /* 数据没变就不重建左栏 DOM（2026-11-04 第六修：用户反馈「GUI 很重」）。
          实测左栏 727 个节点 / 38KB innerHTML，全量重建一次约 6.8ms（其中 0.9ms 是解析、
          其余是同步布局）；以前每 5 秒无条件重建一次 —— 数据常年不变时这是纯浪费，
@@ -3434,6 +3447,7 @@ function setTheme(t){
   const detailStatus = document.getElementById('post-details-status');
   const detailSections = document.getElementById('post-details-sections');
   let detailRequest = null;
+  let detailHooksRequest = null;
   /* 详情弹窗的本地状态：读到的四段（各带读版本）、哪一段正在编辑、草稿与操作号。
      操作号在**打开编辑器的一刻**定下来：保存失败后重试沿用同一个号（写入点据此只落盘一次）。 */
   let detailOpen = null;      // {postId, revision, sections, info}
@@ -3446,6 +3460,8 @@ function setTheme(t){
   function clearPostDetails() {
     detailRequest?.abort();
     detailRequest = null;
+    detailHooksRequest?.abort();
+    detailHooksRequest = null;
     detailOpen = null;
     detailEditing = null;
     hideTip();
@@ -3504,6 +3520,7 @@ function setTheme(t){
     detailStatus.textContent = '';
     detailOpen = { postId: result.postId, revision: result.revision, sections: result.sections, info: result.info || null };
     renderDetailSections();
+    void refreshDetailHooks();
   }
 
   /* ── 详情里的「更多信息」（岗位台收敛进来的那部分）─────────────────
@@ -3554,6 +3571,33 @@ function setTheme(t){
     p.textContent = text;
     card.append(p);
   }
+  function paintDetailHooks() {
+    const card = detailInfo?.querySelector('[data-post-hooks]');
+    const api = window.dshCommunicationView;
+    if (!card || !detailOpen) return;
+    const rows = api?.postHookRows(detailOpen.hooks || [],
+      (id) => STATE?.posts?.find((row) => row.postId === id)?.name || id) || [];
+    card.querySelectorAll('dl, .pd-note').forEach((node) => node.remove());
+    if (rows.length) infoRows(card, rows);
+    else infoNote(card, !api ? '当前挂钩暂不可用。' : detailOpen.hooks === undefined ? '正在读取当前挂钩…' :
+      detailOpen.hooks === null ? '当前挂钩暂不可用。' : '暂无当前事件挂钩。');
+  }
+
+  async function refreshDetailHooks() {
+    const api = window.dshCommunicationView;
+    const view = detailOpen;
+    if (!api || !view || !detailDialog.open) return;
+    detailHooksRequest?.abort();
+    const request = new AbortController();
+    detailHooksRequest = request;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(6000)]);
+    const result = await api.readPostHooks(ORIGIN, view.postId, signal).catch(() => null);
+    if (detailHooksRequest !== request || detailOpen?.postId !== view.postId || !detailDialog.open) return;
+    detailOpen.hooks = result;
+    paintDetailHooks();
+  }
+
+  document.addEventListener('dsh-post-hooks-changed', refreshDetailHooks);
   function renderDetailInfo() {
     if (!detailInfo) return;
     detailInfo.replaceChildren();
@@ -3572,6 +3616,10 @@ function setTheme(t){
       ['进行中的交接', info.pendingHandoff ? `→ ${shortSession(info.pendingHandoff.to)}（到 ${info.pendingHandoff.expiresAt || '未记'}）` : null],
     ]);
     detailInfo.append(base);
+    const hooks = infoCard('事件挂钩');
+    hooks.dataset.postHooks = '';
+    detailInfo.append(hooks);
+    paintDetailHooks();
 
     /* 2. 材料：三处来源 + 工作文件状态（缺文件要说明原因，而不是只说"暂无"） */
     const files = info.files || {};
@@ -3872,6 +3920,8 @@ function setTheme(t){
     if (detail) {
       event.preventDefault();
       event.stopPropagation();
+      const slot = detail.closest('[data-topology-post]');
+      if (slot) selectPostSlot(slot);
       void showPostDetails(detail);
       return;
     }
@@ -3919,6 +3969,30 @@ function setTheme(t){
   /* 右栏回传的会话完整 id（拓扑节点带 props.sessionId）：左栏只知道 13 位短号，
      靠它把"拓扑选中的是哪个会话"对回左栏的槽。 */
   let selSid = '';
+  let selPostId = '';
+  let hoveredPost = null;
+  let framePostRequest = null;
+
+  function syncTopology(channel, value) {
+    window.dshCommunicationView?.postTopology(ORIGIN, channel, value);
+  }
+
+  function postRef(slot) {
+    return { postId: slot.dataset.topologyPost, sessionId: slot.dataset.topologySession || null };
+  }
+
+  function selectPostSlot(slot) {
+    if (currentView() !== 'topology') return;
+    clearInterval(pendingTimer);
+    pendingSel = null;
+    framePostRequest = postRef(slot);
+    selPostId = framePostRequest.postId;
+    selSid = framePostRequest.sessionId || '';
+    selNodeId = null;
+    markSelected();
+    selfSelecting = true;
+    syncTopology('select-post', framePostRequest);
+  }
   /* 这一次的选中是不是"左栏自己发起的"：是的话，右栏回传的 space-select 只做高亮，
      不许动卡片的展开状态（否则左栏刚收起、回传立刻又展开 ⇒ 用户觉得"收不起来"）。 */
   let selfSelecting = false;
@@ -3967,6 +4041,9 @@ function setTheme(t){
     if (currentView() !== 'topology') { toastMsg('当前右栏是文件三维图（按机制/文件组织）；切到体系拓扑图才能按会话定位'); return; }
     /* 左栏高亮：按会话短号找自己的槽（拓扑那边的节点 id 现在由 /state 现场决定，
        不再有"短号→快照节点"的静态表，所以这边只标自己的槽，不预判对端 id）。 */
+    framePostRequest = null;
+    selPostId = '';
+    selSid = '';
     selNodeId = sidMap.get(sid) || null;
     markSelected();
     /* 2026-11-25 修「主岗卡点开后再点收不起来」：
@@ -3996,6 +4073,10 @@ function setTheme(t){
       if (!f) return;
       f.addEventListener('load', () => {
         f.dataset.loaded = '1';
+        if (v === 'topology') {
+          if (framePostRequest) syncTopology('select-post', framePostRequest);
+          if (hoveredPost?.isConnected) syncTopology('hover-post', postRef(hoveredPost));
+        }
         setTimeout(flushPendingSel, 80);
       });
     });
@@ -4012,7 +4093,8 @@ function setTheme(t){
     document.querySelectorAll('.slot').forEach((el) => {
       const sid = el.dataset.sid || '';
       const mapped = sid ? String(sidMap.get(sid) || '') : '';
-      const hit = Boolean(want) && (mapped === want || sid === want)
+      const hit = Boolean(selPostId && el.dataset.topologyPost === selPostId)
+        || (Boolean(want) && (mapped === want || sid === want))
         || (Boolean(sidWant) && Boolean(sid) && (sidWant === sid || sidWant.startsWith(sid)));
       el.classList.toggle('is-sel', hit);
     });
@@ -4025,11 +4107,13 @@ function setTheme(t){
      子页以前会发 `space-goto`（"在网络视图查看"）让外层切视图并带 focus；
      两图独立之后这条通道一并下线——外层不再接受任何子页发起的视图切换，
      视图切换只听用户点分段按钮（主题切换仍照旧原地换色，不受影响）。 */
-    if (d.type !== 'space-select') return;
+    if (d.type !== 'space-select' || ev.source !== frames[viewNow || currentView()]?.contentWindow) return;
     /* 左栏自己发起的选中：右栏回传只当"确认"，不改展开状态（见 selectBySid 的说明）。 */
     const fromSelf = selfSelecting;
     selfSelecting = false;
     selNodeId = d.id || null;
+    selPostId = d.postId || '';
+    if (!fromSelf) framePostRequest = null;
     /* 右栏把"这个节点代表哪个会话"一并报回来（老版本拓扑没有这个字段 ⇒ 空串）。 */
     selSid = d.sessionId ? String(d.sessionId) : '';
     markSelected();
@@ -4057,8 +4141,36 @@ function setTheme(t){
 
   const cardsEl = document.getElementById('cards');
   if (cardsEl) {
+    function clearPostHover() {
+      if (!hoveredPost) return;
+      hoveredPost = null;
+      syncTopology('hover-post', null);
+    }
+    function showPostHover(event) {
+      const slot = event.target.closest('[data-topology-post]');
+      if (!slot || slot === hoveredPost || event.pointerType === 'touch' || currentView() !== 'topology' ||
+          (event.type === 'focusin' && !event.target.matches(':focus-visible'))) return;
+      hoveredPost = slot;
+      syncTopology('hover-post', postRef(slot));
+    }
+    function leavePostHover(event) {
+      if (!hoveredPost?.contains(event.relatedTarget)) clearPostHover();
+    }
+    cardsEl.addEventListener('pointerover', showPostHover);
+    cardsEl.addEventListener('pointerout', leavePostHover);
+    cardsEl.addEventListener('focusin', showPostHover);
+    cardsEl.addEventListener('focusout', leavePostHover);
+    new MutationObserver(() => { if (hoveredPost && !hoveredPost.isConnected) clearPostHover(); })
+      .observe(cardsEl, { childList: true, subtree: true });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clearPostHover(); });
     cardsEl.addEventListener('click', (e) => {
-      if (e.target.closest('[data-act], .cp, .rec, .det-btn, .join, .slot-empty')) return;
+      if (e.target.closest('button, a, [data-act], .cp, .rec, .det-btn, .join, .slot-empty')) return;
+      const real = e.target.closest('[data-topology-post]');
+      if (real && currentView() === 'topology') {
+        clearPostHover();
+        selectPostSlot(real);
+        return;
+      }
       const slot = e.target.closest('.slot[data-sid]');
       if (slot) selectBySid(slot.dataset.sid);
     });
@@ -4089,7 +4201,8 @@ function setTheme(t){
   window.addEventListener('keydown', (e) => {
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.key === 't' || e.key === 'T') { const b = document.getElementById('btnTheme'); if (b) b.click(); }
-    if (e.key === 'Escape') { selNodeId = null; markSelected(); const w = frameWin(); if (w) try { w.__space.select(null); } catch (err) {} }
+    if (e.key === 'Escape') { selNodeId = null; selPostId = ''; selSid = ''; framePostRequest = null;
+      markSelected(); const w = frameWin(); if (w) try { w.__space.select(null); } catch (err) {} }
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load().finally(schedulePoll); else schedulePoll(); });
 

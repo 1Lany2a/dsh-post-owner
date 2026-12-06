@@ -1,6 +1,6 @@
 # dsh-post-owner
 
-**1.1.0 · DSH 岗位治理与通信**
+**1.1.1 · DSH 岗位治理与通信**
 
 本插件提供岗位治理、桌面工作台和独立通信服务。宿主命令、工具与本机 CLI 共用岗位账本。消息、事件、投递回执及审批记录由通信内核保存。 [桌面部署手册](lib/communication/DESKTOP-DEPLOY.md)
 
@@ -51,7 +51,7 @@
 
 ```bash
 # ① 发布包（验收/生产用这一条）
-dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.1.0.tgz
+dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.1.1.tgz
 
 # ② 仓库目录（只给开发调试：会链接整个目录，含 test/ 与 scripts/）
 dsh plugin --profile <profile> add link:<package-dir>
@@ -64,9 +64,9 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完**
 curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 ```
 
-安装包由 `package.json` 的 `files` 决定，包含宿主接线、独立通信服务、岗位台、协作工作台及通信面板的静态资源。启动通信服务可使用 `node bin/comm-service.mjs --help` 查看参数。通信接口和权限见 [通信契约](lib/communication/INTERFACE.md)。
+安装包由 `package.json` 的 `files` 决定，包含宿主接线、独立通信服务、岗位台、协作工作台及通信面板的静态资源。在 DSH 宿主补丁为 `domain-bridge` 配置 `communication.managed: true` 后重启，即可由桌面启动本机通信。独立部署可使用 `node bin/comm-service.mjs --help` 查看参数。通信接口和权限见 [通信契约](lib/communication/INTERFACE.md)。
 
-安装后通过 `/api/dsh-domain-bridge/hub` 打开工作台。文件三维图的 `space.data.js` 和 `space.json` 需要生成后随实例部署。使用 `spaceDir` 覆盖包内目录时，需在该目录同时部署页面、样式和脚本。[空间资产清单](space/README.md)
+安装后通过 `/api/dsh-domain-bridge/hub` 打开工作台。正式安装包已经包含文件三维图页面和生成数据。使用 `spaceDir` 覆盖包内目录时，需在该目录同时部署页面、样式和脚本。[空间资产清单](space/README.md)
 
 全新安装**不需要任何外部台账**：`indexFile` / `domainsFile` 留空即可，两个文件不存在时按「0 个岗位」降级运行，不报错（见「状态目录与配置」）。
 

@@ -111,10 +111,11 @@ export function buildCommunicationTools(adapter) {
       'comm_list_requests',
       '**项目主岗查看待处理的原生提问**。只返回本项目、仍待回答的请求与问题内容；回答用 comm_answer_request。',
       {
-        project: { type: 'string', required: true, description: '项目名；服务要求显式项目，不接受缺省' },
-        limit: { type: 'number', min: 1, max: 50, description: '条数上限（1–50，默认 20）' },
+        project: { type: 'string', description: '项目名；服务要求显式项目，不接受缺省' },
+        limit: { type: 'number', minimum: 1, maximum: 50, description: '条数上限（1–50，默认 20）' },
       },
       async (args, exec) => adapter.listRequests({ exec, args }),
+      { required: ['project'] },
     ),
     tool(
       'comm_answer_request',
@@ -131,22 +132,24 @@ export function buildCommunicationTools(adapter) {
       'comm_list_approvals',
       '查看本项目待处理的沙箱和向用户提问审批。只允许当前项目主岗查询。',
       {
-        project: { type: 'string', required: true },
-        limit: { type: 'number', min: 1, max: 50 },
+        project: { type: 'string' },
+        limit: { type: 'number', minimum: 1, maximum: 50 },
         after: { type: 'string', description: '上一页的 nextCursor' },
       },
       async (args, exec) => adapter.listApprovals({ exec, args }),
+      { required: ['project'] },
     ),
     tool(
       'comm_decide_approval',
       '处理本项目原生审批。沙箱可单次允许或拒绝。向用户提问可批准送到原会话、拒绝或由主岗直接回答。缺少依据时请拒绝。',
       {
-        requestId: { type: 'string', required: true },
-        decision: { type: 'string', required: true, enum: ['allow-once', 'allow-user', 'reject', 'answer'] },
+        requestId: { type: 'string' },
+        decision: { type: 'string', enum: ['allow-once', 'allow-user', 'reject', 'answer'] },
         answer: { type: 'object', description: '仅 answer 需要 {answers:[{id,selected:[string],custom?}]}，覆盖原问题' },
         operationId: { type: 'string', description: '重试沿用同一个操作号' },
       },
       async (args, exec) => adapter.decideApproval({ exec, args }),
+      { required: ['requestId', 'decision'] },
     ),
     tool(
       'comm_publish_work_event',

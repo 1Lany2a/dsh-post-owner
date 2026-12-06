@@ -999,6 +999,29 @@ await scenario('W2 启用后注册工具、岗位提示和宿主提问监听', a
   assert.equal(listeners.size, 0)
 })
 
+await scenario('W3 JSON Schema tool requirements are declared at the object level', async () => {
+  const adapter = makeAdapter({ transport: makeTransport({}), host: makeHost() })
+  const definitions = buildCommunicationTools(adapter)
+  function check(schema) {
+    assert.equal(Object.hasOwn(schema, 'min'), false)
+    assert.equal(Object.hasOwn(schema, 'max'), false)
+    if (schema.required !== undefined) {
+      assert.ok(Array.isArray(schema.required) && schema.required.every((key) => Object.hasOwn(schema.properties, key)))
+    }
+    for (const property of Object.values(schema.properties || {})) check(property)
+    if (schema.items) check(schema.items)
+  }
+  for (const tool of definitions) check(tool.parameters)
+  const byName = new Map(definitions.map((tool) => [tool.name, tool.parameters]))
+  assert.deepEqual(byName.get('comm_list_requests').required, ['project'])
+  assert.deepEqual(byName.get('comm_list_approvals').required, ['project'])
+  assert.deepEqual(byName.get('comm_decide_approval').required, ['requestId', 'decision'])
+  for (const name of ['comm_list_requests', 'comm_list_approvals']) {
+    const limits = byName.get(name).properties.limit
+    assert.deepEqual([limits.minimum, limits.maximum], [1, 50])
+  }
+})
+
 await scenario('W3 工具 schema 没有可自报的身份字段', async () => {
   const adapter = makeAdapter({ transport: makeTransport({}), host: makeHost() })
   const defs = buildCommunicationTools(adapter)
