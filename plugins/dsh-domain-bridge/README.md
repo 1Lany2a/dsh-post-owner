@@ -1,6 +1,6 @@
 # dsh-post-owner
 
-**1.1.0 · DSH 岗位治理与通信**
+**1.1.1 · DSH 岗位治理与通信**
 
 本插件提供岗位治理、桌面工作台和独立通信服务。宿主命令、工具与本机 CLI 共用岗位账本。消息、事件、投递回执及审批记录由通信内核保存。 [桌面部署手册](lib/communication/DESKTOP-DEPLOY.md)
 
@@ -51,7 +51,7 @@
 
 ```bash
 # ① 发布包（验收/生产用这一条）
-dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.1.0.tgz
+dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.1.1.tgz
 
 # ② 仓库目录（只给开发调试：会链接整个目录，含 test/ 与 scripts/）
 dsh plugin --profile <profile> add link:<package-dir>
@@ -64,9 +64,9 @@ dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完**
 curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 ```
 
-安装包由 `package.json` 的 `files` 决定，包含宿主接线、独立通信服务、岗位台、协作工作台及通信面板的静态资源。启动通信服务可使用 `node bin/comm-service.mjs --help` 查看参数。通信接口和权限见 [通信契约](lib/communication/INTERFACE.md)。
+安装包由 `package.json` 的 `files` 决定，包含宿主接线、独立通信服务、岗位台、协作工作台及通信面板的静态资源。在 DSH 宿主补丁为 `domain-bridge` 配置 `communication.managed: true` 后重启，即可由桌面启动本机通信。独立部署可使用 `node bin/comm-service.mjs --help` 查看参数。通信接口和权限见 [通信契约](lib/communication/INTERFACE.md)。
 
-安装后通过 `/api/dsh-domain-bridge/hub` 打开工作台。文件三维图的 `space.data.js` 和 `space.json` 需要生成后随实例部署。使用 `spaceDir` 覆盖包内目录时，需在该目录同时部署页面、样式和脚本。[空间资产清单](space/README.md)
+安装后通过 `/api/dsh-domain-bridge/hub` 打开工作台。正式安装包已经包含文件三维图页面和生成数据。使用 `spaceDir` 覆盖包内目录时，需在该目录同时部署页面、样式和脚本。[空间资产清单](space/README.md)
 
 全新安装**不需要任何外部台账**：`indexFile` / `domainsFile` 留空即可，两个文件不存在时按「0 个岗位」降级运行，不报错（见「状态目录与配置」）。
 
@@ -151,7 +151,7 @@ curl -s http://127.0.0.1:<port>/api/dsh-domain-bridge/health
 | `post` / `claim` / `handoff` / `release` / `terminate` | 治理 | 五条原语，见上表 |
 | `set_duty` | 治理 | 维护岗位职责（账本 `post.note`）：管理权限（体系主 / 同项目项目主 / 本机维护）+ **必须带 `expectedRevision`**；有活动交接窗口时拒绝；现任本人不行（只能提建议）。正文相同 ⇒ `changed:false`，不写盘 |
 | `board` | 治理（只读） | 返回岗位表（三态）、计数与最近事件摘要；`refresh:true` 先按**账本 + 活动日志**重建 `board.json` 再读。**任何会话都能看**（含无岗 / 已退役）。给 `postId` ＝ 读**那个岗位的正文**（职责 / 项目共同目标 / 本岗长期目标与短期任务 + 来源与缺项）；只对现任与有权管理它的主体开放，与 `/context` 共用 `lib/core/post-context.js` 一条读取路径 |
-| `send` | 通讯 | 把消息投给一个岗位或会话。身份只认宿主，**没有 `force`**；目标离线时如实报不可达 |
+| `comm_send` | 通讯 | 内核已启用时注册。按当前任职和拓扑判权，持久化消息并返回正式消息 ID |
 
 旧的域时代工具面（`list_domain_sessions` / `release_domain` / `post_domain` / `list_domain_owners` 等）在 1.0 下线；`withdraw_domain_message` 与 `list_domain_queue` 是随「暂停」一起消失的能力，**没有 1.0 替代**。
 

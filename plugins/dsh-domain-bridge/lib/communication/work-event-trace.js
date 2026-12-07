@@ -93,11 +93,12 @@ export function createWorkEventTrace({ one, all, receiptEvidenceKinds }) {
     if (!event && !forwarded) fail('event-not-found', 404, '在授权的工作事件流中找不到此事件')
     const cursor = before && one(`SELECT created, id FROM deliveries WHERE ${eventDeliveryFilter} AND id=?`, ...keys, before)
     if (before && !cursor) fail('invalid-trace-cursor', 400, '通知游标不属于该事件和范围')
-    const rows = all(`SELECT id, target_post, state, policy, attempts, created, updated, evidence, data
+    const rows = all(`SELECT id, sender_post, target_post, state, policy, attempts, created, updated, evidence, data
       FROM deliveries WHERE ${eventDeliveryFilter} AND (? IS NULL OR (created,id)<(?,?))
       ORDER BY created DESC, id DESC LIMIT ?`, ...keys, cursor?.created ?? null, cursor?.created ?? null, before, limit + 1)
     const notifications = rows.slice(0, limit).map((row) => {
-      const info = JSON.parse(row.data).notification
+
+      const { notification: info, forwardingPostId } = JSON.parse(row.data)
       let kind = null
       if (row.evidence) {
         try { kind = JSON.parse(row.evidence)?.last?.value?.kind ?? null } catch { /* Old rows may lack structured evidence. */ }
@@ -107,6 +108,7 @@ export function createWorkEventTrace({ one, all, receiptEvidenceKinds }) {
         hookId: info.hookId ?? null, waitId: info.dependency?.waitId ?? null,
         stage: info.stage ?? (info.oversight ? 'project-main' : 'project'), content: info.content,
         state: row.state, policy: row.policy, attempts: row.attempts,
+        sourcePostId: scope.layer === 'project' ? (info.stage === 'forwarded' ? forwardingPostId ?? null : row.sender_post ?? null) : null,
         createdAt: recordedAt(row.created), updatedAt: recordedAt(row.updated), evidenceKind: receiptEvidenceKinds.has(kind) ? kind : null,
       }
     })

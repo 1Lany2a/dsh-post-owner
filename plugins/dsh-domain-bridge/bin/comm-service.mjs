@@ -104,6 +104,9 @@ if (parsed.values.help) {
   process.exit(0)
 }
 
+const managedChild = env('DSH_COMM_MANAGED_CHILD') === '1'
+if (managedChild && !process.connected) process.exit(2)
+
 const stateDir = parsed.values['state-dir'] || env('DSH_COMM_STATE_DIR')
 if (!stateDir) {
   console.error('缺少 --state-dir（或 DSH_COMM_STATE_DIR）：需要知道岗位账本 state/posts.json 所在目录')
@@ -223,9 +226,19 @@ const server = createCommunicationServer({
 })
 
 let housekeeping = null
+let stopping = false
+process.on('SIGINT', () => void shutdown('SIGINT'))
+process.on('SIGTERM', () => void shutdown('SIGTERM'))
+if (managedChild) process.once('disconnect', () => void shutdown('parent disconnected'))
 
 try {
   const listening = await server.listen()
+  if (managedChild) {
+    if (!process.connected) await shutdown('parent disconnected')
+    process.send({ type: 'managed-communication-ready', endpoint: listening.url }, (error) => {
+      if (error) void shutdown('parent disconnected')
+    })
+  }
   console.log(JSON.stringify({
     ok: true,
     service: 'communication-core',
@@ -255,7 +268,6 @@ try {
   process.exit(1)
 }
 
-let stopping = false
 async function shutdown(signal) {
   if (stopping) return
   stopping = true
@@ -273,6 +285,3 @@ async function shutdown(signal) {
   console.log(`[comm] 已停止（${signal}）`)
   process.exit(0)
 }
-
-process.on('SIGINT', () => void shutdown('SIGINT'))
-process.on('SIGTERM', () => void shutdown('SIGTERM'))

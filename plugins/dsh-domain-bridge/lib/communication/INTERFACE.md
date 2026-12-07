@@ -437,11 +437,15 @@ node bin/comm-service.mjs --state-dir "<岗位账本目录>"
 | `POST /api/v1/events/{eventId}/archive?layer=…` | JSON `{ operationId, confirmed: true }`。需要该范围的管理权限，通过二次确认后从工作台列表和计数移除该工作事件或体系披露。保留原始记录、正在投递或已投递的通知、关联消息及授权追溯。 |
 | `GET /api/v1/events/{eventId}/relations?layer=…` | 工作事件实际存在的关联，包括来源消息与任务。 |
 | `GET /api/v1/events/{eventId}/notifications?layer=…` | 工作事件已产生的通知记录，支持 `limit` 和 `before`。 |
+| `GET /api/v1/post-hooks?postId=…` | 当前岗位可见的生效挂钩关系。按岗位所属范围授权，无权或岗位不存在时返回 404。 |
 | `GET /api/v1/runtime` | 工作区所有者可查独立内核的 PID、启动时间、账本状态及存储记录计数。 |
 
 - 工作区事件流只合并调用者原本可读的项目与体系层。工作事件原件可读时只展示原件；只有体系披露可读时按原授权字段返回披露。列表保留每条 `event.scope`，详情需使用该条实际范围。历史列表按日期分页。
 - 两类事件返回 `totals.dateTotal`（该日当前授权范围内的记录总量，不随筛选和页码变化），工作事件另返回跨日期的 `totals.total`。工作事件的每条记录附有 `notificationSummary.hookPostIds` 与 `notificationSummary.dispatched`，整页一次读取。`postId` 可匹配工作事件产生岗位或该事件在同一范围内的通知目标。
 - 通知详情返回实际通知作业，不把 `ntf_…` 转换为普通消息。`GET /health` 是独立内核的回环存活探针。
+
+- 岗位挂钩关系包含 `hookId`、`direction`（`in/out`）、`kind`（`project/system/forwarded`）、`from`、`to`、`eventTypes` 与 `disclosureId`。项目级订阅以项目范围作为来向，岗位发布匹配事件时才触发推送。体系订阅以体系范围作为来向。二次挂钩以接收项目主岗作为推送方。
+- 挂钩是规则，实际投递以通知接口的作业和证据为准。消息列表、详情及投递回执的 `received` 表示已有可见、工具领取或明确确认的证据。单有宿主接受回执时仍为 `false`。
 
 #### 路由拓扑与增量活动
 
@@ -459,6 +463,7 @@ node bin/comm-service.mjs --state-dir "<岗位账本目录>"
 
 - 运行期拓扑持久化于通信库。部署启动参数仍是初值：首次读取会识别项目级启动覆盖。项目写 `null` 后明确继承当前全局设置；全局写 `null` 后回到部署默认值。拓扑切换用于新发送与确认时的重新授权，已进入投递队列的消息保持先前路由。进入星形后，未交付的普通事件挂钩通知仍受星形规则约束。
 - `activity` 的游标绑定数据库与授权范围。历史和首屏可以独立读取，游标建立后重新读取快照以覆盖初始化期间的变更。历史加载和基线不触发动画。后续按 `entry.version` 去重，`hasMore` 为真时继续取。遇到 `409 activity-cursor-reset` 时重新建立基线并刷新快照。
+- `hook.changed` 仅在挂钩创建或撤销落库后发出，带挂钩标识和状态。它用于重新读取关系，不表示通知已经投递。
 - `message.changed` 和 `event.changed` 用于刷新对象，其中待审草稿和单纯登记事件不会产生动画信号。`message.delivery` 和 `event.delivery` 带 `deliveryId`、`state`、`evidenceKind`、`actualDeliveryMethod`、`path` 和 `signals`。`dispatch` 表示已有宿主接受或更强证据；`receive` 表示已有会话可见、工具领取或明确确认。每次投递只产生一次对应阶段的信号，明确确认可更新状态。关联字段使用原始 `messageId` 或 `eventId` + `notificationId`。
 - `path` 保留本次实际发送岗位、目标岗位、目标地址类型和已知的主岗转投关系。没有记录的端点返回空，不推断跨项目披露的来源岗位。仅管理者在收到会话接收证据后可见 `receiverSessionId`。活动数据不携带消息、事件正文和底层宿主回执。当前增量包含工作事件与通知，岗位生命周期历史仍从事件查询读取。
 

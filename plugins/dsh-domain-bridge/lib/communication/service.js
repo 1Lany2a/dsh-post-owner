@@ -118,6 +118,7 @@ export function createCommunicationService({ store, warn = () => {} } = {}) {
     queryWorkEventNotifications: (input, grants) => store.queryWorkEventNotifications(input, grants),
     queryMessageWorkEvents: (input, grants) => store.queryMessageWorkEvents(input, grants),
     queryManagement: (input, grants) => store.queryManagement(input, grants),
+    queryPostHooks: (input, grants) => store.queryPostHooks(input, grants),
     createUserHook: (input, grants) => store.createUserHook(input, grants),
     revokeUserHook: (input, grants) => store.revokeUserHook(input, grants),
     createUserDisclosure: (input, grants) => store.createUserDisclosure(input, grants),

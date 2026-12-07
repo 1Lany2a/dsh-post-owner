@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   CHANGELOG_DIR,
@@ -210,7 +211,7 @@ const factsOf = (root, projectFile) => ({
   ok(/YYYY-MM-DD/.test(text), '模板给出文件名约定')
 
   const tplPath = path.resolve(
-    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    path.dirname(fileURLToPath(import.meta.url)),
     '..', 'templates', CHANGELOG_TEMPLATE_FILE,
   )
   ok(fs.existsSync(tplPath), `模板文件随插件存在：templates/${CHANGELOG_TEMPLATE_FILE}`)
@@ -220,7 +221,7 @@ const factsOf = (root, projectFile) => ({
   }
 
   /* 发布包必须带上模板 */
-  const pkgPath = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'package.json')
+  const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json')
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
   ok(Array.isArray(pkg.files) && pkg.files.includes('templates/'), 'package.json 的 files 白名单包含 templates/（否则发布包里没有模板）')
 }

@@ -7,7 +7,7 @@
  *      岗位留成空岗）· terminate（终结**空岗**，成墓碑、postId 永不复用）
  *   ② 职责维护：set_duty（改账本 `post.note`；有管理权限的主体才能改，现任只能提建议）
  *   ③ 告示板：board（三态岗位表 + 计数 + 最近事件；只读，任何会话都能看；给 `postId` 读岗位正文）
- *   ④ 通讯：send（按岗位或会话投递；目标离线如实报不可达；**没有 force**）
+ *   ④ 通讯：由通信内核判权、持久化和记录送达证据
  *   ⑤ 会话工厂：create_domain_session（建真会话并排开工任务）
  *   ⑥ 模型：list_models / set_model / set_default_model
  *
@@ -26,7 +26,6 @@ import { VERSION, resolveRuntime, stateRoot } from './core/shared.js'
 import path from 'node:path'
 import { ensureSystemPost } from './core/primitives.js'
 import { warn, registerTool } from './adapters/dsh/tools.js'
-import { buildSendTool } from './adapters/dsh/messaging.js'
 import { createDshCodexRelay } from './adapters/dsh/codex-relay.js'
 import { verifyDesktopThread } from './adapters/codex/desktop.js'
 // v1.0（T4）：五条原语的宿主工具面（身份只认 exec.agent.id；没有 force）。
@@ -40,9 +39,9 @@ import { registerDeskRoutes } from './adapters/dsh/desk.js'
 import { registerDeskSaveTool } from './adapters/dsh/desk-save.js'
 // 2026-11-29（第一阶段）：项目变更记录 / 岗位工作断点的受控写入工具。
 import { registerRecordsTools } from './adapters/dsh/records-tools.js'
-// 2026-11-30（通信首轮）：DSH 侧通信适配器（默认关闭；只有部署配置显式给 endpoint + 令牌才注册）。
 import { registerDshCommunication } from './adapters/dsh/communication/wiring.js'
 import { registerCommunicationUserRoutes } from './adapters/dsh/communication/user-routes.js'
+import { startManagedCommunication, usesManagedCommunication } from './adapters/dsh/communication/managed.js'
 
 export * from './core/shared.js'
 export * from './core/fsx.js'
@@ -61,22 +60,25 @@ export * from './adapters/dsh/commands.js'
 export * from './adapters/dsh/menu.js'
 export * from './adapters/dsh/hub.js'
 
-export default {
+const bridge = {
   name: 'domain-bridge',
   // sessionController / workspaceRegistry are deliberately NOT injected: a missing service must
   // degrade into an honest {created:false, reason} + pinned report, never into a loader failure.
   // See getSessionController() and getWorkspaceRegistry().
   inject: ['tools', 'agents'],
-  apply(ctx, rawConfig) {
+  apply(ctx, rawConfig, managed) {
     try {
       // portable: every machine-specific path comes from the portable runtime layer
       // (deployment config > <home>/config.json > env > <home> defaults). A missing/broken home or
       // config degrades to empty/candidate paths that the readers already treat as "no data", so
       // apply still registers all 11 tools and reports "0 domains" instead of throwing.
       const runtime = resolveRuntime(rawConfig)
-      const communicationConfig = rawConfig?.communication
-      const governedMessaging = communicationConfig?.enabled !== false && Boolean(String(communicationConfig?.endpoint ?? '').trim())
+      const communicationConfig = managed?.config ?? rawConfig?.communication
+      const communicationEnv = managed?.env ?? process.env
+      const governedMessaging = communicationConfig?.enabled !== false &&
+        (communicationConfig?.managed === true || Boolean(String(communicationConfig?.endpoint ?? '').trim()))
       const config = {
+        governedMessaging: true,
         home: runtime.home,
         configFile: runtime.configFile,
         indexFile: runtime.indexFile,
@@ -138,10 +140,10 @@ export default {
       })
       if (!boot.ok) warn(`System post provisioning unavailable: ${boot.message}`)
       const codexRelay = createDshCodexRelay(ctx, config, {
-        allowLegacy: rawConfig?.codexRelay === true || process.env.DSH_DOMAIN_BRIDGE_CODEX_RELAY === '1',
+        allowLegacy: false,
+        allowPostMessages: false,
       })
       const defs = {
-        send: buildSendTool(ctx, config, codexRelay),
         create: buildCreateSessionTool(ctx, config),
         listModels: buildListModelsTool(ctx, config),
         setModel: buildSetModelTool(ctx, config),
@@ -174,46 +176,24 @@ export default {
       // 而全仓测试一条都没红：apply 的契约是"永不抛"，测试只断言"不抛"。
       let postOwnerTools = null
       try {
-        // Lifecycle notices still use the internal sender after a committed ledger change.
-        postOwnerTools = buildPostOwnerTools(ctx, governedMessaging ? { ...config, defs } : config)
+        postOwnerTools = buildPostOwnerTools(ctx, config)
         // 1.0（体系主 2026-11-02）：命令层走**独立通道** `primitives`。
         // 不再往 `defs` 里塞 `postClaim` 这种近名键——那正是"同名不同物"这个坑的复刻。
         for (const definition of Object.values(postOwnerTools)) {
           registerTool(ctx, definition, { stateDir: config.stateDir })
         }
-        // T9/J11：通讯面在 1.0 里保留（退役/无岗也要能收发）。新入口叫 `send`，**参数表里没有 force**：
-        // 内部转调旧投递实现，但把 force 从入口一层就剥掉（不是隐藏，是新面根本不声明）。
-        const sendDef = defs.send
-        if (sendDef && !governedMessaging) {
-          const { force: _force, ...sendProps } = (sendDef.parameters && sendDef.parameters.properties) || {}
-          const sendV2 = {
-            name: 'send',
-            description:
-              '**投递消息**（通讯面）：把一条消息投给一个岗位或会话。身份只认宿主；' +
-              '没有 force（1.0 不再有「暂停放行」这个概念）。目标离线时如实报不可达。',
-            parameters: { type: 'object', properties: sendProps },
-            output: sendDef.output,
-            async execute(args, exec) {
-              const clean = { ...(args || {}) }
-              delete clean.force
-              return sendDef.execute(clean, exec)
-            },
-          }
-          registerTool(ctx, sendV2, { stateDir: config.stateDir })
-        }
       } catch (error) {
         // 新工具注册失败不许影响旧工具可用（apply 永不抛是既有纪律）。
         warn(`post-owner tools (v1.0) failed to register: ${error?.message || String(error)}`)
       }
-      // ── 通信适配器（2026-11-30，首轮消息闭环）：默认不注册。
-      // 只有部署配置 `communication.endpoint` 且环境里存在实例令牌时，才注册 comm_* 工具并起投递轮询；
-      // 未配置时工具面与 1.0 发布版**逐字一致**（回归不新增工具、不改日常宿主）。
+      // Managed and external cores share the same adapter and owner gateway.
       // 适配器只做身份注入 / 消息形状 / 三档证据 / 按策略提交 / 重启对账；权限与存储都在核心服务。
       let disposeCommunication = () => {}
       try {
         disposeCommunication = registerDshCommunication(ctx, {
           raw: communicationConfig,
           config,
+          env: communicationEnv,
         })
       } catch (error) {
         warn(`communication adapter wiring failed: ${error?.message || String(error)}`)
@@ -221,7 +201,7 @@ export default {
       if (governedMessaging && communicationConfig?.userGatewayTokenEnv) {
         ctx.inject(['webServer', 'connection'], (userCtx) => {
           try {
-            return registerCommunicationUserRoutes(userCtx, communicationConfig)
+            return registerCommunicationUserRoutes(userCtx, communicationConfig, { env: communicationEnv })
           } catch (error) {
             warn(`communication user routes failed: ${error?.message || String(error)}`)
           }
@@ -234,6 +214,15 @@ export default {
       // 正确姿势是 `ctx.inject([...], child => ...)`，与 free-search 的 webServer 用法一致。
       // 五条原语建失败时 `postOwnerTools` 还是 null ⇒ 传 `{}`（命令层每个调用点都先判 `prims.x` 是否存在，
       // 缺了会如实回"原语不可用（插件未完整加载）"，而不是让整个 apply 停下来）。
+      const writeToolDisposers = []
+      for (const [register, name] of [[registerDeskSaveTool, 'desk_save_segment'], [registerRecordsTools, 'records tools']]) {
+        try {
+          const dispose = register(ctx, { config })
+          if (typeof dispose === 'function') writeToolDisposers.push(dispose)
+        } catch (error) {
+          warn(name + ' registration failed: ' + (error?.message || String(error)))
+        }
+      }
       const commandDefs = buildCommandDefs(ctx, { primitives: postOwnerTools || {}, config, defs, runInitialize })
       // 两个服务必须注入在**同一个子作用域**里：菜单路由的执行阶段还要用 commands（执行命令）
       // 与 agents（拿调用者），跨作用域取不到。
@@ -275,29 +264,11 @@ export default {
            `/desk/segment` 是**受控写入口**：路由自己不写文件，只把请求交给
            `desk_save_segment` 工具，由宿主注入的执行主体判权限 + 校验读版本 + 操作号幂等。 */
         try {
-          if (typeof registerDeskSaveTool === 'function') {
-            const disposeTool = registerDeskSaveTool(bridgeCtx, { config })
-            if (typeof disposeTool === 'function') disposers.push(disposeTool)
-            warn('desk save tool registered (desk_save_segment)')
-          }
           const dispose = registerDeskRoutes(bridgeCtx, { config })
           if (typeof dispose === 'function') disposers.push(dispose)
           warn('desk routes registered (/api/dsh-domain-bridge/{desk,desk/me,desk/ticket,desk/post,desk/segment}; read+save need a host-issued session ticket from /desk; the overview detail edit at POST /hub/post is host-owner only and needs no ticket)')
         } catch (error) {
           warn(`desk routes failed: ${error?.message || String(error)}`)
-        }
-        /* 2026-11-29（第一阶段派工）：项目材料记录类工具。
-           `changelog_write` 写入前必须由会话调用（不自动根据文件改动生成记录）；
-           `postlog_write` 写本岗工作断点。两者身份都来自 `exec.agent.id`，
-           路径全部由服务端按账本已确认的项目根算出，参数里没有路径入口。 */
-        try {
-          if (typeof registerRecordsTools === 'function') {
-            const disposeRecords = registerRecordsTools(bridgeCtx, { config })
-            if (typeof disposeRecords === 'function') disposers.push(disposeRecords)
-            warn('records tools registered (changelog_write, postlog_write)')
-          }
-        } catch (error) {
-          warn(`records tools failed: ${error?.message || String(error)}`)
         }
         return () => {
           for (const dispose of disposers) {
@@ -312,7 +283,7 @@ export default {
       warn(
         // 1.0 工具面：**逐条点名**，不许只报个数字（数字对了但漏注册某个工具，没人看得出来）。
         `loaded v${VERSION} (tools: create_domain_session, list_models, set_model, set_default_model, ` +
-          `post, claim, handoff, release, terminate, set_duty, board${governedMessaging ? '' : ', send'}; ` +
+          `post, claim, handoff, release, terminate, set_duty, board; ` +
           `home: ${config.home || '(none)'}; ` +
           `config: ${runtime.configFile || '(none)'}${runtime.configError ? ` [read failed: ${runtime.configError}]` : ''}; ` +
           `indexFile: ${config.indexFile} [${runtime.indexFileSource}]; ` +
@@ -331,6 +302,9 @@ export default {
       codexRelay.resume()
       const stopRelay = codexRelay.stop
       return () => {
+        for (const dispose of writeToolDisposers) {
+          try { dispose() } catch { /* Remaining tools still need cleanup. */ }
+        }
         try {
           if (typeof stopRelay === 'function') stopRelay()
         } catch {
@@ -340,11 +314,30 @@ export default {
           if (typeof disposeCommunication === 'function') disposeCommunication()
         } catch {
           /* 清理失败只影响定时器/日志，不影响已注册的其它能力 */
+        } finally {
+          managed?.stop()
         }
       }
     } catch (error) {
+      managed?.stop()
       // apply 永不抛错：宁可少几个工具，也不能让加载器硬失败。
       warn(`apply failed: ${error?.message || String(error)}`)
     }
+  },
+}
+
+export default {
+  ...bridge,
+  apply(ctx, rawConfig) {
+    const raw = rawConfig?.communication
+    if (!usesManagedCommunication(raw)) return bridge.apply(ctx, rawConfig)
+    const start = async () => {
+      try {
+        return await startManagedCommunication(raw, stateRoot(rawConfig.stateDir), warn)
+      } catch (error) {
+        warn('managed communication unavailable: ' + (error?.message || String(error)))
+      }
+    }
+    return start().then((managed) => bridge.apply(ctx, rawConfig, managed))
   },
 }

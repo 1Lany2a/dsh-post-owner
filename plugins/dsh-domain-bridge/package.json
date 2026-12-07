@@ -1,6 +1,6 @@
 {
   "name": "dsh-post-owner",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "DSH 岗位治理与通信。管理职责、任期和交接，跟踪消息投递、工作事件和审批。",
   "type": "module",
   "main": "lib/bridge.js",

@@ -683,9 +683,22 @@ export function openCommunicationStore({
     }
   }
 
+  function messageLedger(actor) {
+    const book = snapshot()
+    if (actor.postAssignment !== undefined) {
+      const post = book.byId.get(actor.postAssignment?.postId)
+      const tenure = actor.postAssignment?.tenure
+      if (!post || post.terminatedAt || post.ownerSessionId !== actor.id || typeof tenure !== 'string' || !tenure ||
+          tenureOf(post) !== tenure || post.meta?.codexRelay?.operationId !== tenure) {
+        fail('codex-assignment-changed', 409, 'Codex 岗位任期已变化')
+      }
+    }
+    return book
+  }
+
   function send(actor, input) {
     requireSessionActor(actor)
-    const book = snapshot()
+    const book = messageLedger(actor)
     const access = accessOf(book, actor.id)
     const target = addressOf(input?.target)
     const handoff = access.posts.length ? null : authorizeSend(book, access, target)
@@ -1193,7 +1206,7 @@ export function openCommunicationStore({
     return notification
   }
 
-  function enqueueEventNotification(event, hook, post, disclosureId = null, dependency = null, oversight = null) {
+  function enqueueEventNotification(event, hook, post, { disclosureId = null, dependency = null, oversight = null, forwardingPostId = null } = {}) {
     const notification = notificationOf(event, hook, disclosureId)
     if (dependency) {
       delete notification.hookId
@@ -1218,7 +1231,7 @@ export function openCommunicationStore({
     hook.scope_layer, hook.scope_layer === 'project' ? hook.project : null,
     disclosureId ? null : event.source.sessionId || null, disclosureId ? null : event.source.postId || null,
     hook.target_post, owner, hook.target_post, tenure, hook.policy, hook.policy,
-    stamp, stamp, stamp, summary ? `${head}\n${summary}` : head, JSON.stringify({ notification }))
+    stamp, stamp, stamp, summary ? `${head}\n${summary}` : head, JSON.stringify({ notification, ...(forwardingPostId ? { forwardingPostId } : {}) }))
     return Number(changed.changes)
   }
 
@@ -1250,12 +1263,12 @@ export function openCommunicationStore({
       if (!post || post.terminatedAt) continue
       if (wakeMain && post.postId === main.postId) continue
       directPosts.add(post.postId)
-      created += enqueueEventNotification(event, hook, post, disclosureId)
+      created += enqueueEventNotification(event, hook, post, { disclosureId })
     }
     if (wakeMain) {
       created += enqueueEventNotification(event, {
         id: `project-main:${main.postId}`, project, scope_layer: 'project', target_post: main.postId, content: 'body', policy: 'wake',
-      }, main, null, null, { directPostIds: [...directPosts].sort() })
+      }, main, { oversight: { directPostIds: [...directPosts].sort() } })
     }
     return created
   }
@@ -1273,7 +1286,7 @@ export function openCommunicationStore({
       if (!post || post.terminatedAt) return
       const delivery = { id: wait.id, target_post: post.postId, scope_layer: 'project', project: wait.project,
         content: 'summary', policy: wait.policy }
-      enqueueEventNotification(event, delivery, post, null, { waitId: wait.id, requirements })
+      enqueueEventNotification(event, delivery, post, { dependency: { waitId: wait.id, requirements } })
     },
     cancelNotice: (waitId) => cancelEventNotifications('wait_id', waitId, 'task-wait-closed'),
   })
@@ -1407,6 +1420,7 @@ export function openCommunicationStore({
          VALUES (?, 'create', ?, ?, ?, ?, ?)`,
     hookId, auditActor, tenure, operationId, created,
       JSON.stringify({ eventTypes, content, policy, policySource, targetPostId: post.postId, layer, disclosureId }))
+      activity.append(scopeOf(layer, layer === 'project' ? post.project : null), created, { type: 'hook.changed', hookId, state: 'active' })
     }
     const result = {
       ok: true,
@@ -1424,7 +1438,7 @@ export function openCommunicationStore({
       ...(duplicate ? { reused: true } : {}),
       ...(layer === 'system' ? { scope: { layer } } : {}),
       ...(disclosureId ? { disclosureId, scope: { layer, project: post.project },
-        notifications: enqueueEventNotification(disclosure, hookRow(hookId), post, disclosureId) } : {}),
+        notifications: enqueueEventNotification(disclosure, hookRow(hookId), post, { disclosureId, forwardingPostId: main.postId }) } : {}),
       note:
         content === 'summary'
           ? '只投递事件摘要（事件 ID、类型、来源项目、任务标识与时间）。'
@@ -1471,6 +1485,7 @@ export function openCommunicationStore({
       run(`INSERT INTO hook_history (hook_id, action, actor_session, actor_tenure, operation_id, at, detail)
            VALUES (?, 'revoke', ?, ?, ?, ?, ?)`,
       hookId, auditActor, tenure, operationId, stamp, JSON.stringify({ cancelled, targetPostId: hook.target_post }))
+      activity.append(scopeOf(hook.scope_layer, hook.scope_layer === 'project' ? hook.project : null), stamp, { type: 'hook.changed', hookId, state: 'revoked' })
     }
     const result = {
       ok: true,
@@ -2328,6 +2343,53 @@ export function openCommunicationStore({
       : layer === 'project' && Array.isArray(grants?.projects) && grants.projects.includes(project))
   }
 
+  function queryPostHooks(input, grants) {
+    const postId = requireText(input?.postId, 'postId', 200)
+    const book = snapshot()
+    const post = book.byId.get(postId)
+    const layer = post?.layer === 'system' ? 'system' : 'project'
+    if (!post || post.terminatedAt || !canReadMessageScope(layer, post.project, grants)) {
+      fail('post-hooks-not-found', 404, '在授权范围内找不到此岗位')
+    }
+
+    const projectMain = layer === 'project' ? mainPostOf(book, post.project) : null
+    const projectHooksEnabled = layer === 'project' && topologyOf(post.project) !== 'star'
+    const rows = all(`SELECT h.id, h.project, h.scope_layer, h.target_post, h.event_types, h.disclosure_id,
+        d.envelope AS disclosure_envelope FROM hooks h
+      LEFT JOIN work_event_disclosures d ON d.id=h.disclosure_id AND d.revoked IS NULL
+      WHERE h.status='active' AND (h.target_post=? OR (h.scope_layer='project' AND h.project=?))
+      ORDER BY h.created,h.id`, postId, layer === 'project' ? post.project : null)
+    const relations = []
+    for (const row of rows) {
+      const target = book.byId.get(row.target_post)
+      if (!target || target.terminatedAt) continue
+      const { id: hookId, disclosure_id: disclosureId, target_post: targetPostId } = row
+      const to = { postId: targetPostId }
+      if (row.scope_layer === 'system') {
+        if (targetPostId === postId && canReadMessageScope('system', null, grants)) {
+          relations.push({ hookId, direction: 'in', kind: 'system', from: { system: true }, to,
+            eventTypes: parseJson(row.event_types, []), disclosureId: null })
+        }
+        continue
+      }
+      if (row.project !== post.project || layer !== 'project') continue
+      if (disclosureId) {
+        if (!projectMain || !row.disclosure_envelope) continue
+        const eventType = parseJson(row.disclosure_envelope)?.eventType
+        const relation = { hookId, kind: 'forwarded', from: { postId: projectMain.postId }, to,
+          eventTypes: eventType ? [eventType] : [], disclosureId }
+        if (targetPostId === postId) relations.push({ ...relation, direction: 'in' })
+        if (projectMain.postId === postId && targetPostId !== postId) relations.push({ ...relation, direction: 'out' })
+        continue
+      }
+      if (!projectHooksEnabled) continue
+      const relation = { hookId, kind: 'project', to, eventTypes: parseJson(row.event_types, []), disclosureId: null }
+      if (targetPostId === postId) relations.push({ ...relation, direction: 'in', from: { project: post.project } })
+      else relations.push({ ...relation, direction: 'out', from: { postId } })
+    }
+    return { ok: true, postId, relations }
+  }
+
   const queryManagement = createManagementQuery({ one, all, canRead: canReadMessageScope, canManage: canManageDelivery })
 
   function managementActor(grants) {
@@ -2349,6 +2411,7 @@ export function openCommunicationStore({
         sessionId: canManage && hasReceiverEvidence ? row.recipient_session ?? null : null },
       state: row.status,
       deliveryState: row.delivery_state ?? null,
+      received: hasReceiverEvidence,
       paused: Boolean(row.paused),
       intent: row.intent,
       policy: row.policy,
@@ -2628,6 +2691,7 @@ export function openCommunicationStore({
       deliveryId: current.delivery_id ?? null,
       deliveryState: current.delivery_state ?? null,
       actualDeliveryMethod: method,
+      received: receiverKnown,
       receiverSessionId: canControl && receiverKnown ? current.delivery_recipient : null,
       ...messageRouteMetadata(current),
       ...(current.forwarded_message_id ? { forwardedMessageId: current.forwarded_message_id } : {}),
@@ -2666,7 +2730,7 @@ export function openCommunicationStore({
 
   function list(actor, input) {
     requireSessionActor(actor)
-    const book = snapshot()
+    const book = messageLedger(actor)
     const access = accessOf(book, actor.id)
     // 无岗/离岗会话仍能读**自己会话地址**的收发记录（契约 §4.3 末行、§14.3「旧任保留会话记录」）；
     // 岗位历史那部分由 postIds 决定，无岗时为空，自然不会泄露前任岗位消息。
@@ -2775,7 +2839,7 @@ export function openCommunicationStore({
    */
   function acknowledge(actor, input) {
     requireSessionActor(actor)
-    snapshot()
+    messageLedger(actor)
     const operationId = requireText(input?.operationId, 'operationId', 200)
     const messageId = requireText(input?.messageId, 'messageId', 200)
     const principalKey = `session:${actor.id}`
@@ -2963,7 +3027,7 @@ export function openCommunicationStore({
     const alreadyReceived = ['visible', 'acknowledged'].includes(row.state) || (row.state === 'delivered' && row.claim_source === 'tool')
     if (received && !alreadyReceived) signals.push('receive')
 
-    const path = { fromPostId: row.sender_post, toPostId: row.target_post,
+    const path = { fromPostId: row.sender_post ?? (notification?.stage === 'forwarded' ? parseJson(row.data)?.forwardingPostId ?? null : null), toPostId: row.target_post,
       toAddressType: row.target_type, ...(row.kind === 'message' ? messageRouteMetadata(row) : {}) }
     if (path.routing) path.routing = { mode: path.routing.mode, viaPostId: path.routing.viaPostId }
     activity.append(scope, recorded, { type: `${row.kind}.delivery`, state, deliveryId: row.id,
@@ -3477,6 +3541,7 @@ export function openCommunicationStore({
     queryWorkEventNotifications: readTrace(workEventTrace.queryNotifications),
     queryMessageWorkEvents: readTrace(workEventTrace.queryMessageEvents),
     queryManagement: readTrace(queryManagement),
+    queryPostHooks: readTrace(queryPostHooks),
     createUserHook: (input, grants) => transaction(() => createHook(managementActor(grants), input, input?.disclosureId !== undefined, grants)),
     revokeUserHook: (input, grants) => transaction(() => revokeHook(managementActor(grants), input, grants)),
     createUserDisclosure: (input, grants) => transaction(() => changeWorkEventDisclosure(managementActor(grants), input, { grants })),

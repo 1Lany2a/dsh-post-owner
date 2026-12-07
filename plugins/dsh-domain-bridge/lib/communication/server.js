@@ -91,6 +91,7 @@ const USER_EVENTS_PATH = `${USER_API_PREFIX}/events`
 const USER_RUNTIME_PATH = `${USER_API_PREFIX}/runtime`
 const USER_REQUESTS_PATH = `${USER_API_PREFIX}/requests`
 const USER_APPROVALS_PATH = `${USER_API_PREFIX}/approvals`
+const USER_POST_HOOKS_PATH = `${USER_API_PREFIX}/post-hooks`
 const USER_MANAGEMENT_PATH = `${USER_API_PREFIX}/management`
 
 export function userMessageEndpoint(pathname) {
@@ -106,6 +107,7 @@ export function userMessageEndpoint(pathname) {
 }
 
 export function userGatewayEndpoint(pathname) {
+  if (pathname === USER_POST_HOOKS_PATH) return { action: 'post-hooks', methods: ['GET'] }
   if (pathname === USER_RUNTIME_PATH) return { action: 'runtime', methods: ['GET'] }
   if (pathname === `${USER_API_PREFIX}/activity`) return { action: 'activity', methods: ['GET'] }
   if (pathname === `${USER_API_PREFIX}/settings/topology`) return { action: 'topology', methods: ['GET', 'POST'] }
@@ -177,6 +179,7 @@ async function routeUserRequest({ request, url, service, authorizeUser }) {
   if (!endpoint.methods.includes(request.method)) fail('method-not-allowed', 405, '接口不支持该请求方法')
   const { action, messageId } = endpoint
   const query = url.searchParams
+  if (action === 'post-hooks') return service.queryPostHooks({ postId: query.get('postId') }, grants)
   if (action === 'runtime') return service.getRuntime({}, grants)
   if (action === 'activity') return service.queryActivity({
     scope: { layer: query.get('layer'), project: query.get('project') }, after: query.get('after'),

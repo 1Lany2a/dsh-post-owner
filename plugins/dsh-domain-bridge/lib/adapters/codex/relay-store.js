@@ -94,6 +94,7 @@ export function queueRelayMessage(stateDir, binding, direction, request) {
         target.postId !== targetPostId || !binding.dshPostIds.includes(sender.postId))) {
     return { ok: false, reason: 'relay-post-not-authorized' }
   }
+  if (sender.project !== target.project) return { ok: false, reason: 'cross-project-denied' }
   if (request.dryRun) return { ok: true, dryRun: true, postId: target.postId, targetRevision: target.revision }
 
   const self = { id: senderId }
@@ -156,7 +157,7 @@ export function resolveRelayDelivery(book, binding, record, destination) {
   }
   const sender = currentPost(book, record.relay?.senderPostId)
   const target = currentPost(book, record.key)
-  if (!codexPost || !sender || !target || sender.ownerSessionId !== record.from ||
+  if (!codexPost || !sender || !target || sender.project !== target.project || sender.ownerSessionId !== record.from ||
       sender.revision !== record.relay.senderRevision) return null
   if (destination === 'dsh') {
     return sender.postId === codexPost.postId && binding.dshPostIds.includes(target.postId) ? target : null

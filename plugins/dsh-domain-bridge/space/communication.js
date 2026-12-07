@@ -432,6 +432,93 @@
     return { emit, clear };
   }
 
+  function postTopology(origin, channel, value) {
+    const frame = document.getElementById('spaceFrame');
+    const target = new URL(origin || location.href).origin;
+    frame?.contentWindow?.postMessage({ type: 'dsh-topology-highlight', channel, value }, target === 'null' ? '*' : target);
+  }
+
+  async function readPostHooks(origin, postId, signal = AbortSignal.timeout(6000)) {
+    const params = new URLSearchParams({ postId });
+    const response = await fetch(`${origin}${path}/post-hooks?${params}`, {
+      signal, cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.json();
+    if (!result.ok || result.postId !== postId || !Array.isArray(result.relations)) throw new Error('Invalid post hooks response');
+    return result.relations;
+  }
+
+  function postHookRows(relations, postName) {
+    return relations.flatMap((relation) => {
+      const { direction, from, to, kind, eventTypes: types } = relation;
+      if (direction !== 'in' && direction !== 'out') return [];
+      const endpoint = direction === 'out' ? to : from;
+      const name = endpoint?.postId ? postName(endpoint.postId) : endpoint?.project
+        ? `项目 · ${endpoint.project}` : endpoint?.system ? '体系范围' : '';
+      if (!name) return [];
+      const events = (types || []).map((type) => eventTypes.get(type) || type).join('、') || '所有匹配类型';
+      const mode = kind === 'forwarded' ? '二次挂钩' : kind === 'project' && direction === 'out' ? '发布匹配事件时推送' : '';
+      return [[direction === 'out' ? '推送' : '被推送', [name, events, mode].filter(Boolean).join(' · ')]];
+    });
+  }
+
+  function messagePreview(record, receipt) {
+    if (!record || record.kind === 'draft') return [];
+    const state = receipt?.deliveryState || record.deliveryState;
+    if (!['delivered', 'visible', 'acknowledged'].includes(state)) return [];
+    const received = receipt?.received ?? record.received ?? state !== 'delivered';
+    const from = record.from?.postId ? { postId: record.from.postId } : { sessionId: record.from?.sessionId };
+    const to = record.to?.type === 'session'
+      ? { sessionId: record.to.sessionId || record.to.id }
+      : { postId: record.to?.postId };
+    const tone = state === 'delivered' && !received ? 'yellow' : 'theme';
+    const routes = [{ from, to, tone }];
+    const sessionId = receipt?.receiverSessionId || record.to?.sessionId;
+    if (received && to.postId && sessionId) routes.push({ from: to, to: { sessionId }, tone: 'theme' });
+    return routes;
+  }
+
+  function bindCardPreview(root, resolve, publish) {
+    let view = null;
+    function clear() {
+      if (!view) return;
+      view.controller.abort();
+      view = null;
+      publish([]);
+    }
+    function start(event) {
+      const card = event.target.closest('[data-message-id], [data-event-id]');
+      if (!card || event.pointerType === 'touch' || view?.card === card ||
+          (event.type === 'focusin' && !event.target.matches(':focus-visible'))) return;
+      clear();
+      const state = { card, controller: new AbortController() };
+      view = state;
+      const routes = resolve(card, state.controller.signal);
+      if (Array.isArray(routes)) publish(routes);
+      else Promise.resolve(routes).then((result) => {
+        if (view === state && card.isConnected) publish(result);
+      }).catch(() => { if (view === state) publish([]); });
+    }
+    function leave(event) {
+      if (!view?.card.contains(event.relatedTarget)) clear();
+    }
+    root.addEventListener('pointerover', start);
+    root.addEventListener('pointerout', leave);
+    root.addEventListener('focusin', start);
+    root.addEventListener('focusout', leave);
+    root.addEventListener('click', clear);
+    new MutationObserver(() => { if (view && !view.card.isConnected) clear(); })
+      .observe(root, { childList: true, subtree: true });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
+    return {
+      clear,
+      refreshMessage(card) {
+        if (view?.card === card) publish(resolve(card, view.controller.signal));
+      },
+    };
+  }
+
   function paintTags(row, values) {
     const tags = [...new Set((Array.isArray(values) ? values : []).filter((value) => typeof value === 'string' && value.trim()))];
     row.hidden = !tags.length;
@@ -522,6 +609,7 @@
     const detailContent = byId('event-detail-content');
     const archiveButton = byId('event-archive');
     const archivedEvents = new Set();
+    const previewItems = new WeakMap();
     let recentRequest = null;
     let recentWindow = null;
     let recentHead = [];
@@ -583,6 +671,7 @@
           card.append(cardButton(heading));
         }
         card.firstElementChild.onclick = () => openDetail(item);
+        previewItems.set(card, item);
         paintEvent(card, item);
         if (container.children[index] !== card) container.insertBefore(card, container.children[index] || null);
         existing.delete(id);
@@ -936,7 +1025,33 @@
         loadNotifications(view, null, true);
       }
     }
-    return { resetScope, openHistory, refreshRecent, refreshActivity, clearArchives: () => archivedEvents.clear() };
+    async function preview(card, signal) {
+      const item = previewItems.get(card);
+      if (item?.category !== 'work') return [];
+      const { event } = item;
+      const scope = event.scope;
+      if (!scope || !['project', 'system'].includes(scope.layer)) return [];
+      const routes = new Map();
+      const target = { item, query: scope };
+      const cursors = new Set();
+      let before;
+      do {
+        const result = await request(detailSuffix(target, '/notifications', before ? { limit: 100, before } : { limit: 100 }), { signal });
+        for (const notice of result.notifications) {
+          if (!['delivered', 'visible', 'acknowledged'].includes(notice.state) || !notice.targetPostId) continue;
+          const from = notice.sourcePostId ? { postId: notice.sourcePostId }
+            : notice.stage === 'system' && scope.layer === 'system' ? { system: true } : null;
+          if (!from || from.postId === notice.targetPostId) continue;
+          const to = { postId: notice.targetPostId };
+          routes.set(JSON.stringify([from, to]), { from, to, tone: 'theme' });
+        }
+        before = result.nextCursor;
+        if (cursors.has(before)) break;
+        cursors.add(before);
+      } while (before && !signal.aborted);
+      return [...routes.values()];
+    }
+    return { resetScope, openHistory, refreshRecent, refreshActivity, preview, clearArchives: () => archivedEvents.clear() };
   }
 
   function mountProjectRequests({ scope, history, address, requestUser, writeJson, operationId }) {
@@ -1314,8 +1429,12 @@
 
     const request = (suffix, options) => requestUser('messages', suffix, options);
     const projectSettings = mountProjectSettings({ scope, history, posts, address, requestUser, writeJson, operationId });
-    const events = mountEvents({ scope, history, address, identity, operationId, request: (suffix) => requestUser('events', suffix),
+    const events = mountEvents({ scope, history, address, identity, operationId, request: (suffix, options) => requestUser('events', suffix, options),
       archive: (suffix, data) => writeJson('events', data, suffix) });
+    const topologyPreview = bindCardPreview(panel, (card, signal) => {
+      const id = card.dataset.messageId;
+      return id ? messagePreview(records.get(id), controls.get(id)?.receipt) : events.preview(card, signal);
+    }, (routes) => postTopology(origin, 'traffic', routes));
 
     async function syncActivity() {
       if (activityBusy || document.visibilityState !== 'visible') return;
@@ -1342,6 +1461,10 @@
         });
         for (const entry of entries) if (['message.delivery', 'event.delivery'].includes(entry.type)) beams.emit(entry);
         activityCursor = result.cursor;
+        if (entries.some((entry) => entry.type === 'hook.changed' || (entry.type === 'event.changed' && entry.state === 'revoked'))) {
+          postTopology(origin, 'refresh-hooks');
+          document.dispatchEvent(new Event('dsh-post-hooks-changed'));
+        }
         while (activityVersions.size > 512) activityVersions.delete(activityVersions.values().next().value);
         const eventChanges = entries.filter((entry) => entry.type.startsWith('event.'));
         if (eventChanges.length) events.refreshActivity(eventChanges);
@@ -1362,6 +1485,9 @@
           activityCursor = null;
           activityVersions.clear();
           beams.clear();
+          topologyPreview.clear();
+          postTopology(origin, 'refresh-hooks');
+          document.dispatchEvent(new Event('dsh-post-hooks-changed'));
           if (error.reason === 'activity-cursor-reset') delay = 0;
         }
       } finally {
@@ -1444,6 +1570,7 @@
       action.disabled = writes.has(id) || activeDetail?.id === id;
       const label = control?.canResume ? '继续投递' : '暂停投递';
       iconAction(action, control?.canResume ? 'play' : 'pause', label, `${label} ${route}`);
+      topologyPreview.refreshMessage(card);
     }
 
     function render(container, ids) {
@@ -1994,6 +2121,7 @@
     }
 
     function resetScope({ keepDetail = false } = {}) {
+      topologyPreview.clear();
       scopeGeneration++;
       historyGeneration++;
       recentLoaded = false;
@@ -2165,6 +2293,7 @@
     });
     history.addEventListener('close', () => {
       projectSettings.close();
+      topologyPreview.clear();
       pushMotions.get(scroll)?.stop();
       topologyRequest++;
       historyGeneration++;
@@ -2263,5 +2392,5 @@
     });
   }
 
-  window.dshCommunicationView = { mount, drawBeams, beamColors, beamLife };
+  window.dshCommunicationView = { mount, drawBeams, beamColors, beamLife, postTopology, readPostHooks, postHookRows };
 })();

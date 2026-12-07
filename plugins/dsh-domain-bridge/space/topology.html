@@ -2115,6 +2115,7 @@ async function loadLivePosts(silent) {
     /* 数据没变就不重建场景、不重排：重建会重算布局，可能把用户的缩放/视角轻微带回，
        也让选中态白白闪一下。只有"这一层的成员真的变了"才走重建。 */
     if (resyncScene() && selectedId && byId.has(selectedId)) renderDetail(byId.get(selectedId));
+    if (!applyPendingPostSelection()) void refreshSelectedHooks();
     buildPostChips();
     syncMeta();
     buildChips();
@@ -2296,16 +2297,17 @@ function nodeTint(n) {
   if (n.type === 'retired-session' || n.type === 'mission') return C.dim2;
   return isOnline(n) ? '#aab0b7' : '#6f757d';
 }
-function drawGroupNode(n, px, dimmed, selected) {
+function drawGroupNode(n, px, dimmed, selected, highlighted) {
   const r = Math.max(6, Math.min(LAYOUT.node.pxMax, n.worldR * px.f));
   const x = px.x, y = px.y;
   ctx.save();
   ctx.globalAlpha = dimmed ? 0.14 : 1;
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = hexA('#a09a8d', 0.12); ctx.fill();
-  ctx.strokeStyle = selected ? C.accent : '#a09a8d';
+  const tone = highlighted ? highlightColor() : '#a09a8d';
+  ctx.fillStyle = hexA(tone, 0.12); ctx.fill();
+  ctx.strokeStyle = highlighted ? tone : selected ? C.accent : tone;
   ctx.lineWidth = selected ? 2 : 1.4;
-  if (n.count > 1) ctx.setLineDash([3, 3]);
+  if (!highlighted && n.count > 1) ctx.setLineDash([3, 3]);
   ctx.stroke();
   ctx.setLineDash([]);
   if (n.count > 1) {
@@ -2321,8 +2323,8 @@ function drawGroupNode(n, px, dimmed, selected) {
   ctx.restore();
   return r;
 }
-function drawNode(n, px, dimmed, selected) {
-  if (n.type === 'project-group') return drawGroupNode(n, px, dimmed, selected);
+function drawNode(n, px, dimmed, selected, highlighted) {
+  if (n.type === 'project-group') return drawGroupNode(n, px, dimmed, selected, highlighted);
   const meta = TMETA[n.type] || TMETA.project;
   /* 节点大小＝世界半径 × 该点投影比；pxMax 让「继续放大」真的变大（旧版卡在 14px，
      所以滚到最近也只是把间距拉开、节点本身不再长，看起来就是「放大倍率到顶了」）。 */
@@ -2330,7 +2332,7 @@ function drawNode(n, px, dimmed, selected) {
   const x = px.x, y = px.y;
   const retired = isRetired(n);
   const hollow = isUnregistered(n) || retired || n.type === 'mission';
-  const col = nodeTint(n);
+  const col = highlighted ? highlightColor() : nodeTint(n);
   ctx.save();
   ctx.globalAlpha = dimmed ? 0.14 : retired ? 0.6 : 1;
   ctx.lineWidth = selected ? 2 : n.type === 'system' ? 1.7 : 1.3;
@@ -2346,11 +2348,12 @@ function drawNode(n, px, dimmed, selected) {
   ctx.fillStyle = hollow ? hexA(col, 0.1) : hexA(col, 0.24);
   ctx.fill();
   // 未接入 / 退役 / 使命：虚线空槽
-  if (hollow) ctx.setLineDash([2, 3]);
+  if (highlighted) ctx.setLineDash([]);
+  else if (hollow) ctx.setLineDash([2, 3]);
   else if (n.verified === 'doc') ctx.setLineDash([1, 3]);
   else if (n.verified === 'derived') ctx.setLineDash([4, 3]);
   else if (n.verified === 'pending') ctx.setLineDash([3, 2]);
-  ctx.strokeStyle = selected ? C.accent : n.verified === 'pending' ? C.paused : col;
+  ctx.strokeStyle = highlighted ? col : selected ? C.accent : n.verified === 'pending' ? C.paused : col;
   ctx.stroke();
   ctx.setLineDash([]);
   if (n.type === 'system') {
@@ -2406,8 +2409,8 @@ function labelPriority(n) {
   return 60;
 }
 let labelRank = new Map();
-function textLabel(n, px, r, dimmed) {
-  const force = n.id === selectedId || n.id === hoverId;
+function textLabel(n, px, r, dimmed, highlighted) {
+  const force = highlighted || (!dimmed && (n.id === selectedId || n.id === hoverId));
   if (dimmed && !force) return;
   const tier = lodTier();
   if (tier === 'far' && !force && (labelRank.get(n.id) || 0) >= LAYOUT.band.labelCap) return;
@@ -2454,9 +2457,8 @@ function textLabel(n, px, r, dimmed) {
   }
   ctx.restore();
 }
-function drawEdges() {
-  const sel = selectedId;
-  const hot = selectedId || hoverId;      // 悬停与选中都高亮它的全部关联
+function drawEdges(focus) {
+  const hot = focus?.root || (!focus && (selectedId || hoverId));
   const tier = lodTier();
   const DECL = new Set(['owned_by_declaration']);
   const DERIVED = new Set(['nested_in_group', 'succeeded_by']);
@@ -2471,19 +2473,20 @@ function drawEdges() {
     /* 同层关系（嵌套分组 / 继任 / 使命执行）：远看时不出，免得和层级线糊在一起；
        中距起用细虚线单独一档画，选中/悬停时亮起来 —— 这就是「同层节点之间也有联系」。 */
     const sameLayer = fromN && toN && layerOf(fromN) === layerOf(toN);
-    if (sameLayer && tier === 'far') continue;
+    const active = hot && (aid === hot || bid === hot);
+    if (sameLayer && tier === 'far' && !active) continue;
     const governance = e.type === 'governs';
     const orange = DECL.has(e.type) || DERIVED.has(e.type) || e.verified === 'derived';
-    const active = hot && (e.from === hot || e.to === hot);
+    const muted = Boolean(hot || focus);
     ctx.save();
     if (sameLayer) {
-      ctx.globalAlpha = active ? 0.9 : hot ? 0.05 : 0.2;
-      ctx.strokeStyle = active ? C.accent : C.dim2;
+      ctx.globalAlpha = active ? 0.9 : muted ? 0.05 : 0.2;
+      ctx.strokeStyle = active ? (focus ? highlightColor() : C.accent) : C.dim2;
       ctx.lineWidth = active ? 1.6 : 0.9;
       ctx.setLineDash(active ? [] : [2, 4]);
     } else {
-      ctx.globalAlpha = hot ? (active ? 0.95 : 0.06) : governance ? 0.68 : orange ? 0.34 : 0.42;
-      ctx.strokeStyle = active ? C.accent : governance ? C.dim : orange ? '#9a9086' : '#6f757d';
+      ctx.globalAlpha = muted ? (active ? 0.95 : 0.06) : governance ? 0.68 : orange ? 0.34 : 0.42;
+      ctx.strokeStyle = active ? (focus ? highlightColor() : C.accent) : governance ? C.dim : orange ? '#9a9086' : '#6f757d';
       ctx.lineWidth = active ? 1.8 : governance || DECL.has(e.type) ? 1.15 : 0.95;
       ctx.setLineDash(active ? [] : orange ? [2, 3] : []);
     }
@@ -2532,6 +2535,107 @@ function nodePos(n) {
   LIVE.unpositioned.add(String((n && n.id) || '?'));
   return null;
 }
+let postHover = null;
+let pendingPostSelection = null;
+let trafficHover = [];
+let selectedHookPost = null;
+let selectedHooks = null;
+let graphHooksRequest = null;
+
+function highlightColor() {
+  return curTheme() === 'light' ? '#171719' : '#f0f0f2';
+}
+
+function nodeForEndpoint(endpoint) {
+  if (endpoint?.postId) {
+    const row = [...LIVE.byKey.values()].find((item) => item.postId === endpoint.postId);
+    if (!row) return null;
+    return NODES.find((node) => !SESSION_NODE_TYPES.has(node.type) && node.props?.key === row.key) || null;
+  }
+  if (endpoint?.sessionId) {
+    return NODES.find((node) => SESSION_NODE_TYPES.has(node.type) && node.props?.sessionId === endpoint.sessionId) || null;
+  }
+  if (endpoint?.project) return NODES.find((node) => node.type === 'project' && node.props?.project === endpoint.project) || null;
+  if (endpoint?.system === true) return NODES.find((node) => node.type === 'system') || null;
+  return null;
+}
+
+function slotNode(ref) {
+  if (!ref) return null;
+  const post = nodeForEndpoint({ postId: ref.postId });
+  const session = nodeForEndpoint({ sessionId: ref.sessionId });
+  return session && liveRowOfNode(session)?.postId === ref.postId ? session : post;
+}
+
+function applyPendingPostSelection() {
+  const node = slotNode(pendingPostSelection);
+  if (!node) return false;
+  pendingPostSelection = null;
+  select(node.id);
+  return true;
+}
+
+function projectedNode(id) {
+  const group = LAYOUT_MODE === 'compact' && GROUP_OF.get(id);
+  const visibleId = group ? group.id : id;
+  return proj.has(visibleId) ? visibleId : null;
+}
+
+function focusOverlay() {
+  const hover = projectedNode(slotNode(postHover)?.id);
+  const selected = !hover && liveRowOfNode(byId.get(selectedId))?.postId ? projectedNode(selectedId) : null;
+  const routes = [];
+  const endpoints = new Set();
+  const dashed = !trafficHover.length;
+  if (!hover) {
+    for (const route of dashed ? (selected ? selectedHooks || [] : []) : trafficHover) {
+      const from = projectedNode(nodeForEndpoint(route.from)?.id);
+      const to = projectedNode(nodeForEndpoint(route.to)?.id);
+      if (!from || !to || from === to) continue;
+      const tone = route.tone === 'yellow' ? 'yellow' : 'theme';
+      if (routes.some((existing) => existing.from === from && existing.to === to && existing.tone === tone)) continue;
+      routes.push({ from, to, dashed, tone });
+      endpoints.add(from); endpoints.add(to);
+    }
+  }
+  const root = hover || (dashed ? selected : null);
+  if (root) {
+    endpoints.add(root);
+    for (const edge of EDGES) {
+      if (!edgeVisible(edge)) continue;
+      const from = projectedNode(edge.from), to = projectedNode(edge.to);
+      if (from === root && to) endpoints.add(to);
+      if (to === root && from) endpoints.add(from);
+    }
+  }
+  return root || routes.length ? { root, endpoints, routes } : null;
+}
+
+function drawDirectedRoutes(routes) {
+  for (const { from, to, dashed, tone } of routes) {
+    const a = proj.get(from), b = proj.get(to);
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const inset = (nodeId) => {
+      const node = lookupNode(nodeId), projected = proj.get(nodeId);
+      return Math.max(LAYOUT.node.pxMin, Math.min(LAYOUT.node.pxMax,
+        (node?.worldR || LAYOUT.node.worldR.project) * projected.f)) + 3;
+    };
+    const startPad = inset(from), endPad = inset(to);
+    if (length < startPad + endPad + 6) continue;
+    const ux = (b.x - a.x) / length, uy = (b.y - a.y) / length;
+    const x = b.x - ux * endPad, y = b.y - uy * endPad;
+    ctx.save();
+    ctx.strokeStyle = tone === 'yellow' ? (curTheme() === 'light' ? '#916000' : '#f2bb53') : highlightColor();
+    ctx.lineWidth = dashed ? 1.6 : 2;
+    ctx.setLineDash(dashed ? [5, 4] : []);
+    ctx.beginPath(); ctx.moveTo(a.x + ux * startPad, a.y + uy * startPad); ctx.lineTo(x, y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(x - ux * 7 - uy * 4, y - uy * 7 + ux * 4);
+    ctx.lineTo(x, y); ctx.lineTo(x - ux * 7 + uy * 4, y - uy * 7 - ux * 4); ctx.stroke();
+    ctx.restore();
+  }
+}
+
 const communicationBeams = [];
 function drawCommunicationActivity() {
   const renderer = window.dshCommunicationView;
@@ -2591,27 +2695,33 @@ function draw() {
     .filter(Boolean)
     .sort((a, b) => labelPriority(b) - labelPriority(a))
     .forEach((n, i) => labelRank.set(n.id, i));
-  drawEdges();
+  const focus = focusOverlay();
+  drawEdges(focus);
+  if (focus) drawDirectedRoutes(focus.routes);
   drawCommunicationActivity();
   const order = [...proj.entries()].sort((a, b) => b[1].z - a[1].z);
   for (const [id, p] of order) {
     const n = lookupNode(id);
     if (!n) continue;
-    const dimmed = Boolean(selectedId && id !== selectedId && !neighbor(id));
-    const r = drawNode(n, p, dimmed, id === selectedId);
-    textLabel(n, p, r, dimmed);
+    const dimmed = focus ? !focus.endpoints.has(id) : Boolean(selectedId && id !== selectedId && !neighbor(id));
+    const highlighted = focus?.endpoints.has(id);
+    const r = drawNode(n, p, dimmed, focus ? id === focus.root : id === selectedId, highlighted);
+    textLabel(n, p, r, dimmed, highlighted);
     n._r = r;
   }
-  if (selectedId && proj.has(selectedId)) {
-    const p = proj.get(selectedId), n = lookupNode(selectedId);
+  const ringId = focus ? focus.root : selectedId;
+  if (ringId && proj.has(ringId)) {
+    const p = proj.get(ringId), n = lookupNode(ringId);
     const rr = (n._r || 6) + 9;
     ctx.save();
-    ctx.shadowColor = C.accent; ctx.shadowBlur = 16;
-    ctx.strokeStyle = C.accent; ctx.globalAlpha = 0.95; ctx.lineWidth = 2;
+    if (!focus) { ctx.shadowColor = C.accent; ctx.shadowBlur = 16; }
+    ctx.strokeStyle = focus ? highlightColor() : C.accent; ctx.globalAlpha = 0.95; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, Math.PI * 2); ctx.stroke();
-    ctx.shadowBlur = 0; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.arc(p.x, p.y, rr + 5, 0, Math.PI * 2); ctx.stroke();
-    ctx.setLineDash([]); ctx.restore();
+    if (!focus) {
+      ctx.shadowBlur = 0; ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.arc(p.x, p.y, rr + 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
   }
   drawRetired();
   drawTriad();
@@ -2898,7 +3008,7 @@ function renderDetail(n) {
   if (isUnregistered(n)) badge('未注册空槽', 'ink');
   head.appendChild(badges);
   body.appendChild(head);
-  if (n.hint) { const c = dCard('说明'); c._bd.appendChild(dNote(n.hint)); body.appendChild(c); }
+  body.appendChild(graphRelationships(n, liveRow?.postId));
 
   /* ── 岗位（账本）：点岗位或负责人时，把账本里的真实状态摆出来（2026-11-24）──
      图是快照，账本才是"现在谁在这个岗"。这里只说账本里有的字段：状态、版本、现任、
@@ -2965,7 +3075,15 @@ function renderDetail(n) {
   } else ec._bd.appendChild(dNote('没有记录证据——不补、不猜。'));
   body.appendChild(ec);
 
-  // 关系卡
+  const sc = dCard('数据来源');
+  sc._bd.appendChild(dNote(SNAPSHOT_META.hasSnapshot
+    ? 'space.json · views.topology.nodes["' + n.id + '"] · generatedAt ' + fmtTime(snapGeneratedAt())
+    : '/state（实时）· ' + String(n.id) + ' · 本页没有快照，节点全部来自当前账本'));
+  body.appendChild(sc);
+  paintGraphHooks();
+}
+
+function graphRelationships(n, postId) {
   const out = EDGES.filter((e) => e.from === n.id);
   const inc = EDGES.filter((e) => e.to === n.id);
   const rc = dCard('关系', out.length + inc.length);
@@ -2985,32 +3103,62 @@ function renderDetail(n) {
   if (out.length) { rc._bd.appendChild(el('div', 'gl', '对外（出）')); out.forEach((e) => addRel(e, 'out')); }
   if (inc.length) { rc._bd.appendChild(el('div', 'gl', '被指向（入）')); inc.forEach((e) => addRel(e, 'in')); }
   if (!out.length && !inc.length) rc._bd.appendChild(dNote('没有已核对的关系——不画假线。'));
-  body.appendChild(rc);
+  if (postId) {
+    const hooks = el('div');
+    hooks.id = 'graph-post-hooks';
+    rc._bd.appendChild(el('div', 'gl', '当前事件挂钩'));
+    rc._bd.appendChild(hooks);
+  }
+  return rc;
+}
 
-  /* 2026-11-25（Demo 前缺陷④）：**取消跨视图映射**。
-     体系拓扑图与文件三维图各自独立：拓扑不再提供「在网络视图查看」入口，
-     也就不再发 space-goto 让外层切视图、更不会把拓扑的选中/筛选带到文件图去。
-     两张图各自保留自己的关系、详情、搜索与布局；左栏 ↔ 本图 的同语义联动照旧。
-     数据侧的 space.json · crossLinks 仍由构建器产出（它描述的是"实体↔机制/文件"的既有事实），
-     只是本页不再拿它做跳转与收缩——「流光」是后续计划，本轮不做。 */
+function paintGraphHooks() {
+  const section = $('graph-post-hooks');
+  const postId = liveRowOfNode(byId.get(selectedId))?.postId;
+  if (!section || !postId) return;
+  const rows = window.dshCommunicationView?.postHookRows(selectedHookPost === postId ? selectedHooks || [] : [],
+    (id) => [...LIVE.byKey.values()].find((row) => row.postId === id)?.name || id) || [];
+  const empty = selectedHookPost !== postId || selectedHooks === undefined ? '正在读取当前挂钩…' :
+    selectedHooks === null ? '当前挂钩暂不可用。' : '暂无当前事件挂钩。';
+  section.replaceChildren(...(rows.length ? rows.map(([label, value]) => dRow(label, value)) : [dNote(empty)]));
+}
 
-  const sc = dCard('数据来源');
-  sc._bd.appendChild(dNote(SNAPSHOT_META.hasSnapshot
-    ? 'space.json · views.topology.nodes["' + n.id + '"] · generatedAt ' + fmtTime(snapGeneratedAt())
-    : '/state（实时）· ' + String(n.id) + ' · 本页没有快照，节点全部来自当前账本'));
-  body.appendChild(sc);
+async function refreshSelectedHooks() {
+  const id = selectedId;
+  const postId = liveRowOfNode(byId.get(id))?.postId || null;
+  if (postId !== selectedHookPost) {
+    selectedHookPost = postId;
+    selectedHooks = undefined;
+    paintGraphHooks();
+    markDirty();
+  }
+  graphHooksRequest?.abort();
+  graphHooksRequest = null;
+  if (!postId || !window.dshCommunicationView) return;
+  const controller = new AbortController();
+  graphHooksRequest = controller;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]);
+  const data = await window.dshCommunicationView.readPostHooks(ORIGIN, postId, signal).catch(() => null);
+  if (graphHooksRequest !== controller || selectedId !== id) return;
+  graphHooksRequest = null;
+  selectedHooks = data;
+  paintGraphHooks();
+  markDirty();
 }
 
 const DETAIL_EMPTY_HTML = $('detailBody').innerHTML;   // 首屏那套说明，清选后原样还原
 function select(id) {
+  pendingPostSelection = null;
   if (window.parent !== window) {
     /* 把"这个节点代表哪个会话"一并报回去：候选不带体系底图之后，左栏不可能再用
        "短号 → 快照节点 id"的旧表对上右栏的节点 id，只能靠这个 sessionId 对上。 */
     const selNode = id ? byId.get(id) : null;
     const sid = selNode && selNode.props ? (selNode.props.sessionId || null) : null;
-    try { parent.postMessage({ type: 'space-select', id: id || null, sessionId: sid }, '*'); } catch (e) {}
+    const postId = liveRowOfNode(selNode)?.postId || null;
+    try { parent.postMessage({ type: 'space-select', id: id || null, sessionId: sid, postId }, '*'); } catch (e) {}
   }
   selectedId = id || null;
+  void refreshSelectedHooks();
   markDirty();
   const n = id ? byId.get(id) : null;
   if (!n) {
@@ -3792,16 +3940,31 @@ function loop(ts) {
 /* blob: 文档没有 base 路径 → 资源与跳转一律用 origin 拼绝对地址（file: 下退回相对） */
 const ORIGIN = window.__ORIGIN || '';
 const abs = (p) => (ORIGIN ? ORIGIN + '/api/dsh-domain-bridge/hub/view/' : '') + p;
-if (window.parent !== window && new URLSearchParams(location.search).get('embed') === '1') {
+if (ORIGIN) {
   const script = document.createElement('script');
   script.src = abs('communication.js');
-  script.onload = markDirty;
+  script.onload = () => { void refreshSelectedHooks(); markDirty(); };
+  script.onerror = () => { selectedHooks = null; paintGraphHooks(); };
   document.head.append(script);
+}
+if (window.parent !== window && new URLSearchParams(location.search).get('embed') === '1') {
   const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)');
   window.addEventListener('message', (event) => {
-    if (event.source !== window.parent || ![location.origin, 'null'].includes(event.origin) ||
-        event.data?.type !== 'dsh-communication-beam') return;
+    if (event.source !== window.parent || ![location.origin, 'null'].includes(event.origin)) return;
     const signal = event.data;
+    if (signal?.type === 'dsh-topology-highlight') {
+      if (signal.channel === 'hover-post') postHover = signal.value || null;
+      if (signal.channel === 'select-post') {
+        postHover = null;
+        pendingPostSelection = signal.value || null;
+        applyPendingPostSelection();
+      }
+      if (signal.channel === 'traffic') trafficHover = Array.isArray(signal.value) ? signal.value : [];
+      if (signal.channel === 'refresh-hooks') void refreshSelectedHooks();
+      markDirty();
+      return;
+    }
+    if (signal?.type !== 'dsh-communication-beam') return;
     if (signal.clear) communicationBeams.length = 0;
     else if (allowMotion.matches && ['message', 'event'].includes(signal.kind) && typeof signal.to === 'string') {
       communicationBeams.push({ ...signal, start: performance.now() });
