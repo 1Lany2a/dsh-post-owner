@@ -50,6 +50,7 @@ export function normalizeActor(raw) {
     instance: textOf(host.instance),
     generation: textOf(actor.generation) || textOf(host.generation) || '',
     method,
+    ...(authentication.postAssignment !== undefined && { postAssignment: authentication.postAssignment }),
     requestId: textOf(actor.requestId),
   }
 }

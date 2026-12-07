@@ -129,7 +129,6 @@ const EXPECTED = [
   'terminate',
   'set_duty',
   'board',
-  'send',
   'changelog_write',
   'postlog_write',
   'desk_save_segment',
@@ -188,6 +187,7 @@ try {
   console.warn = originalWarn
   delete process.env.DSH_COMM_TEST_OPT_IN
 }
+ok(!registered.has('send'), '通信未配置时也没有绕过内核的发送工具')
 ok(optedInTools.has('comm_send') && !optedInTools.has('send'), '启用通信服务时，岗位消息只能通过统一判权入口')
 
 const headlessTools = new Map()

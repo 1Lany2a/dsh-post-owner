@@ -35,6 +35,7 @@ import { optionalService, resolveWakeWiring, resumeSession } from '../session-fa
 import { createDshCommunicationAdapter } from './adapter.js'
 import { createJournal, journalFileFor } from './journal.js'
 import { normalizeEndpoint, createHttpTransport } from './transport.js'
+import { startCodexCommunication } from '../../codex/communication.js'
 import { buildCommunicationTools } from './tools.js'
 import { hostMessageIdFor, resolveSessionIdentity } from './format.js'
 import { registerCommunicationRolePrompt } from './role-prompt.js'
@@ -478,7 +479,7 @@ export function registerDshCommunication(ctx, { raw, config = {}, env = process.
   })
 
   const toolDefinitions = buildCommunicationTools(adapter)
-  const disposers = []
+  const disposers = [startCodexCommunication({ stateDir, adapter, warn })]
   for (const definition of toolDefinitions) {
     try {
       const dispose = registerTool(ctx, definition, { stateDir: config.stateDir })

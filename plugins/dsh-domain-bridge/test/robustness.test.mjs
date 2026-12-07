@@ -342,7 +342,8 @@ function mount(options = {}) {
 /** 所有工具回执的留档：R42 统一做 JSON round-trip 无损校验。 */
 const receipts = []
 async function call(m, toolName, args = {}, exec = {}, label = toolName) {
-  const definition = m.registered.get(toolName)
+  // Legacy delivery behavior is exercised directly after the tool left the public registry.
+  const definition = toolName === 'send' ? messagingMod.buildSendTool(m.ctx, m.config) : m.registered.get(toolName)
   ok(Boolean(definition), `${label}：工具 ${toolName} 没注册`)
   const out = await definition.execute(args, exec)
   scanLossless(out, `${label}.<result>`)
@@ -1332,7 +1333,7 @@ kase('R61', '1.0 身份口径：无岗会话 send 不报错，self.onDuty=false 
   eq(out.wouldDeliverTo.id, ID.A, 'R61/d 但岗位照旧解析到账本里的负责人 A（发送者无岗不影响投递）')
 })
 
-kase('R49', '接线不变式：工具面 = **12 个**（本轮加 set_duty）+ 都没有 force 参数 + 8 个旧名字不再注册', async () => {
+kase('R49', '接线不变式：未启用通信内核时无发送工具，岗位工具仍完整', async () => {
   const m = mount({})
   const SURFACE = [
     'post',
@@ -1342,13 +1343,12 @@ kase('R49', '接线不变式：工具面 = **12 个**（本轮加 set_duty）+ �
     'terminate',
     'set_duty',
     'board',
-    'send',
     'create_domain_session',
     'list_models',
     'set_model',
     'set_default_model',
   ]
-  eq(m.registered.size, 12, `应有 12 个工具（实际 ${m.registered.size}：${[...m.registered.keys()].sort().join(', ')}）`)
+  eq(m.registered.size, 11, `应有 11 个工具（实际 ${m.registered.size}：${[...m.registered.keys()].sort().join(', ')}）`)
   eq([...m.registered.keys()].sort(), [...SURFACE].sort(), '工具面必须与本轮清单逐字一致')
   for (const name of SURFACE) {
     const props = m.registered.get(name).parameters?.properties || {}
@@ -1358,6 +1358,7 @@ kase('R49', '接线不变式：工具面 = **12 个**（本轮加 set_duty）+ �
   // 但**不能再注册**——否则模型会继续按旧故事调用。
   for (const gone of [
     'list_domain_sessions',
+    'send',
     'send_to_domain',
     'claim_domain',
     'release_domain',

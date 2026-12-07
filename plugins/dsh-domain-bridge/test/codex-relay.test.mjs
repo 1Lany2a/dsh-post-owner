@@ -10,6 +10,7 @@ import { LOCAL_ACTOR_ID, readBook } from '../lib/core/posts.js'
 import { openCodexRelay } from '../lib/adapters/codex/relay.js'
 import { desktopThreadState } from '../lib/adapters/codex/desktop.js'
 import { desktopRelayBindings, pendingRelayMessages, queueRelayMessage, readRelayBinding, relayBindingPath, resolveRelayDelivery } from '../lib/adapters/codex/relay-store.js'
+import { startCodexCommunication, submitCodexCommunication } from '../lib/adapters/codex/communication.js'
 import { createDshCodexRelay } from '../lib/adapters/dsh/codex-relay.js'
 import { archivedWakeSources } from '../lib/adapters/dsh/session-factory.js'
 import { buildSendTool, loadInbox } from '../lib/adapters/dsh/messaging.js'
@@ -143,10 +144,9 @@ check(queueRelayMessage(stateDir, desktopBinding, 'codex', {
 
 const cli = fileURLToPath(new URL('../bin/post-owner.mjs', import.meta.url))
 const cliOptions = { encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: threadId } }
-const dispatch = JSON.parse(execFileSync(process.execPath, [
-  cli, 'relay-send', '--state-dir', stateDir, '--post', desktopWorker.postId,
-  '--message', 'Desktop project task', '--operation-id', 'desktop-dispatch',
-], cliOptions))
+const dispatch = queueRelayMessage(stateDir, desktopBinding, 'codex', {
+  senderId: desktopActor, targetPostId: desktopWorker.postId, message: 'Desktop project task', operationId: 'desktop-dispatch',
+})
 check(dispatch.status, 'pending')
 const deskDeliveries = []
 const workerAgent = { id: desktopSessionId, followup: (payload) => deskDeliveries.push(payload) }
@@ -341,13 +341,12 @@ function uxRun(...args) {
   return JSON.parse(call.stdout)
 }
 check(uxRun('relay-content').code, 'CODEX_POST_REQUIRED')
-const uxReport = uxRun('relay-send', '--post', vacantLead.postId, '--message', 'Interface inventory ready', '--operation-id', 'ux-report')
+const sendLegacy = (from, targetPostId, message, operationId) =>
+  queueRelayMessage(stateDir, from, 'codex', { senderId: from.actorId, targetPostId, message, operationId })
+const uxReport = sendLegacy(uxBinding, vacantLead.postId, 'Interface inventory ready', 'ux-report')
 check(uxReport.status, 'pending')
-check(uxRun('relay-send', '--post', desktopWorker.postId, '--message', 'Outside lead link', '--operation-id', 'ux-denied').reason, 'relay-post-not-authorized')
-const uxTask = JSON.parse(execFileSync(process.execPath, [
-  cli, 'relay-send', '--state-dir', stateDir, '--post', uxPost.postId,
-  '--message', 'Inventory the current frontend and interfaces', '--operation-id', 'ux-task',
-], cliOptions))
+check(sendLegacy(uxBinding, desktopWorker.postId, 'Outside lead link', 'ux-denied').reason, 'relay-post-not-authorized')
+const uxTask = sendLegacy(bound.find((item) => item.threadId === threadId), uxPost.postId, 'Inventory the current frontend and interfaces', 'ux-task')
 check(uxTask.status, 'pending')
 const uxDeliveries = []
 const twoThreadRelay = createDshCodexRelay(desktopCtx, desktopConfig, {
@@ -366,4 +365,30 @@ try {
   twoThreadRelay.stop()
 }
 
+const calls = []
+const stopCommands = startCodexCommunication({ stateDir, adapter: {
+  async send(request) { calls.push(request); return { ok: true, messageId: 'msg_formal' } },
+} })
+try {
+  const args = { target: vacantLead.postId, message: 'Formal role message', operationId: 'formal-ux' }
+  check(await submitCodexCommunication(stateDir, { ...uxBinding, operationId: 'prior-assignment' }, 'send', args),
+    { ok: false, reason: 'codex-assignment-changed' })
+  check(calls.length, 0)
+  check((await submitCodexCommunication(stateDir, uxBinding, 'send', args)).messageId, 'msg_formal')
+  check(calls[0].exec, { agent: { id: uxActor }, postAssignment: { postId: uxPost.postId, tenure: uxBinding.operationId } })
+} finally { stopCommands() }
+
+const pendingLegacy = sendLegacy(uxBinding, vacantLead.postId, 'Old direct traffic', 'closed-legacy')
+let directAttempts = 0
+const ownerOnlyRelay = createDshCodexRelay(desktopCtx, desktopConfig, {
+  allowLegacy: false, allowPostMessages: false,
+  threadState: async () => 'available',
+  desktopSender: async () => async () => { directAttempts++; return 'accepted' },
+})
+ownerOnlyRelay.resume()
+try {
+  await new Promise((resolve) => setTimeout(resolve, 1150))
+  check(directAttempts, 0)
+  check(loadInbox(stateDir, vacantLead.postId).records.find(({id}) => id === pendingLegacy.messageId)?.status, 'pending')
+} finally { ownerOnlyRelay.stop() }
 console.log(`[codex-relay] 用例 ${cases} 条全部通过`)

@@ -17,6 +17,18 @@
 
 登录所有者工作台，确认消息流和事件流可读，再点开「文件三维图」并选中节点查看详情。正式包包含图数据。已有自定义 `spaceDir` 时，需使用该版本的完整资源。设置 `enabled: false` 可关闭通信并保留数据。已有外置 `endpoint` 时继续使用外置内核。
 
+## Codex 岗位通信
+
+在宿主已指派岗位的 Codex 聊天里，运行安装包内的 `bin/post-owner.mjs`。CLI 从当前聊天环境和岗位账本确定任职，桌面宿主复核当前任期后调用正式内核。命令必须和 DSH 使用同一个本地账户与账本目录。
+
+```powershell
+node <installed-package>/bin/post-owner.mjs comm-send --post <post-id> --operation-id <operation-id> --message "<text>"
+node <installed-package>/bin/post-owner.mjs comm-receive
+node <installed-package>/bin/post-owner.mjs comm-ack --message-id <msg-id> --operation-id <operation-id>
+```
+
+Codex 岗位消息由收件方主动领取。 `comm-inbox` 可以重查已领取消息。旧命令 `relay-send` 调用同一正式发送入口。回执超时后，发送重试沿用原操作号。跨项目仅允许有资格的主岗按岗位地址走体系层。启用通信后可在工作台核对 `msg_` 和实际接收状态。
+
 ## 独立部署准备
 
 1. 保存当前 DSH 配置、旧插件安装包和启动方式。记录原来使用的岗位账本目录及工作台资源目录。已有通信数据库时，停掉该库的写入进程后备份，再由候选内核打开。

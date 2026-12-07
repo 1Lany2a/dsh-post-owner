@@ -23,7 +23,7 @@ export async function resolveRelayWakeWiring(ctx, config, sessionId) {
   return wiring
 }
 
-export function createDshCodexRelay(ctx, config, { allowLegacy = true, desktopSender = findDesktopSender, threadState = desktopThreadState } = {}) {
+export function createDshCodexRelay(ctx, config, { allowLegacy = true, allowPostMessages = true, desktopSender = findDesktopSender, threadState = desktopThreadState } = {}) {
   const stateDir = stateRoot(config.stateDir)
   let timer
   let busy = false
@@ -37,6 +37,7 @@ export function createDshCodexRelay(ctx, config, { allowLegacy = true, desktopSe
   }
 
   function sendToCodex(book, target, args, exec) {
+    if (!allowPostMessages) return { delivered: false, reason: 'communication-core-required' }
     const lookup = resolvePostByLedger(book, target)
     if (lookup.status !== 'hit') return null
     const binding = bindings(book).find((item) => item.postId === lookup.post.postId)
@@ -119,7 +120,7 @@ export function createDshCodexRelay(ctx, config, { allowLegacy = true, desktopSe
     busy = true
     try {
       for (const binding of bindings(readBook(stateDir).book)) {
-        for (const postId of binding.dshPostIds) {
+        for (const postId of allowPostMessages ? binding.dshPostIds : []) {
           for (const record of pendingRelayMessages(stateDir, postId, 'dsh')) {
             if (stopped) return
             await deliver(binding, record)
@@ -127,6 +128,7 @@ export function createDshCodexRelay(ctx, config, { allowLegacy = true, desktopSe
         }
         if (!binding.desktop || stopped) continue
         const waiting = pendingRelayMessages(stateDir, binding.postId, 'codex')
+          .filter((record) => allowPostMessages || record.ownerPostDraft)
         const sender = waiting.length ? await desktopSender() : null
         if (sender) for (const record of waiting) await deliverToCodex(binding, record, sender)
       }

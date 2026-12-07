@@ -683,9 +683,22 @@ export function openCommunicationStore({
     }
   }
 
+  function messageLedger(actor) {
+    const book = snapshot()
+    if (actor.postAssignment !== undefined) {
+      const post = book.byId.get(actor.postAssignment?.postId)
+      const tenure = actor.postAssignment?.tenure
+      if (!post || post.terminatedAt || post.ownerSessionId !== actor.id || typeof tenure !== 'string' || !tenure ||
+          tenureOf(post) !== tenure || post.meta?.codexRelay?.operationId !== tenure) {
+        fail('codex-assignment-changed', 409, 'Codex 岗位任期已变化')
+      }
+    }
+    return book
+  }
+
   function send(actor, input) {
     requireSessionActor(actor)
-    const book = snapshot()
+    const book = messageLedger(actor)
     const access = accessOf(book, actor.id)
     const target = addressOf(input?.target)
     const handoff = access.posts.length ? null : authorizeSend(book, access, target)
@@ -2717,7 +2730,7 @@ export function openCommunicationStore({
 
   function list(actor, input) {
     requireSessionActor(actor)
-    const book = snapshot()
+    const book = messageLedger(actor)
     const access = accessOf(book, actor.id)
     // 无岗/离岗会话仍能读**自己会话地址**的收发记录（契约 §4.3 末行、§14.3「旧任保留会话记录」）；
     // 岗位历史那部分由 postIds 决定，无岗时为空，自然不会泄露前任岗位消息。
@@ -2826,7 +2839,7 @@ export function openCommunicationStore({
    */
   function acknowledge(actor, input) {
     requireSessionActor(actor)
-    snapshot()
+    messageLedger(actor)
     const operationId = requireText(input?.operationId, 'operationId', 200)
     const messageId = requireText(input?.messageId, 'messageId', 200)
     const principalKey = `session:${actor.id}`

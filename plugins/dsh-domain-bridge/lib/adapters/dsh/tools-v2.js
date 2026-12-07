@@ -85,6 +85,7 @@ async function withDelivery(result, receipt, { ctx, config, exec, actorSessionId
   const detail = (receipt && receipt.detail) || {}
   const postId = textOf(receipt.postId)
   if (!postId) return result
+  if (config.governedMessaging) return { ...result, contextDelivery: { attempted: false, reason: 'read-current-post-context' } }
   const delivery = await deliverPostContext({
     ctx,
     config,
@@ -161,6 +162,7 @@ async function withReleaseNotify(receipt, { ctx, config, exec, actorSessionId })
     return { ...receipt, notify: { attempted: false, reason: 'self-release' } }
   }
 
+  if (config.governedMessaging) return { ...receipt, notify: { attempted: false, reason: 'communication-ledger-events' } }
   const send = findSendDefinition(ctx, config)
   if (!send) {
     warn(`[${RELEASE_NOTIFY_TRACE}] traceId=${textOf(receipt.operationId) || 'none'} 代退役 ${previousOwner} 的通知**没发**：拿不到 send 定义。`)

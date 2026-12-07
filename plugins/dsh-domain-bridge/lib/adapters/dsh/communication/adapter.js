@@ -101,11 +101,11 @@ export function createDshCommunicationAdapter({
     try { await ownership } finally { ownership = null }
   }
 
-  function actorFor(sessionId) {
+  function actorFor(sessionId, postAssignment) {
     return {
       principal: { type: 'session', id: sessionId },
       host: { id: 'dsh', instance },
-      authentication: { method: 'host-attested' },
+      authentication: { method: 'host-attested', ...(postAssignment && { postAssignment }) },
       generation,
       requestId: `req-${randomUUID()}`,
     }
@@ -159,7 +159,7 @@ export function createDshCommunicationAdapter({
       await ensureRegistered(who.sessionId, who.cwd)
       const operationId = String(args?.operationId || '').trim() || `op-${randomUUID()}`
       const result = await transport.post('message.send', {
-        actor: actorFor(who.sessionId),
+        actor: actorFor(who.sessionId, exec.postAssignment),
         operationId,
         target: checked.target,
         text: checked.text,
@@ -305,7 +305,7 @@ export function createDshCommunicationAdapter({
       // The core commits the release before returning tool content. Preview is metadata only.
       const claim = pending && args?.claim !== false
       const result = await transport.post('message.list', {
-        actor: actorFor(who.sessionId),
+        actor: actorFor(who.sessionId, exec.postAssignment),
         box: args?.box ? String(args.box) : 'inbox',
         pending,
         ...(pending ? { claim } : {}),
@@ -398,7 +398,7 @@ export function createDshCommunicationAdapter({
       await ensureRegistered(who.sessionId, who.cwd)
       const operationId = String(args?.operationId || '').trim() || `ack-${randomUUID()}`
       const result = await transport.post('message.ack', {
-        actor: actorFor(who.sessionId),
+        actor: actorFor(who.sessionId, exec.postAssignment),
         messageId,
         operationId,
       })

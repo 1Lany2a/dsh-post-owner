@@ -7,7 +7,7 @@
  *      岗位留成空岗）· terminate（终结**空岗**，成墓碑、postId 永不复用）
  *   ② 职责维护：set_duty（改账本 `post.note`；有管理权限的主体才能改，现任只能提建议）
  *   ③ 告示板：board（三态岗位表 + 计数 + 最近事件；只读，任何会话都能看；给 `postId` 读岗位正文）
- *   ④ 通讯：send（按岗位或会话投递；目标离线如实报不可达；**没有 force**）
+ *   ④ 通讯：由通信内核判权、持久化和记录送达证据
  *   ⑤ 会话工厂：create_domain_session（建真会话并排开工任务）
  *   ⑥ 模型：list_models / set_model / set_default_model
  *
@@ -26,7 +26,6 @@ import { VERSION, resolveRuntime, stateRoot } from './core/shared.js'
 import path from 'node:path'
 import { ensureSystemPost } from './core/primitives.js'
 import { warn, registerTool } from './adapters/dsh/tools.js'
-import { buildSendTool } from './adapters/dsh/messaging.js'
 import { createDshCodexRelay } from './adapters/dsh/codex-relay.js'
 import { verifyDesktopThread } from './adapters/codex/desktop.js'
 // v1.0（T4）：五条原语的宿主工具面（身份只认 exec.agent.id；没有 force）。
@@ -76,8 +75,10 @@ const bridge = {
       const runtime = resolveRuntime(rawConfig)
       const communicationConfig = managed?.config ?? rawConfig?.communication
       const communicationEnv = managed?.env ?? process.env
-      const governedMessaging = communicationConfig?.enabled !== false && Boolean(String(communicationConfig?.endpoint ?? '').trim())
+      const governedMessaging = communicationConfig?.enabled !== false &&
+        (communicationConfig?.managed === true || Boolean(String(communicationConfig?.endpoint ?? '').trim()))
       const config = {
+        governedMessaging: true,
         home: runtime.home,
         configFile: runtime.configFile,
         indexFile: runtime.indexFile,
@@ -139,10 +140,10 @@ const bridge = {
       })
       if (!boot.ok) warn(`System post provisioning unavailable: ${boot.message}`)
       const codexRelay = createDshCodexRelay(ctx, config, {
-        allowLegacy: rawConfig?.codexRelay === true || process.env.DSH_DOMAIN_BRIDGE_CODEX_RELAY === '1',
+        allowLegacy: false,
+        allowPostMessages: false,
       })
       const defs = {
-        send: buildSendTool(ctx, config, codexRelay),
         create: buildCreateSessionTool(ctx, config),
         listModels: buildListModelsTool(ctx, config),
         setModel: buildSetModelTool(ctx, config),
@@ -175,32 +176,11 @@ const bridge = {
       // 而全仓测试一条都没红：apply 的契约是"永不抛"，测试只断言"不抛"。
       let postOwnerTools = null
       try {
-        // Lifecycle notices still use the internal sender after a committed ledger change.
-        postOwnerTools = buildPostOwnerTools(ctx, governedMessaging ? { ...config, defs } : config)
+        postOwnerTools = buildPostOwnerTools(ctx, config)
         // 1.0（体系主 2026-11-02）：命令层走**独立通道** `primitives`。
         // 不再往 `defs` 里塞 `postClaim` 这种近名键——那正是"同名不同物"这个坑的复刻。
         for (const definition of Object.values(postOwnerTools)) {
           registerTool(ctx, definition, { stateDir: config.stateDir })
-        }
-        // T9/J11：通讯面在 1.0 里保留（退役/无岗也要能收发）。新入口叫 `send`，**参数表里没有 force**：
-        // 内部转调旧投递实现，但把 force 从入口一层就剥掉（不是隐藏，是新面根本不声明）。
-        const sendDef = defs.send
-        if (sendDef && !governedMessaging) {
-          const { force: _force, ...sendProps } = (sendDef.parameters && sendDef.parameters.properties) || {}
-          const sendV2 = {
-            name: 'send',
-            description:
-              '**投递消息**（通讯面）：把一条消息投给一个岗位或会话。身份只认宿主；' +
-              '没有 force（1.0 不再有「暂停放行」这个概念）。目标离线时如实报不可达。',
-            parameters: { type: 'object', properties: sendProps },
-            output: sendDef.output,
-            async execute(args, exec) {
-              const clean = { ...(args || {}) }
-              delete clean.force
-              return sendDef.execute(clean, exec)
-            },
-          }
-          registerTool(ctx, sendV2, { stateDir: config.stateDir })
         }
       } catch (error) {
         // 新工具注册失败不许影响旧工具可用（apply 永不抛是既有纪律）。
@@ -303,7 +283,7 @@ const bridge = {
       warn(
         // 1.0 工具面：**逐条点名**，不许只报个数字（数字对了但漏注册某个工具，没人看得出来）。
         `loaded v${VERSION} (tools: create_domain_session, list_models, set_model, set_default_model, ` +
-          `post, claim, handoff, release, terminate, set_duty, board${governedMessaging ? '' : ', send'}; ` +
+          `post, claim, handoff, release, terminate, set_duty, board; ` +
           `home: ${config.home || '(none)'}; ` +
           `config: ${runtime.configFile || '(none)'}${runtime.configError ? ` [read failed: ${runtime.configError}]` : ''}; ` +
           `indexFile: ${config.indexFile} [${runtime.indexFileSource}]; ` +
