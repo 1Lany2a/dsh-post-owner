@@ -658,10 +658,10 @@ export function createDshCommunicationAdapter({
       if (reason !== lastLeaseWarning) log(`通信实例运行暂缓：${reason}`)
       lastLeaseWarning = reason
     }
-    if (autoDeliver) {
+    if (autoDeliver || host.codexWake) {
       timer = setInterval(() => {
         if (inFlight) return
-        inFlight = tick().then(() => { lastLeaseWarning = null }).catch(warnOnce).finally(() => { inFlight = null })
+        inFlight = tick({ autoDeliver }).then(() => { lastLeaseWarning = null }).catch(warnOnce).finally(() => { inFlight = null })
       }, every)
       timer.unref?.()
     }

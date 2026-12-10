@@ -15,7 +15,7 @@
  *   commands: post | claim | handoff | release | terminate | status
  *             recover-system-post               （本机维护：既有空缺体系主岗的代认领）
  *             release-stale-system-post         （本机维护：结束不可用的体系主岗任期）
- *             comm-send --post <id> --operation-id <id> --message <text>
+ *             comm-send --post <id> --operation-id <id> --message <text> [--policy <queue|wake>]
  *             comm-receive | comm-inbox | comm-ack --message-id <id> --operation-id <id>
  *             relay-content                     （当前 Codex 项目主岗的内容与版本）
  *             relay-content --segment <duty|projectGoal|projectConstraints|projectCrossPost|longTerm|shortTasks> --text <text>
@@ -305,7 +305,7 @@ async function main() {
     }
     const action = command === 'relay-send' ? 'send' : command.slice(5)
     const result = await submitCodexCommunication(stateDir, binding, action, {
-      target: f.post, message: f.message, operationId: f['operation-id'],
+      target: f.post, message: f.message, operationId: f['operation-id'], policy: f.policy,
       messageId: f['message-id'], limit: Number(f.limit) || undefined,
       correlationId: f['correlation-id'], forwardOfMessageId: f['forward-of-message-id'],
     })

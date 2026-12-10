@@ -7,7 +7,7 @@
  *   · 身份注入与登记；
  *   · send → claim → start → followup → finish(delivered) → ack；
  *   · 混合拓扑的授权管理、目录与未授权拒绝；
- *   · queue 空闲时回队（start 不发生）、目标开跑后重新领取并投递；
+ *   · queue 在线空闲时静默注入、目标离线时按宿主条件等待；
  *   · comm_messages(pending) 工具领取路径的 claim=True + attemptId + report(delivered)。
  *
  * 只写系统临时目录；不碰日常宿主、不写真实账本。
@@ -30,6 +30,7 @@ import {
   openCommunicationStore,
 } from '../lib/communication/index.js'
 import { createDshCommunicationAdapter } from '../lib/adapters/dsh/communication/adapter.js'
+import { createCodexWakeHost } from '../lib/adapters/codex/delivery.js'
 import { buildCommunicationTools } from '../lib/adapters/dsh/communication/tools.js'
 import { startManagedCommunication, usesManagedCommunication } from '../lib/adapters/dsh/communication/managed.js'
 import { createHttpTransport } from '../lib/adapters/dsh/communication/transport.js'
@@ -479,6 +480,76 @@ async function verifyTaskDependencies() {
   assert.doesNotMatch(notices[0].message.content[0].text, /UPSTREAM-NOTES-NOT-IN-DEPENDENCY|comm_ack/)
 }
 
+
+async function exerciseCodexPush() {
+  const threadId = randomUUID()
+  const actorId = 'codex-' + threadId
+  const postId = 'alpha:p4'
+  const tenure = 'codex-http-tenure'
+  const receiver = makePost({ postId, name: 'codex', layer: 'domain', project: 'alpha', owner: actorId, tenure })
+  receiver.meta.codexRelay = { threadId, operationId: tenure }
+  const file = path.join(dir, 'posts.json')
+  const ledger = JSON.parse(fs.readFileSync(file, 'utf8'))
+  ledger.posts[postId] = receiver
+  fs.writeFileSync(file, JSON.stringify(ledger))
+  const prompts = []
+  let available = true
+  const codexWake = createCodexWakeHost({
+    stateDir: dir, platform: 'win32', threadState: async () => 'available',
+    desktopSender: async () => async (thread, text) => {
+      assert.equal(thread, threadId)
+      if (!available) return 'unavailable'
+      prompts.push(text)
+      return 'accepted'
+    },
+  })
+  const D = makeAdapter('codex-active', { codexWake })
+  const main = { agent: { id: 'session-A', cwd: 'D:/alpha' } }
+  const send = (target, message, policy) => A.send({ exec: main, args: { target, message, policy } })
+  const grants = { projects: ['alpha'] }
+  try {
+    const postMessage = await send(postId, 'Default queued message')
+    const sessionMessage = await send(actorId, 'Direct session message', 'queue')
+    for (const item of [postMessage, sessionMessage]) {
+      assert.equal(item.status, 'accepted', JSON.stringify(item))
+      assert.equal((await D.tick({ autoDeliver: false })).processed, 1)
+      const receipt = service.queryMessageDelivery(item, grants)
+      assert.equal(receipt.actualDeliveryMethod, 'codex-desktop')
+      assert.equal(receipt.received, false)
+      assert.ok(prompts.at(-1).startsWith('[msg:' + item.messageId + ']'))
+      assert.ok(prompts.at(-1).includes('comm-ack --state-dir'))
+    }
+    available = false
+    const unavailable = await send(postId, 'Retry on definite non-submission')
+    await D.tick({ autoDeliver: false })
+    assert.equal(service.queryMessageDelivery(unavailable, grants).deliveryState, 'queued')
+    assert.equal(prompts.length, 2)
+    service.pauseMessageDelivery({ messageId: unavailable.messageId, expectedRevision: 0, operationId: 'pause-codex-fixture' },
+      { actorId: 'fixture-owner', manageProjects: ['alpha'] })
+    available = true
+
+    for (const [eventType, policy] of [['task.progressed', 'inject'], ['task.blocked', 'wake']]) {
+      const hook = await A.createEventHook({ exec: main, args: {
+        targetPostId: postId, match: { eventTypes: [eventType] }, policy,
+      } })
+      assert.equal(hook.ok, true, JSON.stringify(hook))
+      const publish = buildCommunicationTools(J).find((tool) => tool.name === 'comm_publish_work_event')
+      const event = await publish.execute({ eventType, taskId: 'codex-push-fixture', summary: 'Codex delivery ' + policy },
+        { agent: { id: 'session-J' } })
+      assert.equal(event.ok, true, JSON.stringify(event))
+    }
+    assert.equal((await D.tick({ autoDeliver: false })).processed, 1)
+    assert.equal(prompts.length, 3)
+    assert.ok(prompts[2].startsWith('[ntf:'))
+    assert.ok(!prompts[2].includes('comm-ack'))
+    const notifications = store.inspect().deliveries.filter((row) => row.target_post === postId && row.kind === 'event')
+    assert.equal(notifications.find((row) => row.policy === 'inject')?.attempts, 0)
+    assert.equal(notifications.find((row) => row.policy === 'wake')?.state, 'delivered')
+  } finally {
+    D.stop()
+  }
+}
+
 async function run() {
   const nativeAbort = new AbortController()
   try {
@@ -546,7 +617,7 @@ async function run() {
   assert.equal(service.queryMessageWorkEvents({ messageId: sent.messageId }, { projects: ['alpha'] }).events[0].eventId, traced.eventId)
   assert.equal(service.getWorkEvent({ eventId: traced.eventId, scope: traced.scope }, { projects: ['alpha'] }).event.source.messageId, sent.messageId)
 
-  // queue 空闲：在 start 之前回队，不投递
+  // Online idle DSH accepts an ordinary queued message without running a model turn.
   host.running = false
   const sent2 = await A.send({
     exec: { agent: { id: 'session-A', cwd: 'D:/alpha' } },
@@ -555,15 +626,12 @@ async function run() {
   const before = delivered.length
   const tickIdle = await I.tick()
   assert.equal(tickIdle.processed, 1)
-  assert.equal(delivered.length, before)
-  assert.equal(store.inspect().deliveries.find((row) => row.message_id === sent2.messageId).state, 'queued')
-
-  // 核心对 queued 有 2 秒退避；开跑后重新领取并投递
-  host.running = true
-  await new Promise((resolve) => setTimeout(resolve, 2100))
-  const tick2 = await I.tick()
-  assert.equal(tick2.processed, 1)
   assert.equal(delivered.length, before + 1)
+  assert.equal(delivered.at(-1).mode, 'inject')
+  const idleReceipt = service.queryMessageDelivery(sent2, { projects: ['alpha'] })
+  assert.equal(idleReceipt.deliveryState, 'delivered')
+  assert.equal(idleReceipt.actualDeliveryMethod, 'inject')
+  assert.equal(idleReceipt.received, false)
 
   // 模拟 report 不可达，真实核心必须接受工具领取的租约兜底。
   host.running = false
@@ -869,6 +937,7 @@ async function run() {
   assert.equal((await user(`/${queued.messageId}`)).body.message.text, 'Reviewed queued body')
   const resumed = await user(`/${queued.messageId}/resume`, manager, { expectedRevision: edited.body.control.revision, operationId: 'resume-http' })
   assert.equal(resumed.body.control.paused, false)
+  await exerciseCodexPush()
   await exerciseDesktopUserRoutes(queued.messageId, resumed.body.control.revision, traced)
 } finally {
   nativeAbort.abort()
@@ -893,7 +962,7 @@ await scenario('Managed core uses loopback, separate credentials and host-owned 
   const health = config.endpoint + '/health'
   try {
     assert.equal(new URL(config.endpoint).hostname, '127.0.0.1')
-    assert.equal(config.autoDeliver, false)
+    assert.equal(config.autoDeliver, true)
     assert.equal((await (await fetch(health)).json()).ledger, 'ok')
     const headers = { authorization: 'Bearer ' + env[config.userGatewayTokenEnv] }
     const runtime = config.endpoint + '/api/v1/runtime'

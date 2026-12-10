@@ -26,11 +26,11 @@ export function registerCommunicationRolePrompt(ctx, stateDir) {
       lines.push('上游用 comm_artifact 登记已有任务的产物版本，能交付该版本时声明 ready。下游用 comm_task_wait 为自己的任务登记等待，只指定已登记的产物版本；收到 task.ready 通知后自行决定何时继续。')
     }
     if (tools.has('comm_directory') && tools.has('comm_send')) {
-      lines.push('需要请特定岗位协调或行动时，先用 comm_directory 查地址和 canMessage，再用 comm_send。优先用岗位地址；日常用 queue 排队，需要对方立刻开一轮时才用 wake。回执 pending-confirmation 表示等待用户确认发送；以原 operationId 重试可核对结果。')
+      lines.push('需要请特定岗位协调或行动时，先用 comm_directory 查地址和 canMessage，再用 comm_send。优先用岗位地址。日常用 queue 交付，Codex 桌面可能开一轮。需要主动唤醒 DSH 时用 wake。回执 pending-confirmation 表示等待用户确认发送；以原 operationId 重试可核对结果。')
       lines.push('目录显示 routing.mode=via-project-main 时仍可指定真实收件地址。核心先交给项目主岗；第一跳的确认只说明主岗已收到。')
     }
     if (tools.has('comm_messages') && tools.has('comm_ack')) {
-      lines.push('用 comm_messages({pending:true}) 领取待投消息；收到 [msg:…] 后按需用 comm_ack 确认。[ntf:…] 是事件挂钩通知，按授权内容处理。')
+      lines.push('消息由宿主主动交付。需要补查待投时才用 comm_messages({pending:true})；收到 [msg:…] 后按需用 comm_ack 确认。[ntf:…] 是事件挂钩通知，按授权内容处理。')
     }
     const leadsProject = posts.some((post) => post.layer === 'project')
     const leadsSystem = posts.some((post) => post.layer === 'system')

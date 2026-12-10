@@ -11,7 +11,7 @@
  *     └─(重启: 已 start)──► 只查会话日志找证据，找到=visible，找不到=uncertain（绝不盲目重投）
  *
  * 策略与宿主档（首轮）：
- *   queue  → inject（不唤醒；目标离线则回队，由 `comm_messages(pending)` 拉取路径兜底）
+ *   queue  → DSH 在线会话跟进或静默注入；离线回队。Codex 桌面使用原生跟进。
  *   wake   → followup（显式唤醒；只有这一档允许拉起离线会话，且必须拿到接线）
  *   inject → inject（不唤醒）
  *   steer  → steer（仅目标正在跑且 intent=correct；否则回队，不静默降级成别的档）
@@ -29,6 +29,8 @@ import { autoModeFor, buildHostMessage, buildHostNotification, buildHostRequest,
 
 const LEASE_GUARD_MS = 5_000
 const DEFAULT_POLICIES = ['queue', 'wake', 'inject', 'steer', 'auto']
+const CODEX_POLICIES = ['queue', 'wake']
+const CODEX_KINDS = ['message', 'event']
 /** 同一条会话的轮询失败最多每 30 s 报一次，避免服务未启动时刷屏。 */
 const WARN_EVERY_MS = 30_000
 
@@ -243,14 +245,14 @@ export function createDeliveryRunner({
     return Array.isArray(result?.results) ? result.results : []
   }
 
-  async function claimFor(sessionId) {
+  async function claimFor(sessionId, codexWake) {
     const result = await transport.post('delivery.claim', {
       actor: serviceActor(),
       worker,
       instance,
       generation,
       session: sessionId,
-      policies: DEFAULT_POLICIES,
+      ...(codexWake ? { policies: CODEX_POLICIES, kinds: CODEX_KINDS } : { policies: DEFAULT_POLICIES }),
     })
     return result && (result.job || result.delivery) ? result.job || result.delivery : null
   }
@@ -266,6 +268,7 @@ export function createDeliveryRunner({
     if (!merged.lease) merged.lease = delivery.lease
     const normalized = normalizeJob(merged)
     normalized.startRaw = job
+    normalized.targetChanged = result?.targetChanged === true
     return normalized
   }
 
@@ -273,7 +276,7 @@ export function createDeliveryRunner({
    * 处理一条已领取的作业。永不抛：所有失败都变成回执/本地状态。
    * @returns {{ok:boolean, deliveryId:string, mode?:string, state?:string, visible?:string, reason?:string}}
    */
-  async function processJob(sessionId, rawJob) {
+  async function processJob(sessionId, rawJob, { codexWake = false } = {}) {
     const claimed = normalizeJob(rawJob)
     if (!claimed.deliveryId) {
       warn('领取到一条没有 deliveryId 的作业，忽略（不投递）')
@@ -294,16 +297,39 @@ export function createDeliveryRunner({
       startedAt: 0,
     })
 
-    // 首轮只投消息/通知；原生请求（native/host-only）留给后续单独核实，绝不冒充已投递。
-      if (!['message', 'notice', 'event', 'request'].includes(claimed.kind)) {
+    if (!['message', 'notice', 'event', 'request'].includes(claimed.kind)) {
       journal.updateAttempt(claimed.deliveryId, { state: 'unsupported', reason: `unsupported-job-kind:${claimed.kind}` })
       await finish(claimed, 'failed', { kind: 'unsupported-job-kind', jobKind: claimed.kind })
       return { ok: false, deliveryId: claimed.deliveryId, reason: `unsupported-job-kind:${claimed.kind}` }
     }
 
+    let desktop = null
+    if (codexWake) {
+      const targetType = claimed.raw.target?.type
+      const postBound = targetType === 'post' && claimed.targetPostId && claimed.tenure
+      const explicit = claimed.targetSessionId === sessionId &&
+        ((claimed.kind === 'message' && CODEX_POLICIES.includes(claimed.policy) &&
+          (postBound || (targetType === 'session' && claimed.raw.target.id === sessionId))) ||
+          (claimed.kind === 'event' && claimed.policy === 'wake' && postBound))
+      if (explicit) {
+        try {
+          desktop = await host.codexWake.prepare({ sessionId, targetType, postId: claimed.targetPostId, tenure: claimed.tenure })
+        } catch {
+          desktop = { ok: false, reason: 'codex-desktop-unavailable' }
+        }
+      }
+      // An older external core may ignore claim filters. Never release unrelated work to the Codex transport.
+      if (!desktop?.ok) {
+        const reason = desktop?.reason || 'codex-delivery-policy-unsupported'
+        journal.updateAttempt(claimed.deliveryId, { state: 'queued', reason })
+        await finish(claimed, 'queued', { kind: 'wake-unavailable', reason })
+        return { ok: false, deliveryId: claimed.deliveryId, reason }
+      }
+    }
+
     // Probe before start. Ordinary messages can wake a session only after the core grants release.
     const targetBeforeStart = claimed.targetSessionId || sessionId
-    let mode = POLICY_TO_MODE[claimed.policy] || 'inject'
+    let mode = desktop ? 'followup' : (POLICY_TO_MODE[claimed.policy] || 'inject')
     let runningEvidence = null
     if (claimed.policy === 'auto') {
       const probe = await safeRunning(targetBeforeStart)
@@ -311,7 +337,7 @@ export function createDeliveryRunner({
       runningEvidence = probe.evidence || null
     }
 
-    const online = await safeOnline(targetBeforeStart)
+    const online = Boolean(desktop) || await safeOnline(targetBeforeStart)
     // 只有显式 wake（或 auto 判成 followup）才允许拉起离线会话；queue 永远不唤醒。
     const mayWake = claimed.policy === 'wake' || claimed.policy === 'auto'
     const wakeAfterStart = !online && mayWake && mode === 'followup' && claimed.kind === 'message'
@@ -332,24 +358,19 @@ export function createDeliveryRunner({
         }
       } else {
         const reason =
-          mode === 'steer' ? 'steer-unavailable' : claimed.policy === 'queue' ? 'queue-awaiting-turn' : 'target-offline'
+          mode === 'steer' ? 'steer-unavailable' : 'target-offline'
         journal.updateAttempt(claimed.deliveryId, { state: 'queued', mode, reason })
         await finish(claimed, 'queued', { kind: reason })
         return { ok: false, deliveryId: claimed.deliveryId, mode, reason }
       }
     }
 
-    // queue：只在目标**已经在跑**的宿主边界用 followup 排进下一轮；空闲就保持排队（走收件工具领取）。
-    // 这样既尊重“queue 不唤醒”，又不用不持久的 inject 冒充队列。
-    // queue：只对普通消息/通知生效；事件按 inject/wake 语义处理，不进入 pending 领取。
-    if (claimed.kind !== 'event' && claimed.policy === 'queue') {
+    // Ordinary DSH messages enter the session directly without asking the model to poll.
+    // An idle session, background context and notices use silent injection.
+    if (!desktop && claimed.policy === 'queue') {
       const probe = await safeRunning(targetBeforeStart)
       runningEvidence = probe.evidence || runningEvidence
-      if (!probe.running) {
-        journal.updateAttempt(claimed.deliveryId, { state: 'queued', mode, reason: 'queue-awaiting-turn' })
-        await finish(claimed, 'queued', { kind: 'queue-awaiting-turn', runningEvidence })
-        return { ok: false, deliveryId: claimed.deliveryId, mode, reason: 'queue-awaiting-turn' }
-      }
+      mode = probe.running && !['context', 'notice'].includes(claimed.intent) ? 'followup' : 'inject'
     }
 
     if (mode === 'steer') {
@@ -382,7 +403,7 @@ export function createDeliveryRunner({
 
     // start 之前换任：核心保持 claimed 并返回新目标，适配器回队（claimed→queued 合法）。
     const targetSessionId = job.targetSessionId || targetBeforeStart
-    if (job.targetSessionId && job.targetSessionId !== sessionId) {
+    if (job.targetChanged || (job.targetSessionId && job.targetSessionId !== sessionId)) {
       journal.updateAttempt(claimed.deliveryId, { state: 'target-changed' })
       await finish(job, 'queued', { kind: 'target-changed', targetSessionId: job.targetSessionId })
       return { ok: false, deliveryId: job.deliveryId, reason: 'target-changed' }
@@ -481,7 +502,7 @@ export function createDeliveryRunner({
           text: job.text,
           senderSessionId: job.senderSessionId,
           senderPostId: job.senderPostId,
-          replyTo: job.replyTo,
+          replyTo: desktop ? job.senderPostId || job.replyTo : job.replyTo,
           routing: rawStart.routing,
           forwardOfMessageId: rawStart.forwardOfMessageId,
         })
@@ -500,10 +521,21 @@ export function createDeliveryRunner({
 
     let delivered
     try {
-      delivered = await host.deliver(targetSessionId, mode, message)
+      delivered = desktop
+        ? await desktop.deliver({ postId: job.targetPostId, tenure: job.tenure, messageId: job.messageId, message })
+        : await host.deliver(targetSessionId, mode, message)
     } catch (error) {
       // 抛错不等于没投出去：宿主可能已经把消息放进 inbox 才报错。
       delivered = { ok: false, reason: 'host-call-failed', uncertain: true, error: messageOf(error) }
+    }
+
+    if (desktop && delivered?.notSubmitted === true) {
+      const reason = delivered.reason
+      const deferred = await finish(job, 'queued', { kind: 'wake-not-submitted', reason },
+        { attemptId: job.attemptId, sessionId: targetSessionId })
+      const state = deferred.ok ? 'queued' : 'uncertain'
+      journal.updateAttempt(job.deliveryId, { state, mode, reason })
+      return { ok: false, deliveryId: job.deliveryId, mode, state, reason }
     }
 
     if (!delivered || delivered.ok !== true) {
@@ -519,19 +551,21 @@ export function createDeliveryRunner({
       journal.updateAttempt(job.deliveryId, {
         state: 'uncertain', mode, hostMessageId, reason, error: delivered?.error || null,
       })
-      await finish(job, 'uncertain', {
+      const recorded = await finish(job, 'uncertain', {
         kind: 'host-call-uncertain', mode, hostMessageId, reason,
         error: delivered?.error || null, runningEvidence,
       })
+      if (recorded.ok) journal.updateAttempt(job.deliveryId, { coreSettled: true })
       return { ok: false, deliveryId: job.deliveryId, mode, state: 'uncertain', reason }
     }
 
-    journal.updateAttempt(job.deliveryId, { state: 'delivered', mode, hostMessageId })
-    await finish(job, 'delivered', {
+    journal.updateAttempt(job.deliveryId, { state: 'delivered', mode, hostMessageId, hostReason: delivered.reason || null })
+    const recorded = await finish(job, 'delivered', {
       kind: 'host-call', mode, hostMessageId, hostReason: delivered.reason || null, runningEvidence,
     })
+    if (recorded.ok) journal.updateAttempt(job.deliveryId, { coreSettled: true })
 
-    const probe = probeAfterDelivery
+    const probe = probeAfterDelivery && !desktop
       ? await probeVisible(job, hostMessageId)
       : { visible: false, available: false, reason: 'probe-disabled' }
     if (probe.visible) {
@@ -581,24 +615,30 @@ export function createDeliveryRunner({
   }
 
   let nextSession = 0
+  const warnedAt = new Map()
 
   /** 一轮领取：合并宿主在线现任和已知会话，登记后才可以 claim。 */
-  async function tick({ maxSessions = 20, maxJobs = 3 } = {}) {
+  async function tick({ maxSessions = 20, maxJobs = 3, autoDeliver = true } = {}) {
     await flushVisibilityReceipts(maxJobs)
-    const candidates = new Map(journal.sessions().map((row) => [row.sessionId, row]))
-    for (const row of host.listCurrentRoleSessions?.() ?? []) {
-      if (!candidates.has(row.sessionId)) candidates.set(row.sessionId, row)
+    const candidates = new Map()
+    if (autoDeliver) {
+      for (const row of [...journal.sessions(), ...(host.listCurrentRoleSessions?.() ?? [])]) {
+        if (!row.sessionId.startsWith('codex-') && !candidates.has(row.sessionId)) candidates.set(row.sessionId, row)
+      }
     }
+    for (const row of host.codexWake?.sessions() ?? []) candidates.set(row.sessionId, { ...row, codexWake: true })
     const sessions = [...candidates.values()]
     if (!sessions.length) {
       nextSession = 0
       return { processed: 0 }
     }
-    const warnedAt = new Map()
+    const stamp = now()
+    for (const [key, at] of warnedAt) {
+      if (stamp - at >= WARN_EVERY_MS) warnedAt.delete(key)
+    }
     const noteWarn = (key, message) => {
-      const last = warnedAt.get(key) || 0
-      if (now() - last < WARN_EVERY_MS) return
-      warnedAt.set(key, now())
+      if (warnedAt.has(key)) return
+      warnedAt.set(key, stamp)
       warn(message)
     }
     let processed = 0
@@ -613,7 +653,7 @@ export function createDeliveryRunner({
       }
       let job
       try {
-        job = await claimFor(row.sessionId)
+        job = await claimFor(row.sessionId, row.codexWake)
       } catch (error) {
         noteWarn(`claim:${row.sessionId}`, `claim 失败（${row.sessionId}）：${messageOf(error)}`)
         continue
@@ -621,7 +661,7 @@ export function createDeliveryRunner({
       if (!job) continue
       processed += 1
       try {
-        await processJob(row.sessionId, job)
+        await processJob(row.sessionId, job, { codexWake: row.codexWake })
       } catch (error) {
         warn(`投递处理异常（${row.sessionId}）：${messageOf(error)}`)
       }
@@ -671,7 +711,7 @@ export function createDeliveryRunner({
             evidence: { kind: 'session-log', matchedBy: probe.matchedBy, seq: probe.seq, at: probe.at, hostMessageId: row.hostMessageId },
           })
         } else if (managedInstance && row.state === 'delivered' && row.hostMessageId && row.mode) {
-          entries.push({ row, action: 'delivered', evidence: { kind: 'host-call', mode: row.mode, hostMessageId: row.hostMessageId } })
+          entries.push({ row, action: 'delivered', evidence: { kind: 'host-call', mode: row.mode, hostMessageId: row.hostMessageId, hostReason: row.hostReason } })
         } else if (row.state === 'submitting') {
           entries.push({
             row, action: 'uncertain',

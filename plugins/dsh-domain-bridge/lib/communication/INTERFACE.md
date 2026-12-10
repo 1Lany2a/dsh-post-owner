@@ -153,7 +153,7 @@ node bin/comm-service.mjs --state-dir "<岗位账本目录>"
 }
 ```
 
-- `delivery.policy` 缺省 `queue`；`steer` 必须配 `intent=correct`，否则 `400 steer-requires-correct`。
+- `delivery.policy` 缺省 `queue`。后台适配器按目标宿主能力交付，DSH 对在线空闲会话静默注入，Codex 桌面可为普通消息开启一轮。`steer` 必须配 `intent=correct`，否则 `400 steer-requires-correct`。
 - 无岗会话只可通过混合拓扑的同岗交接关系投递，其他目标返回 `403 no-post`。
 - **项目层拓扑**（架构 0.3 §4.6）：
   - 星形：普通岗指定其他普通岗的岗位或现任会话时，首条消息投给本项目主岗岗位，回执同时返回 `routing:{mode:"via-project-main",viaPostId,intendedTarget}` 和实际的 `resolvedTarget`。主岗空缺时返回 `star-main-unavailable`。直接指定无任职依据的旧会话仍受限制。

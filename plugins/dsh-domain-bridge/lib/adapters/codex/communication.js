@@ -84,6 +84,7 @@ export function startCodexCommunication({ stateDir, adapter, warn = () => {} }) 
       if (typeof args?.target !== 'string' || !args.target.includes(':') || !args.operationId) {
         return errorCode('invalid-codex-send')
       }
+      if (args.policy !== undefined && !['queue', 'wake'].includes(args.policy)) return errorCode('invalid-codex-send-policy')
       return adapter.send({ exec, args })
     }
     if (request.action === 'receive' || request.action === 'inbox') {

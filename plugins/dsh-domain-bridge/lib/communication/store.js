@@ -2319,7 +2319,9 @@ export function openCommunicationStore({
 
   function actualDeliveryMethod(evidence, claimSource) {
     if (evidence?.kind === 'inbox-tool' && claimSource === 'tool') return 'inbox-tool'
-    if (evidence?.kind === 'host-call' && ['followup', 'inject', 'steer'].includes(evidence.mode)) return evidence.mode
+    if (evidence?.kind === 'host-call' && ['followup', 'inject', 'steer'].includes(evidence.mode)) {
+      return evidence.mode === 'followup' && evidence.hostReason === 'codex-desktop-accepted' ? 'codex-desktop' : evidence.mode
+    }
     return null
   }
 
@@ -3130,13 +3132,23 @@ export function openCommunicationStore({
     expire(now(), book)
     syncLedger(book)
     const nowMs = now()
+    const filters = [
+      [input?.policies, POLICIES, 'invalid-claim-policies'],
+      [input?.kinds, ['message', 'notice', 'event', 'request'], 'invalid-claim-kinds'],
+    ].map(([requested, allowed, error]) => {
+      if (requested === undefined) return JSON.stringify(allowed)
+      if (!Array.isArray(requested) || !requested.length || requested.length > allowed.length ||
+          requested.some((item) => !allowed.includes(item))) fail(error, 400)
+      return JSON.stringify(requested)
+    })
     // A backoff defers the job's queue position. Lease recovery keeps its original position.
     const candidates = all(
       `SELECT * FROM deliveries d WHERE state='queued' AND ready <= ?
+       AND policy IN (SELECT value FROM json_each(?)) AND kind IN (SELECT value FROM json_each(?))
        AND NOT EXISTS (SELECT 1 FROM message_delivery_pauses p WHERE p.message_id=d.message_id AND p.paused=1)
        ORDER BY CASE kind WHEN 'notice' THEN 0 ELSE 1 END,
          CASE WHEN ready > updated THEN ready ELSE created END, created, rowid`,
-      nowMs,
+      nowMs, ...filters,
     )
     for (const row of candidates) {
       const eventBlocker = eventDeliveryBlocker(row)
@@ -3230,7 +3242,7 @@ export function openCommunicationStore({
         hint: '不要投给已经空岗/终结的岗位；作业会在租约到期后回到队列并被标记失败',
       })
     }
-    if (resolved.session !== row.target_session) {
+    if (resolved.session !== row.target_session || resolved.tenure !== row.tenure) {
       // 领取后到开始前换任：不投给已经离任的人；作业留在 claimed，由适配器 finish(queued) 放回队列。
       run('UPDATE deliveries SET target_session=?, target_post=?, tenure=?, updated=? WHERE id=?',
         resolved.session, resolved.postId, resolved.tenure, now(), row.id)
@@ -3253,7 +3265,10 @@ export function openCommunicationStore({
         parseJson(row.evidence)?.last?.leaseDigest === digestOf(lease)) return { ...jobOf(row), unchanged: true }
     verifyLease(row, worker, instance, lease)
     if (row.state === state) return { ...jobOf(row), unchanged: true }
-    const wakeDeferred = ['message', 'request'].includes(row.kind) && row.claim_source === 'background' && ['wake', 'auto'].includes(row.policy) &&
+    const codexFollowup = String(row.target_session || '').startsWith('codex-') &&
+      ((row.kind === 'message' && row.policy === 'queue') || (row.kind === 'event' && row.policy === 'wake'))
+    const wakePolicy = ['message', 'request'].includes(row.kind) && ['wake', 'auto'].includes(row.policy)
+    const wakeDeferred = (wakePolicy || codexFollowup) && row.claim_source === 'background' &&
       row.state === 'submitting' && state === 'queued' && input?.evidence?.kind === 'wake-not-submitted' &&
       row.attempt_id === input?.attemptId && row.target_session === input?.sessionId && Number(row.until) > now()
     if (state === 'delivered' && (row.state === 'claimed' || (row.state === 'submitting' && row.claim_source === 'tool'))) {

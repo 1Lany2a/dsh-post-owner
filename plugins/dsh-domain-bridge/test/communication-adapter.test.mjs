@@ -332,20 +332,20 @@ await scenario('A3 start 返回的新租约优先于 claim 租约', async () => 
   assert.equal(finish.lease, 'lease-2')
 })
 
-await scenario('A3 queue 空闲 → 回队 queue-awaiting-turn；不唤醒、不注入、不投递', async () => {
-  const raw = job({ policy: 'queue' })
-  const transport = makeTransport(deliveryHandlers(raw))
-  const host = makeHost({ async isRunning() { return { running: false, evidence: '空闲' } } })
-  const adapter = makeAdapter({ transport, host })
-  const out = await adapter.delivery.processJob('session-B', raw)
-  assert.equal(out.ok, false)
-  assert.equal(out.reason, 'queue-awaiting-turn')
-  assert.equal(host.calls.deliver.length, 0)
-  assert.equal(host.calls.wake.length, 0)
-  assert.equal(transport.of('delivery.start').length, 0, 'start 之前就该回队（submitting→queued 非法）')
-  const finish = transport.of('delivery.finish')[0].body
-  assert.equal(finish.state, 'queued')
-  assert.equal(finish.evidence.runningEvidence, '空闲')
+await scenario('A3 DSH queue injects idle, background and notice messages without wake', async () => {
+  for (const [intent, running] of [['task', false], ['context', true], ['notice', true]]) {
+    const raw = job({ policy: 'queue', intent })
+    const transport = makeTransport(deliveryHandlers(raw))
+    const host = makeHost({ async isRunning() { return { running, evidence: 'fixture' } } })
+    const adapter = makeAdapter({ transport, host })
+    const out = await adapter.delivery.processJob('session-B', raw)
+    assert.equal(out.ok, true)
+    assert.equal(out.mode, 'inject')
+    assert.equal(host.calls.deliver.length, 1)
+    assert.equal(host.calls.wake.length, 0)
+    assert.equal(transport.of('delivery.start').length, 1)
+    assert.equal(transport.of('delivery.finish')[0].body.evidence.mode, 'inject')
+  }
 })
 
 await scenario('A3 wake 在线 → followup；不额外唤醒', async () => {
