@@ -13,7 +13,7 @@
       managed: true
 ```
 
-正常打开 DSH。插件使用当前 DSH 的 Node 运行时、岗位账本目录和仅回环可访问的动态端口。每次启动生成两枚独立的进程级令牌，退出时关闭内核。消息默认由岗位主动领取，需要后台唤醒时可在同一配置块显式设置 `autoDeliver: true`。
+正常打开 DSH。插件使用当前 DSH 的 Node 运行时、岗位账本目录和仅回环可访问的动态端口。每次启动生成两枚独立的进程级令牌，退出时关闭内核。托管模式在未显式配置时启用 DSH 后台投递。部署设置 `autoDeliver: false` 可关闭 DSH 后台投递，Codex 桌面的独立投递通道仍可使用。
 
 登录所有者工作台，确认消息流和事件流可读，再点开「文件三维图」并选中节点查看详情。正式包包含图数据。已有自定义 `spaceDir` 时，需使用该版本的完整资源。设置 `enabled: false` 可关闭通信并保留数据。已有外置 `endpoint` 时继续使用外置内核。
 
@@ -22,10 +22,13 @@
 在宿主已指派岗位的 Codex 聊天里，运行安装包内的 `bin/post-owner.mjs`。CLI 从当前聊天环境和岗位账本确定任职，桌面宿主复核当前任期后调用正式内核。命令必须和 DSH 使用同一个本地账户与账本目录。
 
 ```powershell
-node <installed-package>/bin/post-owner.mjs comm-send --post <post-id> --operation-id <operation-id> --message "<text>"
+node <installed-package>/bin/post-owner.mjs comm-send --post <post-id> --operation-id <operation-id> --message "<text>" [--policy <queue|wake>]
 node <installed-package>/bin/post-owner.mjs comm-receive
+node <installed-package>/bin/post-owner.mjs comm-inbox
 node <installed-package>/bin/post-owner.mjs comm-ack --message-id <msg-id> --operation-id <operation-id>
 ```
+
+普通消息发往已验证的 Codex 桌面岗位时，`queue` 和 `wake` 都可通过原生跟进主动交付。会话地址需仍对应唯一当前岗位绑定。事件仅在推送规则使用 `wake` 时走这个通道，`inject` 事件等待宿主具备静默能力。若宿主未接受或暂时不可用，工作台仍以正式投递回执为准。未确认正文是否提交时，适配器会留待对账。
 
 Codex 岗位消息由收件方主动领取。 `comm-inbox` 可以重查已领取消息。旧命令 `relay-send` 调用同一正式发送入口。回执超时后，发送重试沿用原操作号。跨项目仅允许有资格的主岗按岗位地址走体系层。启用通信后可在工作台核对 `msg_` 和实际接收状态。
 

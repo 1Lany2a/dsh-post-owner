@@ -61,7 +61,7 @@ export function startManagedCommunication(raw, stateDir, warn) {
       clearTimeout(timer)
       ready = true
       resolve({
-        config: { ...raw, endpoint: message.endpoint, tokenEnv, userGatewayTokenEnv, autoDeliver: raw.autoDeliver ?? false },
+        config: { ...raw, endpoint: message.endpoint, tokenEnv, userGatewayTokenEnv, autoDeliver: raw.autoDeliver ?? true },
         env,
         stop,
       })

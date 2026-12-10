@@ -47,7 +47,7 @@
     'request-cancelled': '该提问已被取消',
     'request-source-stale': '来源会话已变化，无法提交答复',
   }));
-  const methods = new Map(Object.entries({ followup: '跟进消息', inject: '会话注入', steer: '回合内补充', 'inbox-tool': '收件箱工具领取' }));
+  const methods = new Map(Object.entries({ followup: '跟进消息', inject: '会话注入', steer: '回合内补充', 'inbox-tool': '收件箱工具领取', 'codex-desktop': 'Codex 桌面跟进' }));
   const intentLabels = new Map(Object.entries({ task: '任务', context: '背景', correct: '纠偏', question: '提问', notice: '通知' }));
   const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
   const numberFormat = new Intl.NumberFormat('zh-CN');

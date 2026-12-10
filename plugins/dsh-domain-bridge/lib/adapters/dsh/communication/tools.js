@@ -24,8 +24,8 @@ export function buildCommunicationTools(adapter) {
       'comm_send',
       '**发一条岗位间消息**（通信服务）。target 写岗位地址「项目:岗位」或会话 id（session-… / sess-…）。' +
         '发件身份由宿主注入，参数里**没有** session/from/caller（填了也会被忽略）。' +
-        '默认 policy=queue：服务先持久化并排队、不唤醒；目标已在跑时排进下一轮，空闲时等它自己用 comm_messages 领取。' +
-        '先用 comm_directory 确认地址和 canMessage。要对方开一轮请显式 policy=wake；' +
+        '默认 policy=queue：服务持久化后主动交付。在线 DSH 按消息意图和运行状态跟进或静默注入；Codex 桌面用原生跟进，可能开一轮。' +
+        '先用 comm_directory 确认地址和 canMessage。需要主动唤醒 DSH 请显式 policy=wake；' +
         '只在对方正在跑时纠偏用 policy=steer + intent=correct；policy=auto 可以唤醒空闲会话。' +
         'pending-confirmation 表示等待用户确认发送；accepted 只代表服务已记录，不代表对方看到或处理。重试沿用同一个 operationId。',
       {
@@ -39,7 +39,7 @@ export function buildCommunicationTools(adapter) {
         policy: {
           type: 'string',
           enum: POLICIES,
-          description: 'queue（默认，不唤醒）| wake（显式唤醒）| inject（只入上下文不唤醒）| steer（仅 intent=correct 且对方在跑）| auto（按宿主观察判档并回报）',
+          description: 'queue（默认，按宿主能力主动交付）| wake（显式唤醒）| inject（只入上下文不唤醒）| steer（仅 intent=correct 且对方在跑）| auto（按宿主观察判档并回报）',
         },
         responseRequired: { type: 'boolean', description: '是否需要回应（只影响后续提醒，不改变投递方式）' },
         correlationId: { type: 'string', description: '可选：关联任务/产物/另一条消息' },

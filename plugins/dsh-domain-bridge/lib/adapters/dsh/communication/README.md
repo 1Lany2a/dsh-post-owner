@@ -9,7 +9,7 @@
    - `visible`：会话持久日志出现同一消息（`user/message` 的 id 命中或正文命中 `[msg:<id>]`）；
    - `acknowledged`：接收会话调用 `comm_ack`；适配器**从不代填**。
    - 失败分类：只有宿主**明确拒绝**（`unreachable`、`inject/steer/followup-unsupported`、归档）才记 `failed`；调用抛错、未知 reason、结果残缺一律记 `uncertain`（保留 `hostMessageId`/错误证据，交给对账），不把“可能已接受”说成失败。
-4. **按策略提交**：`queue→followup`（**只有目标已经在跑**才排进下一轮，绝不唤醒；空闲目标保持排队，走 `comm_messages(pending)` 领取）、`wake→followup`（唯一的显式唤醒）、`inject`（只入上下文不唤醒）、`steer`（仅 `intent=correct` 且在跑）、`auto`（宿主观察判档并回报依据）。离线且 `wake` 拿不到接线时回队并报 `wake-unavailable`，**绝不裸拉**。
+4. **按策略提交**：`queue`（在线 DSH 运行时将任务、提问和纠偏排入下一轮，背景、通知及在线空闲目标静默注入。离线目标保持排队。已验证的 Codex 桌面使用原生跟进，允许开启回合）、`wake→followup`（唯一的显式唤醒）、`inject`（只入上下文不唤醒）、`steer`（仅 `intent=correct` 且在跑）、`auto`（宿主观察判档并回报依据）。离线且 `wake` 拿不到接线时回队并报 `wake-unavailable`，**绝不裸拉**。
 5. **重启对账**：调用宿主前先落本地尝试日志；重启时 `claimed` 主动放出、`submitting` 只查会话日志找证据（找不到就 `uncertain`，**不自动重投**）、`delivered` 补查可见性。
 6. **工作事件**：提交任务开始、进展、受阻或完成声明。核心按任职校验并记录。
 

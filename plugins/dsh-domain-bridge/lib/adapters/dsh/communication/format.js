@@ -236,7 +236,7 @@ export function buildHostRequest({ request, attemptId }) {
   }
 }
 
-export const POLICY_TO_MODE = {  // queue 不唤醒：只有目标**已经在跑**时才用 followup 排进下一轮；空闲目标保持排队，走 comm_messages 领取。
+export const POLICY_TO_MODE = {
   queue: 'followup',
   inject: 'inject',
   wake: 'followup',

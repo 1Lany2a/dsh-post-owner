@@ -36,6 +36,7 @@ import { createDshCommunicationAdapter } from './adapter.js'
 import { createJournal, journalFileFor } from './journal.js'
 import { normalizeEndpoint, createHttpTransport } from './transport.js'
 import { startCodexCommunication } from '../../codex/communication.js'
+import { createCodexWakeHost } from '../../codex/delivery.js'
 import { buildCommunicationTools } from './tools.js'
 import { hostMessageIdFor, resolveSessionIdentity } from './format.js'
 import { registerCommunicationRolePrompt } from './role-prompt.js'
@@ -466,6 +467,7 @@ export function registerDshCommunication(ctx, { raw, config = {}, env = process.
   const generation = randomUUID()
   const journal = createJournal({ file: options.journalFile, instance: options.instance, generation, fenced: true, warn })
   const host = createDshCommunicationHost(ctx, { stateDir })
+  host.codexWake = createCodexWakeHost({ stateDir })
   const adapter = createDshCommunicationAdapter({
     transport,
     host,
@@ -518,7 +520,7 @@ export function registerDshCommunication(ctx, { raw, config = {}, env = process.
     }
   }
 
-  if (options.autoDeliver) {
+  if (options.autoDeliver || host.codexWake) {
     try {
       const dispose = ctx.on?.('session/event', (session, event) => {
         adapter.delivery.observeSessionEvent(session?.id, event)
