@@ -36,6 +36,11 @@
     'invalid-event-cursor': '事件历史位置已失效，请重新查询',
     'invalid-trace-cursor': '通知历史位置已失效，已回到最新通知',
     'invalid-event-date': '请选择有效的本机日期',
+    'approval-not-found': '当前身份无权查看此范围的审批',
+    'approval-not-pending': '该审批已处理或关闭',
+    'approval-source-closed': '请求已过期，或发起岗位已换任',
+    'approval-settings-denied': '当前身份无权访问此项目的审批设置',
+    'approval-revision-conflict': '审批设置已变化，请核对最新设置后再修改',
     'topology-settings-denied': '当前身份无权访问路由拓扑设置',
     'topology-revision-conflict': '拓扑已被修改，已刷新至最新配置',
     'event-delivery-settings-denied': '当前身份无权访问此项目的挂钩策略',
@@ -62,6 +67,27 @@
     if (value != null) node.textContent = value;
     if (className) node.className = className;
     return node;
+  }
+
+  /* 2026-12-12：点击弹窗外空白即可关闭。只认真正的背景点击——按下与抬起都在窗外，
+     避免在窗内选文字拖到窗外松手时误关；窗内点到对话框自身的空白（内边距）不算。 */
+  function bindBackdropDismiss(dialog, close) {
+    if (!dialog) return;
+    let armed = false;
+    const outside = (event) => {
+      const rect = dialog.getBoundingClientRect();
+      return event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom;
+    };
+    dialog.addEventListener('pointerdown', (event) => {
+      armed = event.target === dialog && outside(event);
+    });
+    dialog.addEventListener('pointercancel', () => { armed = false; });
+    dialog.addEventListener('click', (event) => {
+      if (!armed || event.target !== dialog || !outside(event)) { armed = false; return; }
+      armed = false;
+      close();
+    });
   }
 
   function confirmAction(message) {
@@ -439,13 +465,13 @@
   }
 
   async function readPostHooks(origin, postId, signal = AbortSignal.timeout(6000)) {
-    const params = new URLSearchParams({ postId });
-    const response = await fetch(`${origin}${path}/post-hooks?${params}`, {
+    const query = postId ? `?${new URLSearchParams({ postId })}` : '';
+    const response = await fetch(`${origin}${path}/post-hooks${query}`, {
       signal, cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' },
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const result = await response.json();
-    if (!result.ok || result.postId !== postId || !Array.isArray(result.relations)) throw new Error('Invalid post hooks response');
+    if (!result.ok || (postId && result.postId !== postId) || !Array.isArray(result.relations)) throw new Error('Invalid post hooks response');
     return result.relations;
   }
 
@@ -454,13 +480,97 @@
       const { direction, from, to, kind, eventTypes: types } = relation;
       if (direction !== 'in' && direction !== 'out') return [];
       const endpoint = direction === 'out' ? to : from;
-      const name = endpoint?.postId ? postName(endpoint.postId) : endpoint?.project
-        ? `项目 · ${endpoint.project}` : endpoint?.system ? '体系范围' : '';
-      if (!name) return [];
+      const names = direction === 'in' && relation.sourcePostIds?.length ? relation.sourcePostIds.map(postName)
+        : [endpoint?.postId ? postName(endpoint.postId) : endpoint?.project
+          ? `项目 · ${endpoint.project}` : endpoint?.system ? '体系披露' : ''].filter(Boolean);
+      if (!names.length) return [];
       const events = (types || []).map((type) => eventTypes.get(type) || type).join('、') || '所有匹配类型';
-      const mode = kind === 'forwarded' ? '二次挂钩' : kind === 'project' && direction === 'out' ? '发布匹配事件时推送' : '';
-      return [[direction === 'out' ? '推送' : '被推送', [name, events, mode].filter(Boolean).join(' · ')]];
+      return [[direction === 'out' ? '推送到' : '接收来自',
+        [names.join('、'), events, kind === 'forwarded' ? '披露转推' : ''].filter(Boolean).join(' · ')]];
     });
+  }
+
+  async function requestUserAt(origin, resource, suffix = '', options = {}) {
+    const response = await fetch(`${origin}${path}/${resource}${suffix}`, {
+      cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(12_000), ...options,
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body?.ok !== true) {
+      throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, reason: body?.reason, details: body?.details });
+    }
+    return body;
+  }
+
+  function operationId() {
+    return `hub-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  }
+
+  /* 2026-12-12：岗位详情里的「事件推送」改为只读展示。
+     分组列出「推送到」「接收自」，标明实际端点与事件类型；项目范围来源显示为「本项目事件」。
+     新增与移除入口全部移到「消息流与事件流」二级菜单，这里不再提供下拉或按钮。 */
+  function mountPostPushEditor(root, { postName }) {
+    const list = element('div', null, 'post-push-list');
+    const status = element('p', null, 'pd-note');
+    status.setAttribute('role', 'status');
+    root.append(list, status);
+    let relations;
+    let relationVersion;
+
+    function rowsOf() {
+      const groups = { out: [], in: [] };
+      for (const relation of relations || []) {
+        const side = relation.direction === 'out' ? 'out' : relation.direction === 'in' ? 'in' : null;
+        if (!side) continue;
+        const label = side === 'out'
+          ? (relation.to?.postId ? postName(relation.to.postId) : relation.to?.system ? '体系范围' : '')
+          : (relation.kind === 'project'
+            ? (relation.sourcePostIds?.length ? relation.sourcePostIds.map(postName).join('、') : '项目内其他岗位')
+            : relation.kind === 'forwarded' && relation.from?.project ? `披露转推 · ${relation.from.project}`
+              : relation.sourcePostIds?.length ? relation.sourcePostIds.map(postName).join('、')
+                : relation.from?.postId ? postName(relation.from.postId)
+                  : relation.from?.system ? '体系披露' : '');
+        if (!label) continue;
+        const types = (relation.eventTypes || []).map((type) => eventTypes.get(type) || type).join('、') || '所有匹配类型';
+        groups[side].push({ label, types });
+      }
+      return groups;
+    }
+
+    function paint() {
+      const groups = rowsOf();
+      list.replaceChildren(...[['out', '推送到'], ['in', '接收自']].map(([side, title]) => {
+        const block = element('div', null, 'post-push-group');
+        block.append(element('h5', title));
+        const rows = groups[side];
+        if (!rows.length) {
+          block.append(element('p', '无', 'pd-note'));
+          return block;
+        }
+        const items = element('ul');
+        for (const row of rows) {
+          const item = element('li');
+          item.append(element('span', row.label, 'post-push-endpoint'), element('span', row.types, 'post-push-types'));
+          items.append(item);
+        }
+        block.append(items);
+        return block;
+      }));
+      status.textContent = relations === undefined ? '正在读取推送关系…'
+        : relations === null ? '推送关系暂不可用。' : '';
+    }
+
+    paint();
+    return {
+      uses: (element) => root === element,
+      update(next) {
+        const version = JSON.stringify(next);
+        if (version === relationVersion) return;
+        relationVersion = version;
+        relations = next;
+        paint();
+      },
+    };
   }
 
   function messagePreview(record, receipt) {
@@ -537,26 +647,48 @@
     return section;
   }
 
-  function detailFacts(entries) {
-    const facts = element('dl', null, 'pd-rows');
-    for (const [label, value] of entries) {
-      if (value == null || value === '') continue;
-      facts.append(element('dt', label), element('dd', value));
-    }
-    return facts;
+  function tagRow(values) {
+    const row = element('div', null, 'communication-tags communication-tag-row');
+    paintTags(row, values);
+    return row;
   }
 
-  function detailRoute(from, to) {
+  function paintDetailId(id) {
+    const node = byId('detail-id');
+    if (!node) return;
+    node.textContent = id || '';
+    node.hidden = !id;
+    node.title = id || '';
+  }
+
+  /* 2026-12-12：收发关系是一个完整的视觉单元——两侧实体卡 + 中列「接收状态 / 箭头 / 实际投递方式」，
+     不再是两块占满整行的大卡中间夹一个很小的箭头。 */
+  function detailRoute(from, to, { stateText = '', waiting = true, methodText = '' } = {}) {
     const route = element('div', null, 'communication-detail-route');
     const party = (label, value) => {
-      const box = element('div', null, 'communication-detail-party communication-setting-row');
-      const text = element('div');
-      text.append(element('small', label), element('b', value));
-      box.append(text);
+      const box = element('div', null, 'communication-detail-party');
+      box.append(element('small', label), element('b', value));
       return box;
     };
-    route.append(party('投递方', from), element('span', '→', 'communication-direction'), party('接收方', to));
+    const middle = element('div', null, 'communication-detail-link');
+    middle.append(element('span', stateText, `communication-detail-receipt${waiting ? ' is-waiting' : ''}`));
+    const arrow = element('span', '→', 'communication-detail-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    middle.append(arrow, element('span', methodText || '暂无投递方式证据', 'communication-detail-method'));
+    route.append(party('投递方', from), middle, party('接收方', to));
     return route;
+  }
+
+  /* 技术字段改成一排紧凑的键值小块，宽窗同行、窄窗自然换行。 */
+  function detailMeters(entries) {
+    const list = element('ul', null, 'communication-meters');
+    for (const [label, value] of entries) {
+      if (value == null || value === '') continue;
+      const item = element('li');
+      item.append(element('span', label), element('b', value));
+      list.append(item);
+    }
+    return list;
   }
 
   function bindFilter(toggle, form, scopeName) {
@@ -765,6 +897,10 @@
       const last = items.at(-1)?.event.eventId;
       updateHistory(scroll, () => renderEvents(grid, items), animate && grid.lastElementChild?.dataset.eventId !== last);
       if (!view.busy && !view.error) historyStatus.textContent = items.length ? '' : '所选日期暂无此类事件';
+      const total = view.filtered ? items.length
+        : Math.max(items.length, view.streams.reduce((sum, stream) =>
+          sum + (Number.isSafeInteger(stream.totals?.dateTotal) ? stream.totals.dateTotal : stream.items.length), 0));
+      byId('history-event-count').textContent = items.length ? `${numberFormat.format(total)} 件` : '';
     }
 
     async function nextHistory() {
@@ -829,26 +965,35 @@
       }
     }
 
-    function factsFor(item) {
+    function factEntriesFor(item) {
       const { event, category } = item;
       const payload = event.payload || {};
-      const facts = [['更新岗位或来源', sourceOf(event)], ['记录时间', time(event.recordedAt)], ['任务', payload.taskId],
+      const entries = [['记录时间', time(event.recordedAt)], ['任务', payload.taskId],
         ['产物', payload.artifactId], ['版本', payload.version]];
       if (category === 'post') {
-        facts.push(['岗位', payload.name], ['变更前会话', payload.previousOwner], ['变更后会话', payload.newOwner],
+        entries.push(['岗位', payload.name], ['变更前会话', payload.previousOwner], ['变更后会话', payload.newOwner],
           ['岗位版本', [payload.prevRevision, payload.newRevision].filter(Number.isSafeInteger).join(' → ')]);
       }
-      return detailFacts(facts);
+      return entries;
     }
 
+    /* 2026-12-12：事件详情与消息详情共用同一套标题、分区、正文与底部操作语言。
+       身份区把来源岗位当主单元，事件类型作为辅助；技术字段收进紧凑键值块。 */
     function renderEventDetail(view) {
       const { item, relations, notifications } = view;
       const { event, category } = item;
       archiveButton.hidden = category !== 'work' || !view.control?.canArchive;
       archiveButton.disabled = view.archiveBusy === true;
       const content = event.payload?.summary || (category === 'post' ? summaryOf(item) : '此记录未附正文');
-      detailContent.replaceChildren(detailSection(title(item), factsFor(item), element('p', event.eventId, 'communication-detail-id')),
-        detailSection('事件内容', element('div', content, 'communication-body-text communication-setting-row')));
+      const source = event.source?.postId ? address({ type: 'post', postId: event.source.postId }) : sourceOf(event);
+      const identity = element('div', null, 'communication-event-identity');
+      identity.append(element('strong', source || '未标注来源岗位', 'communication-event-source'),
+        element('span', title(item), 'communication-event-kind'));
+      byId('event-detail-id').textContent = event.eventId;
+      byId('event-detail-id').hidden = !event.eventId;
+      detailContent.replaceChildren(
+        detailSection('事件身份', identity, detailMeters(factEntriesFor(item))),
+        detailSection('事件内容', element('div', content, 'communication-body-reading')));
       if (category !== 'work') return;
       const related = detailSection('关联记录');
       const references = [
@@ -858,7 +1003,7 @@
           [`前置产物 ${artifactId} @ ${version}`, readyEventId]),
       ].filter(([, value]) => value);
       if (references.length) {
-        related.append(detailFacts(references));
+        related.append(detailMeters(references));
       } else {
         related.append(element('p', view.relationError || (relations ? '没有可展示的关联记录' : '正在读取关联记录…'), 'communication-status'));
       }
@@ -868,9 +1013,12 @@
         for (const notice of notifications) {
           const stage = notice.hookId ? '挂钩' : notice.waitId ? '依赖通知' : notice.stage === 'project-main' ? '主岗汇总' : '';
           const target = notice.targetPostId ? address({ type: 'post', postId: notice.targetPostId }) : '';
-          const line = element('li', [target, stage, stateName(notice.state), evidence.get(notice.evidenceKind)].filter(Boolean).join(' · '));
-          line.append(element('div', notice.notificationId, 'communication-detail-id'));
-          rows.append(line);
+          const row = element('li');
+          row.append(element('span', target || '未标注目标', 'communication-event-target'),
+            element('span', [stage, stateName(notice.state), evidence.get(notice.evidenceKind)].filter(Boolean).join(' · '),
+              'communication-event-delivery'));
+          row.append(element('code', notice.notificationId, 'communication-detail-id'));
+          rows.append(row);
         }
         deliveries.append(rows);
       }
@@ -1054,152 +1202,419 @@
     return { resetScope, openHistory, refreshRecent, refreshActivity, preview, clearArchives: () => archivedEvents.clear() };
   }
 
-  function mountProjectRequests({ scope, history, address, requestUser, writeJson, operationId }) {
-    const panel = byId('requests');
-    const panelStatus = byId('requests-status');
-    const list = byId('requests-list');
-    const detail = byId('request-detail');
-    const status = byId('request-status');
-    const content = byId('request-content');
-    let listTicket = 0;
-    let active = null;
-
-    async function load() {
-      if (!history.open || !panel.open || !scope.value) return;
-      const ticket = ++listTicket;
-      panelStatus.textContent = '正在读取待答提问…';
-      try {
-        const result = await requestUser('requests', `?${new URLSearchParams({ project: scope.value, limit: 50 })}`);
-        if (ticket !== listTicket) return;
-        list.replaceChildren(...result.requests.map((question) => {
-          const row = element('li');
-          const label = question.questions[0]?.header || question.questions[0]?.question || '原生提问';
-          const open = element('button', '查看提问', 'blk-all');
-          open.type = 'button';
-          open.setAttribute('aria-label', `查看提问 ${label}`);
-          open.addEventListener('click', () => openRequest(question.requestId));
-          row.append(element('span', `${address({ type: 'post', postId: question.sourcePostId })} · ${label}`), open);
-          return row;
-        }));
-        panelStatus.textContent = result.hasMore ? '显示最早 50 条待答提问' : result.requests.length ? '' : '暂无待答提问';
-      } catch (error) {
-        if (ticket !== listTicket) return;
-        list.replaceChildren();
-        panelStatus.textContent = describe(error);
-      }
-    }
-
-    function paint(view) {
-      const item = view.item;
-      byId('request-title').textContent = '原生提问';
-      const requestStates = { pending: '待答', answered: '核心已记录答复', expired: '已过期', cancelled: '已取消' };
-      const facts = detailSection('来源与状态', detailFacts([
-        ['来源岗位', address({ type: 'post', postId: item.sourcePostId })], ['截止时间', time(item.expiresAt)], ['状态', requestStates[item.state]],
-      ]));
-      const form = element('form', null, 'communication-draft-edit');
-      const fields = item.questions.map((question, index) => {
-        const group = element('fieldset', null, 'communication-request-question');
-        group.disabled = !item.canAnswer;
-        group.append(element('legend', question.question));
-        if (question.detail) group.append(element('p', question.detail));
-        const options = (question.options || []).map((option) => {
-          const label = element('label');
-          const input = element('input');
-          input.type = question.multiSelect ? 'checkbox' : 'radio';
-          input.name = `question-${index}`;
-          input.value = option.label;
-          label.append(input, element('span', option.description ? `${option.label} · ${option.description}` : option.label));
-          group.append(label);
-          return input;
-        });
-        const custom = element('textarea');
-        custom.rows = 2;
-        custom.maxLength = 2000;
-        custom.placeholder = '自定义答复';
-        custom.setAttribute('aria-label', `${question.question} · 自定义答复`);
-        if (item.canAnswer) group.append(custom);
-        form.append(group);
-        return { id: question.id, group, options, custom };
+  /* 2026-12-12：问题正文单独成段，不再用 fieldset 边框把标题挤成"图例"；
+     选项保持单一控件行，已处理时按已有答复回填并只读。 */
+  function questionFields(form, questions, editable, answers = []) {
+    const answered = new Map(answers.map((answer) => [answer.id, answer]));
+    return questions.map((question, index) => {
+      const block = element('div', null, 'communication-question');
+      block.append(element('p', question.header || question.question, 'communication-question-title'));
+      if (question.header) block.append(element('p', question.question, 'communication-question-text'));
+      if (question.detail) block.append(element('p', question.detail, 'communication-question-text'));
+      if (editable && question.multiSelect && question.options?.length) block.append(element('p', '可选择多项', 'communication-status'));
+      const answer = answered.get(question.id);
+      const options = (question.options || []).map((option) => {
+        const label = element('label');
+        const input = element('input');
+        input.type = question.multiSelect ? 'checkbox' : 'radio';
+        input.name = `question-${index}`;
+        input.value = option.label;
+        input.disabled = !editable;
+        if (answer?.selected?.includes(option.label)) input.checked = true;
+        const description = element('span', null, 'communication-question-option-text');
+        description.append(element('strong', option.label));
+        if (option.description) description.append(element('small', option.description));
+        label.append(input, description);
+        if (answer?.selected?.includes(option.label)) label.classList.add('is-answered');
+        block.append(label);
+        return input;
       });
-      if (item.canAnswer) {
-        const submit = element('button', '提交答复', 'blk-all');
-        submit.type = 'submit';
-        form.append(submit);
-        form.addEventListener('submit', async (event) => {
-          event.preventDefault();
-          if (view.busy || !view.item.canAnswer) return;
-          const answers = fields.map(({ id, options, custom }) => ({ id,
-            selected: options.filter((input) => input.checked).map((input) => input.value),
-            ...(custom.value.trim() ? { custom: custom.value.trim() } : {}),
-          }));
-          const signature = JSON.stringify(answers);
-          if (view.attempt?.signature !== signature) view.attempt = { signature, operationId: operationId() };
-          view.busy = submit.disabled = true;
-          for (const field of fields) field.group.disabled = true;
-          status.textContent = '正在提交答复…';
-          try {
-            await writeJson('requests', { operationId: view.attempt.operationId, answer: { answers } }, `${view.path}/answer`);
-            if (active === view) {
-              view.item = { ...view.item, state: 'answered', canAnswer: false };
-              status.textContent = '';
-              paint(view);
-            }
-          } catch (error) {
-            const latest = await requestUser('requests', view.path).catch(() => null);
-            if (active !== view) return;
-            if (latest) view.item = latest.request;
-            status.textContent = describe(error);
-            if (view.item.canAnswer) {
-              submit.disabled = false;
-              for (const field of fields) field.group.disabled = false;
-            } else {
-              paint(view);
-            }
-          } finally {
-            view.busy = false;
-            load();
-          }
-        });
-      }
-      content.replaceChildren(facts, detailSection('问题', form));
+      const custom = element('textarea');
+      custom.rows = 2;
+      custom.maxLength = 2000;
+      custom.placeholder = '自定义答复';
+      custom.setAttribute('aria-label', `${question.question} · 自定义答复`);
+      custom.disabled = !editable;
+      if (typeof answer?.custom === 'string') custom.value = answer.custom;
+      if (editable) block.append(custom);
+      else if (typeof answer?.custom === 'string' && answer.custom) block.append(element('p', answer.custom, 'communication-question-answer'));
+      form.append(block);
+      return { id: question.id, group: block, options, custom };
+    });
+  }
+
+  function readAnswers(fields) {
+    return fields.map(({ id, options, custom }) => ({ id,
+      selected: options.filter((input) => input.checked).map((input) => input.value),
+      ...(custom.value.trim() ? { custom: custom.value.trim() } : {}),
+    }));
+  }
+
+  function mountApprovals({ scope, posts, address, requestUser, writeJson, operationId, approvalSettings }) {
+    const opener = byId('approval-open');
+    const badge = byId('approval-count');
+    const menu = byId('approval-menu');
+    const detail = byId('approval-detail');
+    const filter = byId('approval-filter');
+    const status = byId('approval-menu-status');
+    const cards = byId('approval-cards');
+    const older = byId('approval-older');
+    const detailStatus = byId('approval-detail-status');
+    const content = byId('approval-detail-content');
+    const kinds = { sandbox: '沙箱审批', 'user-question': '提问审批', 'delegated-question': '岗位代答', 'plan-review': '计划审批' };
+    const states = { pending: '待处理', decided: '已处理', cancelled: '已取消', expired: '已过期' };
+    let rows = [];
+    let cursor = null;
+    let revision = 0;
+    let active = null;
+    let pendingCount = 0;
+    let attentionTicket = 0;
+    let expiryTimer = 0;
+
+    function scopedParams() {
+      return new URLSearchParams({ ...(scope.value ? { project: scope.value } : { layer: 'workspace' }), includeQuestions: 'true' });
     }
 
-    async function openRequest(id) {
-      if (detail.open) return;
-      const view = { path: `/${encodeURIComponent(id)}` };
+    async function refreshAttention() {
+      const ticket = ++attentionTicket;
+      clearTimeout(expiryTimer);
+      try {
+        const result = await requestUser('approvals', `/attention?${scopedParams()}`);
+        if (ticket !== attentionTicket) return;
+        pendingCount = Number.isSafeInteger(result.pendingCount) && result.pendingCount > 0 ? result.pendingCount : 0;
+        const untilExpiry = Date.parse(result.nextExpiryAt) - Date.now();
+        if (pendingCount && Number.isFinite(untilExpiry)) {
+          expiryTimer = setTimeout(() => { refreshAttention(); load(); }, Math.min(2_147_483_647, Math.max(250, untilExpiry + 100)));
+        }
+      } catch (error) {
+        if (ticket !== attentionTicket) return;
+        if ([401, 403, 404].includes(error.status)) pendingCount = 0;
+      }
+      show();
+    }
+
+    function nativeRows() {
+      const native = window.__dshPostDeskHost?.nativeApprovals?.() || [];
+      const bySession = new Map();
+      for (const [postId, post] of posts) {
+        if (!post.sessionId || post.state !== 'staffed' || (scope.value && post.project !== scope.value)) continue;
+        if (!bySession.has(post.sessionId)) bySession.set(post.sessionId, { postId, project: post.project });
+      }
+      return native.flatMap((request) => {
+        const source = bySession.get(request.sessionId);
+        if (!source) return [];
+        const kind = request.kind === 'approval' ? 'sandbox' : request.kind === 'question' ? 'user-question' : request.kind;
+        return [{ requestId: 'dsh-native:' + request.key, kind, scope: { layer: 'project', project: source.project },
+          sourcePostId: source.postId, summary: request.summary, state: 'pending', requiresUserAttention: true,
+          handling: { ...request, kind: 'dsh-native' } }];
+      });
+    }
+
+    function linkedNative(row, live) {
+      const binding = row.nativeBinding;
+      return binding && live.find((request) => request.kind === 'user-question' &&
+        request.handling.sessionId === binding.sessionId && request.handling.callId === binding.callId);
+    }
+
+    function labelOf(item) {
+      return item.summary || item.questions?.[0]?.question || item.context?.reason || item.context?.toolName || '';
+    }
+
+    function show() {
+      const live = nativeRows();
+      const attention = live.length + pendingCount;
+      badge.hidden = attention === 0;
+      badge.textContent = attention ? String(attention) : '';
+      opener.toggleAttribute('data-attention', attention > 0);
+      const reminder = byId('approval-reminder');
+      const text = attention ? `有 ${attention} 条审批或提问待处理` : '';
+      if (reminder.textContent !== text) reminder.textContent = text;
+      if (!menu.open) return;
+      const linked = new Set();
+      const history = rows.flatMap((row) => {
+        const native = linkedNative(row, live);
+        if (!native) return [row];
+        if (filter.value !== 'all') return [];
+        linked.add(native.requestId);
+        return [{ ...row, state: 'pending', requiresUserAttention: true }];
+      });
+      const native = ['all', 'pending'].includes(filter.value) ? live.filter((row) => !linked.has(row.requestId)) : [];
+      const focus = document.activeElement?.dataset.approvalId;
+      const entries = [...native, ...history];
+      cards.replaceChildren(...entries.map((item) => {
+        const entry = element('li', null, 'communication-message communication-approval-card');
+        entry.toggleAttribute('data-unconfirmed', item.requiresUserAttention === true);
+        const head = element('span', null, 'communication-approval-head');
+        const author = element('span', null, 'communication-identity');
+        author.append(element('span', address({ type: 'post', postId: item.sourcePostId })));
+        if (item.scope?.project) author.append(element('small', item.scope.project));
+        head.append(author, element('span', kinds[item.kind] || '审批', 'communication-approval-kind'));
+        const card = cardButton(head);
+        card.dataset.approvalId = item.requestId;
+        const [, tags, preview] = card.children;
+        tags.append(element('span', states[item.state] || item.state,
+          item.requiresUserAttention ? 'tag-sub communication-draft-badge' : 'tag-sub'));
+        if (item.createdAt) tags.append(element('time', time(item.createdAt)));
+        const summary = labelOf(item);
+        preview.textContent = summary;
+        preview.hidden = !summary;
+        card.addEventListener('click', () => openItem(item));
+        entry.append(card);
+        return entry;
+      }));
+      byId('approval-menu-count').textContent = entries.length ? `${numberFormat.format(entries.length)} 条` : '';
+      if (focus) [...cards.querySelectorAll('button')].find((button) => button.dataset.approvalId === focus)?.focus();
+    }
+
+    async function load(after = null) {
+      if (!menu.open) return;
+      const id = ++revision;
+      byId('approval-menu-scope').textContent = scope.value || '整个体系';
+      const params = scopedParams();
+      params.set('state', filter.value);
+      params.set('limit', '30');
+      if (after) params.set('after', after);
+      status.textContent = '正在读取审批与提问…';
+      older.hidden = true;
+      try {
+        const result = await requestUser('approvals', `?${params}`);
+        if (id !== revision || !menu.open) return;
+        rows = [...new Map([...(after ? rows : []), ...result.approvals].map((row) => [row.requestId, row])).values()];
+        cursor = result.nextCursor;
+        older.hidden = !cursor;
+        show();
+        status.textContent = cards.children.length ? '' : '此范围暂无审批或提问';
+      } catch (error) {
+        if (id !== revision || !menu.open) return;
+        if ([401, 403, 404].includes(error.status)) { rows = []; cursor = null; }
+        older.hidden = !cursor;
+        show();
+        status.textContent = describe(error);
+      }
+    }
+
+    async function tryNative(row) {
+      const live = nativeRows();
+      const exact = row.handling?.kind === 'dsh-native'
+        ? live.find((item) => item.requestId === row.requestId)
+        : linkedNative(row, live);
+      if (!exact) return false;
+      const open = window.__dshPostDeskHost?.openNativeApproval;
+      if (typeof open !== 'function') return false;
+      const result = await open(exact.handling).catch(() => null);
+      if (!result?.ok) return false;
+      if (detail.open) detail.close();
+      menu.close();
+      return true;
+    }
+
+    const decisions = { 'allow-once': '仅批准本次', 'allow-user': '批准转给用户', reject: '拒绝', answer: '已代答' };
+
+    /* 2026-12-12：审批/提问详情与消息详情共用身份区语言——来源岗位与类型在前，
+       项目与时间降为紧凑辅助信息；请求内容作为正文分区，不再套一层带图例的边框。 */
+    function renderDetail(view, item) {
+      byId('approval-detail-title').textContent = item.kind === 'delegated-question' ? '提问详情' : '审批详情';
+      byId('approval-detail-id').textContent = item.requestId || '';
+      byId('approval-detail-id').hidden = !item.requestId;
+      const identity = element('div', null, 'communication-approval-identity');
+      identity.append(element('strong', address({ type: 'post', postId: item.sourcePostId }), 'communication-event-source'),
+        element('span', kinds[item.kind] || '审批', 'communication-event-kind'),
+        item.requiresUserAttention === true || item.state === 'pending'
+          ? element('span', states[item.state] || item.state, 'tag-sub communication-draft-badge')
+          : element('span', states[item.state] || item.state, 'tag-sub'));
+      const meters = detailMeters([['项目', item.scope?.project], ['发起', time(item.createdAt)],
+        ['截止', time(item.expiresAt)], ['决定', decisions[item.decision]]]);
+      const form = element('form', null, 'communication-approval-form');
+      const fields = item.questions ? questionFields(form, item.questions, item.canDecide, item.answer?.answers || []) : [];
+      if (item.kind === 'sandbox') {
+        form.append(detailMeters([['工具', item.context?.toolName], ['目标权限', item.context?.targetMode]]));
+        if (item.context?.reason) form.append(element('p', item.context.reason, 'communication-body-reading'));
+      }
+      if (item.canDecide) {
+        const actions = element('div', null, 'communication-approval-actions');
+        const choices = item.kind === 'sandbox' ? [['allow-once', '仅批准本次']]
+          : item.kind === 'delegated-question' ? [['answer', '提交答复']]
+          : [['allow-user', '批准转给用户'], ['answer', '提交答复']];
+        if (item.kind !== 'delegated-question') choices.push(['reject', '拒绝']);
+        for (const [decision, label] of choices) {
+          const button = element('button', label, decision === 'answer' ? 'blk-all communication-primary' : 'blk-all');
+          button.type = decision === 'answer' ? 'submit' : 'button';
+          if (decision !== 'answer') button.addEventListener('click', () => decide(view, decision));
+          actions.append(button);
+        }
+        form.append(actions);
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const answers = readAnswers(fields);
+          if (answers.some((answer) => !answer.selected.length && !answer.custom)) {
+            detailStatus.textContent = '请为每个问题选择选项或输入答复。';
+            return;
+          }
+          decide(view, 'answer', { answers });
+        });
+      }
+      content.replaceChildren(detailSection('审批身份', identity, meters),
+        detailSection(item.questions?.length ? '请求内容' : '审批内容', form));
+    }
+
+    async function decide(view, decision, answer) {
+      if (view !== active || view.busy) return;
+      const signature = JSON.stringify([decision, answer]);
+      if (view.attempt?.signature !== signature) view.attempt = { signature, operationId: operationId() };
+      view.busy = true;
+      const fields = [...content.querySelectorAll('button, fieldset')];
+      for (const field of fields) field.disabled = true;
+      detailStatus.textContent = '正在提交决定…';
+      try {
+        const payload = { operationId: view.attempt.operationId, ...(answer ? { answer } : {}) };
+        const result = await writeJson(view.resource, view.delegated ? payload : { ...payload, decision },
+          `${view.path}/${view.delegated ? 'answer' : 'decision'}`);
+        if (view === active) {
+          renderDetail(view, { ...view.item, state: view.delegated ? 'decided' : result.state,
+            decision: view.delegated ? 'answer' : result.decision, canDecide: false });
+          detailStatus.textContent = '内核已记录决定。';
+        }
+      } catch (error) {
+        const latest = await loadDetail(view).catch(() => null);
+        if (view === active) {
+          if (latest && !latest.canDecide) renderDetail(view, latest);
+          else for (const field of fields) field.disabled = false;
+          detailStatus.textContent = describe(error);
+        }
+      } finally {
+        view.busy = false;
+        refreshAttention();
+        load();
+      }
+    }
+
+    async function loadDetail(view) {
+      const result = await requestUser(view.resource, view.path);
+      if (!view.delegated) return result.approval;
+      const item = result.request;
+      return { ...item, kind: 'delegated-question', canDecide: item.canAnswer,
+        scope: { layer: 'project', project: item.project }, state: item.state === 'answered' ? 'decided' : item.state };
+    }
+
+    async function openItem(row) {
+      if (!menu.open || detail.open) return;
+      if (row.handling?.kind === 'dsh-native') {
+        if (!(await tryNative(row))) { show(); status.textContent = '该原生审批已结束或会话暂不可打开。'; }
+        return;
+      }
+      const delegated = row.kind === 'delegated-question';
+      const view = { path: `/${encodeURIComponent(row.requestId)}`, delegated, resource: delegated ? 'requests' : 'approvals' };
       active = view;
       content.replaceChildren();
-      status.textContent = '正在读取提问…';
+      detailStatus.textContent = '正在读取审批…';
       detail.showModal();
       try {
-        const result = await requestUser('requests', view.path);
-        if (active !== view) return;
-        view.item = result.request;
-        status.textContent = '';
-        paint(view);
+        const approval = await loadDetail(view);
+        if (view !== active) return;
+        if ((approval.nativeBinding && await tryNative(approval)) || view !== active) return;
+        view.item = approval;
+        renderDetail(view, approval);
+        detailStatus.textContent = '';
       } catch (error) {
-        if (active === view) status.textContent = describe(error);
+        if (view === active) detailStatus.textContent = describe(error);
       }
     }
 
-    detail.addEventListener('close', () => {
-      if (detail.open) return;
-      active = null;
-      content.replaceChildren();
-    });
-    panel.addEventListener('toggle', load);
-    return { reset() {
-      listTicket++;
-      list.replaceChildren();
-      panelStatus.textContent = '';
-      active = null;
-      if (detail.open) detail.close();
-      load();
-    } };
+    opener.addEventListener('click', () => { menu.showModal(); approvalSettings.open(); show(); refreshAttention(); load(); });
+    filter.addEventListener('change', () => { rows = []; cursor = null; show(); load(); });
+    older.addEventListener('click', () => { if (cursor) load(cursor); });
+    detail.addEventListener('close', () => { active = null; });
+    menu.addEventListener('close', () => { approvalSettings.close(); revision++; rows = []; cursor = null; show(); });
+    window.addEventListener('dsh-native-approvals-changed', show);
+    return {
+      refresh() { refreshAttention(); load(); },
+      refreshAttention,
+      reset() {
+        revision++;
+        pendingCount = 0;
+        rows = [];
+        cursor = null;
+        if (detail.open) detail.close();
+        if (menu.open) approvalSettings.open();
+        show();
+        refreshAttention();
+        load();
+      },
+      show,
+    };
+  }
+
+  function mountApprovalSettings({ scope, history, requestUser, writeJson }) {
+    const section = byId('approval-settings');
+    if (!section) return { open() {}, close() {} };
+    const hint = byId('approval-scope');
+    const status = byId('approval-status');
+    const fields = { questions: byId('approval-questions'), sandbox: byId('approval-sandbox') };
+    const labels = {
+      questions: { user: '直接向用户提问', delegate: '项目主岗代答', review: '项目主岗审核后再向用户提问' },
+      sandbox: { host: '由宿主处理', review: '项目主岗审批已授权请求' },
+    };
+    let ticket = 0;
+    let settings = null;
+    const current = (id, project) => id === ticket && history.open && scope.value === project;
+
+    function show(result, notice = '') {
+      settings = result;
+      for (const [key, field] of Object.entries(fields)) {
+        const modes = result[key === 'questions' ? 'questionModes' : 'sandboxModes'];
+        field.replaceChildren(...modes.map((mode) => new Option(labels[key][mode], mode)));
+        field.value = result[key === 'questions' ? 'effectiveQuestions' : 'effectiveSandbox'] ?? result[key] ?? modes[0];
+        field.disabled = !result.canEdit;
+      }
+      status.textContent = notice || (result.canEdit ? '' : '当前身份仅可查看');
+    }
+
+    async function open(notice = '') {
+      const id = ++ticket;
+      const project = scope.value;
+      settings = null;
+      section.hidden = !project;
+      hint.textContent = project ? '' : '选择一个项目查看设置';
+      if (!project) return;
+      status.textContent = notice;
+      for (const field of Object.values(fields)) {
+        field.disabled = true;
+        field.replaceChildren(new Option('读取中', ''));
+      }
+      try {
+        const result = await requestUser('settings/approval', `?${new URLSearchParams({ project })}`);
+        if (current(id, project)) show(result, notice);
+      } catch (error) {
+        if (!current(id, project)) return;
+        for (const field of Object.values(fields)) field.replaceChildren(new Option('暂不可用', ''));
+        status.textContent = describe(error);
+      }
+    }
+
+    for (const [key, field] of Object.entries(fields)) {
+      field.addEventListener('change', async () => {
+        if (!settings?.canEdit || settings.project !== scope.value) return;
+        const project = settings.project;
+        const id = ++ticket;
+        const input = { project, expectedRevision: settings.revision,
+          questions: settings.questions, sandbox: settings.sandbox, [key]: field.value };
+        settings = null;
+        for (const control of Object.values(fields)) control.disabled = true;
+        status.textContent = '正在保存…';
+        try {
+          const result = await writeJson('settings/approval', input);
+          if (current(id, project)) show(result, '已保存');
+        } catch (error) {
+          if (current(id, project)) await open(describe(error));
+        }
+      });
+    }
+    return { open, close: () => { ticket++; settings = null; } };
   }
 
   function mountProjectSettings({ scope, history, posts, address, requestUser, writeJson, operationId }) {
     const section = byId('project-settings');
+    const projectHint = byId('event-project-hint');
     const delivery = byId('event-delivery-setting');
     const deliveryStatus = byId('event-delivery-status');
     const links = byId('post-links');
@@ -1217,7 +1632,7 @@
       delivery.replaceChildren(...settings.availablePolicies.map((policy) => new Option(policyNames[policy] || policy, policy)));
       delivery.value = settings.policy;
       delivery.disabled = !settings.canManage;
-      deliveryStatus.textContent = [note, '仅影响之后未单独指定策略的新挂钩', !settings.canManage && '当前身份仅可查看']
+      deliveryStatus.textContent = [note, '仅用于新建且未指定方式的推送关系', !settings.canManage && '当前身份仅可查看']
         .filter(Boolean).join(' · ');
     }
 
@@ -1288,13 +1703,25 @@
       linkForm.hidden = !result.canManage || result.topology !== 'hybrid';
       setPosts();
       syncPair();
+      byId('post-links-count').textContent = result.links.length ? `已授权 ${result.links.length} 组` : '暂无授权';
       linkStatus.textContent = [note, result.topology !== 'hybrid' && '直连授权仅在混合拓扑生效',
         !result.links.length && '暂无直连授权', !result.canManage && '当前身份仅可查看'].filter(Boolean).join(' · ');
     }
 
+    /* 折叠状态下也要给出已有授权数量，所以这里单独读一次，不展开列表。 */
+    async function loadLinkCount(view) {
+      try {
+        const result = await requestUser('settings/post-links', query(view.project));
+        if (!current(view) || links.open) return;
+        view.linkData = result;
+        byId('post-links-count').textContent = result.links.length ? `已授权 ${result.links.length} 组` : '暂无授权';
+      } catch (error) {
+        if (current(view) && !links.open) byId('post-links-count').textContent = '';
+      }
+    }
+
     async function loadLinks(view = context, note = '') {
-      if (!current(view) || !links.open || view.linkBusy) return;
-      const ticket = ++view.linkTicket;
+      if (!current(view) || !links.open || view.linkBusy) return;      const ticket = ++view.linkTicket;
       view.linkBusy = true;
       if (view.linkData) paintLinks(view, '正在读取直连授权…');
       else linkStatus.textContent = '正在读取直连授权…';
@@ -1310,6 +1737,7 @@
         view.linkData = null;
         linkForm.hidden = true;
         linkList.replaceChildren();
+        byId('post-links-count').textContent = '';
         linkStatus.textContent = describe(error);
       } finally {
         if (current(view) && view.reloadLinks) {
@@ -1345,25 +1773,294 @@
       if (!linkSubmit.disabled) saveLink(pairInputs.map((input) => input.value), true);
     });
 
-    const requests = mountProjectRequests({ scope, history, address, requestUser, writeJson, operationId });
     return {
       open() {
         context = scope.value ? { project: scope.value, linkTicket: 0 } : null;
-        section.hidden = !context;
+        section.hidden = links.hidden = !context;
+        projectHint.hidden = Boolean(context);
         linkForm.hidden = true;
         linkList.replaceChildren();
         linkStatus.textContent = '';
-        requests.reset();
         if (!context) return;
         loadDelivery(context);
         setPosts();
+        loadLinkCount(context);
         loadLinks();
       },
-      close() { context = null; requests.reset(); },
+      close() { context = null; },
       setPosts,
       topologyChanged() {
         if (context?.linkBusy) context.reloadLinks = true;
         else loadLinks();
+      },
+    };
+  }
+
+  /* 2026-12-12：事件推送关系的配置入口迁到二级菜单「事件推送」。
+     来源固定为本项目事件，目标岗位与事件类型交给内核规则匹配；混合与网状拓扑都允许
+     有管理权限的人新增和移除，星形沿用内核限制（不能新建，已有关系仍可移除）。
+     权限沿用 settings/event-delivery.canManage，写入走 management/hooks，不新增后端接口。 */
+  function mountEventPush({ origin, scope, history, posts, address, requestUser, writeJson, operationId, onProjectCreated }) {
+    const block = byId('event-push');
+    const list = byId('push-list');
+    const form = byId('push-form');
+    const count = byId('push-count');
+    const status = byId('push-status');
+    const source = form.elements.namedItem('sourceProject');
+    const target = form.elements.namedItem('targetPostId');
+    const type = form.elements.namedItem('eventTypes');
+    const submit = form.querySelector('button');
+    let context = null;
+    const current = (view) => history.open && view && context === view;
+    const targetName = (postId) => address({ type: 'post', postId });
+    const projectQuery = (project) => `?${new URLSearchParams({ layer: 'project', project, limit: '100' })}`;
+
+    function rowsOf(view) {
+      return (view.data?.items || []).filter((row) => row.state !== 'revoked');
+    }
+
+    /* 关系读作「来源岗位 → 目标岗位」：内核的项目级挂钩把项目内所有岗位当作来源，
+       与 /post-hooks 的 sourcePostIds 同一口径（domain/project 层、未终结、排除目标岗位）。 */
+    function sourcesFor(view, targetPostId) {
+      return [...posts].filter(([id, post]) => post.project === view.project &&
+        (post.layer === 'domain' || post.layer === 'project') && post.state !== 'terminated' && id !== targetPostId)
+        .map(([, post]) => post.name).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+    }
+
+    function noteOf(view) {
+      if (view.selection?.note) return view.selection.note;
+      if (view.note) return view.note;
+      if (view.star) return '星形拓扑下项目内推送关系不能新建；已有关系仍可移除。';
+      if (view.data && !view.canManage) return '当前身份仅可查看推送关系。';
+      if (view.data && !rowsOf(view).length) return '暂无推送关系。';
+      return '';
+    }
+
+    function paint() {
+      const view = context;
+      if (!view) return;
+      const rows = rowsOf(view);
+      const focused = document.activeElement?.dataset.pushRemove;
+      list.replaceChildren(...rows.map((row) => {
+        const item = element('li', null, 'communication-push-row');
+        const route = element('span', null, 'communication-push-route');
+        const arrow = element('span', '→', 'communication-push-arrow');
+        arrow.setAttribute('aria-hidden', 'true');
+        const sources = row.disclosureId ? ['披露转推'] : sourcesFor(view, row.targetPostId);
+        const source = element('span', sources.length ? sources.join('、') : '项目内其他岗位', 'communication-push-source');
+        source.title = sources.length ? sources.join('、') : '本项目任一岗位发布匹配事件都会推送给目标岗位';
+        route.append(source, arrow, element('span', targetName(row.targetPostId), 'communication-push-target'));
+        const types = (row.match?.eventTypes || []).map((name) => eventTypes.get(name) || name).join('、') || '所有匹配类型';
+        item.append(route, element('span', types, 'communication-push-types'));
+        if (view.canManage && row.canRevoke) {
+          const remove = element('button', '移除', 'blk-all');
+          remove.type = 'button';
+          remove.dataset.pushRemove = row.hookId;
+          remove.disabled = view.busy === true;
+          remove.setAttribute('aria-label', `移除到 ${targetName(row.targetPostId)} 的推送关系`);
+          remove.addEventListener('click', () => save(`/${encodeURIComponent(row.hookId)}/revoke`, {}));
+          item.append(remove);
+        }
+        return item;
+      }));
+      if (focused && view.busy !== true) {
+        [...list.querySelectorAll('button')].find((button) => button.dataset.pushRemove === focused)?.focus();
+      }
+      count.textContent = view.data ? (rows.length ? `共 ${numberFormat.format(rows.length)} 条` : '暂无') : '';
+      form.hidden = !view.canCreate || !view.data;
+      if (!form.hidden && !target.options.length) syncPair();
+      if (view.canCreate) {
+        target.disabled = view.busy === true;
+        source.disabled = view.busy === true;
+        submit.disabled = view.busy === true || (view.selection && !view.selection.allowed) || !source.value || !target.value || !type.value;
+      }
+      status.textContent = view.busy === true && view.data ? '正在保存…' : noteOf(view);
+    }
+
+    /* 来源是项目：选项来自体系总览已知的项目列表，默认当前范围。
+       内核按目标岗位所在项目落库，所以选定来源项目后，目标岗位只列该项目的岗位。 */
+    function syncSources(view) {
+      const names = [...document.querySelectorAll('#communication-scope-menu button[data-project]')]
+        .map((button) => button.dataset.project).filter(Boolean);
+      const list = names.length ? names : [view.project];
+      const chosen = view.selection?.project || view.project;
+      source.replaceChildren(...list.map((name) => new Option(name, name)));
+      source.value = list.includes(chosen) ? chosen : view.project;
+    }
+
+    function syncPair() {
+      const view = context;
+      if (!view) return;
+      syncSources(view);
+      const project = source.value || view.project;
+      const candidates = [...posts].filter(([, post]) =>
+        post.project === project && post.layer === 'domain' && post.state !== 'terminated');
+      const chosen = target.value;
+      target.replaceChildren(new Option('目标岗位', ''), ...candidates.map(([id, post]) => new Option(post.name, id)));
+      target.value = candidates.some(([id]) => id === chosen) ? chosen : '';
+      const used = new Set(rowsOf(view.selection || view).filter((row) => row.targetPostId === target.value)
+        .flatMap((row) => row.match?.eventTypes || []));
+      const chosenType = type.value;
+      const options = [...eventTypes].filter(([name]) => !name.startsWith('post.') && !used.has(name));
+      type.replaceChildren(new Option('事件类型', ''), ...options.map(([name, label]) => new Option(label, name)));
+      type.value = options.some(([name]) => name === chosenType) ? chosenType : '';
+      type.disabled = view.busy === true;
+      source.disabled = view.busy === true;
+      submit.disabled = view.busy === true || (view.selection && !view.selection.allowed) || !view.canCreate || !source.value || !target.value || !type.value;
+    }
+
+    async function load(view = context, note = '') {
+      if (!current(view) || view.busy) return;
+      const ticket = ++view.ticket;
+      view.busy = true;
+      view.note = note;
+      paint();
+      try {
+        const result = await requestUser('management/hooks', projectQuery(view.project));
+        if (!current(view) || ticket !== view.ticket) return;
+        view.data = result;
+        view.busy = false;
+        paint();
+        syncPair();
+      } catch (error) {
+        if (!current(view) || ticket !== view.ticket) return;
+        view.busy = false;
+        view.data = null;
+        view.canCreate = false;
+        list.replaceChildren();
+        count.textContent = '';
+        form.hidden = true;
+        status.textContent = describe(error);
+      }
+    }
+
+    async function loadPermission(view) {
+      try {
+        const [delivery, topology] = await Promise.all([
+          requestUser('settings/event-delivery', `?${new URLSearchParams({ project: view.project })}`),
+          requestUser('settings/topology', `?${new URLSearchParams({ level: 'project', project: view.project })}`),
+        ]);
+        if (!current(view)) return;
+        view.canManage = delivery.canManage === true;
+        view.star = topology.effectiveMode === 'star';
+        view.canCreate = view.canManage && !view.star;
+        paint();
+        syncPair();
+      } catch (error) {
+        if (!current(view)) return;
+        view.canManage = false;
+        view.canCreate = false;
+        paint();
+      }
+    }
+
+    async function save(suffix, fields) {
+      const view = context;
+      if (!current(view) || view.busy || !view.canManage || (!suffix && !view.canCreate)) return;
+      const signature = JSON.stringify([suffix, fields]);
+      if (view.attempt?.signature !== signature) view.attempt = { signature, operationId: operationId() };
+      view.busy = true;
+      paint();
+      try {
+        await writeJson('management/hooks', { operationId: view.attempt.operationId, ...fields }, suffix);
+        view.attempt = null;
+        view.note = suffix ? '已移除推送关系。' : '已添加推送关系。';
+        if (!suffix) {
+          target.value = '';
+          type.value = '';
+        }
+        document.dispatchEvent(new Event('dsh-post-hooks-changed'));
+        postTopology(origin, 'refresh-hooks');
+        return true;
+      } catch (error) {
+        view.note = describe(error);
+        if ([401, 403, 404].includes(error.status)) {
+          view.canManage = false;
+          view.canCreate = false;
+          if (current(view)) loadPermission(view).catch(() => {});
+        }
+        return false;
+      } finally {
+        view.busy = false;
+        if (current(view)) await load(view, view.note);
+        if (current(view)) loadPermission(view);
+      }
+    }
+
+    target.addEventListener('change', syncPair);
+    source.addEventListener('change', async () => {
+      const view = context;
+      if (!current(view)) return;
+      const project = source.value;
+      const selection = view.selection = project === view.project ? null
+        : { project, allowed: false, note: '正在核对所选项目权限…' };
+      view.note = '';
+      target.value = type.value = '';
+      paint();
+      syncPair();
+      if (!selection) return;
+      try {
+        const [delivery, topology, data] = await Promise.all([
+          requestUser('settings/event-delivery', '?' + new URLSearchParams({ project })),
+          requestUser('settings/topology', '?' + new URLSearchParams({ level: 'project', project })),
+          requestUser('management/hooks', projectQuery(project)),
+        ]);
+        selection.data = data;
+        selection.allowed = delivery.canManage === true && topology.effectiveMode !== 'star';
+        selection.note = !delivery.canManage ? '当前身份不能管理所选项目。'
+          : topology.effectiveMode === 'star' ? '所选项目为星形拓扑，不能新建推送关系。' : '';
+      } catch (error) {
+        selection.note = describe(error);
+      }
+      if (current(view) && view.selection === selection) {
+        paint();
+        syncPair();
+      }
+    });
+    type.addEventListener('change', syncPair);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (form.hidden || submit.disabled || !source.value || !target.value || !type.value) return;
+      if (posts.get(target.value)?.project !== source.value || (context.selection?.project || context.project) !== source.value) return;
+      const project = posts.get(target.value)?.project || source.value;
+      const startingView = context;
+      const created = await save('', { targetPostId: target.value, scope: { layer: 'project' }, match: { eventTypes: [type.value] } });
+      if (created && current(startingView) && project && project !== scope.value) onProjectCreated?.(project);
+    });
+
+    return {
+      open() {
+        context = scope.value ? { project: scope.value, ticket: 0, busy: false, canManage: false, canCreate: false } : null;
+        block.hidden = !context;
+        if (!context) {
+          list.replaceChildren();
+          count.textContent = '';
+          status.textContent = '';
+          return;
+        }
+        source.replaceChildren();
+        target.replaceChildren();
+        type.value = '';
+        paint();
+        syncPair();
+        load(context);
+        loadPermission(context);
+      },
+      close() {
+        context = null;
+        block.hidden = true;
+        list.replaceChildren();
+        count.textContent = '';
+        status.textContent = '';
+      },
+      refresh() {
+        if (context) load(context);
+      },
+      topologyChanged() {
+        if (context) loadPermission(context);
+      },
+      setPosts() {
+        if (context) syncPair();
       },
     };
   }
@@ -1404,6 +2101,7 @@
     let hasPagedRecent = false;
     let historyGeneration = 0;
     let historyIds = [];
+    let historyTotal = null;
     let cursor = null;
     let historyBusy = false;
     let filters = {};
@@ -1415,20 +2113,13 @@
     let activityTimer = 0;
     const activityVersions = new Set();
 
-    async function requestUser(resource, suffix = '', options = {}) {
-      const response = await fetch(`${origin}${path}/${resource}${suffix}`, {
-        cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(12_000), ...options,
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || body?.ok !== true) {
-        throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, reason: body?.reason, details: body?.details });
-      }
-      return body;
-    }
-
+    const requestUser = (resource, suffix, options) => requestUserAt(origin, resource, suffix, options);
     const request = (suffix, options) => requestUser('messages', suffix, options);
     const projectSettings = mountProjectSettings({ scope, history, posts, address, requestUser, writeJson, operationId });
+    const eventPush = mountEventPush({ origin, scope, history, posts, address, requestUser, writeJson, operationId,
+      onProjectCreated: (project) => { if (project && project !== scope.value) chooseScope(project); } });
+    const approvalSettings = mountApprovalSettings({ scope, history: byId('approval-menu'), requestUser, writeJson });
+    const approvals = mountApprovals({ scope, posts, address, requestUser, writeJson, operationId, approvalSettings });
     const events = mountEvents({ scope, history, address, identity, operationId, request: (suffix, options) => requestUser('events', suffix, options),
       archive: (suffix, data) => writeJson('events', data, suffix) });
     const topologyPreview = bindCardPreview(panel, (card, signal) => {
@@ -1451,6 +2142,7 @@
           removedMessages.clear();
           events.clearArchives();
           resetScope({ keepDetail: true });
+          approvals.refresh();
           refreshOpenDetail();
           return;
         }
@@ -1466,6 +2158,7 @@
           document.dispatchEvent(new Event('dsh-post-hooks-changed'));
         }
         while (activityVersions.size > 512) activityVersions.delete(activityVersions.values().next().value);
+        if (entries.some((entry) => entry.type === 'approval.changed')) approvals.refresh();
         const eventChanges = entries.filter((entry) => entry.type.startsWith('event.'));
         if (eventChanges.length) events.refreshActivity(eventChanges);
         if (entries.some((entry) => entry.type.startsWith('message.'))) {
@@ -1488,6 +2181,7 @@
           topologyPreview.clear();
           postTopology(origin, 'refresh-hooks');
           document.dispatchEvent(new Event('dsh-post-hooks-changed'));
+          if (error.status === 401 || error.status === 403) approvals.reset();
           if (error.reason === 'activity-cursor-reset') delay = 0;
         }
       } finally {
@@ -1644,9 +2338,19 @@
       updateHistory(scroll, () => render(grid, historyIds), animate);
     }
 
+    function paintHistoryCount() {
+      byId('history-message-count').textContent = Number.isSafeInteger(historyTotal) && historyTotal > 0
+        ? `${numberFormat.format(historyTotal)} 条` : '';
+    }
+
     function syncMessageHistory(messages) {
       if (!history.open) return;
       const ids = messages.filter(matches).map((item) => item.messageId);
+      const added = ids.filter((id) => !historyIds.includes(id)).length;
+      if (added && Number.isSafeInteger(historyTotal)) {
+        historyTotal += added;
+        paintHistoryCount();
+      }
       const hasNew = ids.some((id) => !historyIds.includes(id) &&
         (!historyIds.length || newer(records.get(id), records.get(historyIds.at(-1)))));
       if (hasNew && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 6) showLatest(true);
@@ -1670,6 +2374,10 @@
         const count = byId('message-count');
         count.textContent = Number.isSafeInteger(total) ? `消息 ${numberFormat.format(total)}` : '消息 —';
         count.dataset.tip = Number.isSafeInteger(total) ? `正式消息 ${result.totals.messages} · 待确认草稿 ${result.totals.pendingDrafts}` : '';
+        if (Number.isSafeInteger(total)) {
+          historyTotal = total;
+          if (history.open) paintHistoryCount();
+        }
         const head = messages.map((item) => item.messageId);
         const last = messages.at(-1);
         const dropped = new Set(recentHead.filter((id) => !head.includes(id) &&
@@ -1745,6 +2453,9 @@
         historyIds = before ? [...new Set([...ids, ...historyIds])] : ids;
         cursor = result.nextCursor;
         paintMessageHistory();
+        const total = result.totals?.total;
+        historyTotal = Number.isSafeInteger(total) ? total : null;
+        paintHistoryCount();
         if (!before) syncMessageHistory(recentHead.map((id) => records.get(id)).filter(Boolean));
         if (!before) scroll.scrollTop = scroll.scrollHeight;
         older.hidden = !cursor;
@@ -1755,8 +2466,10 @@
         status.textContent = describe(error);
         if (!before || [401, 403].includes(error.status)) {
           historyIds = [];
+          historyTotal = null;
           render(grid, []);
           older.hidden = true;
+          paintHistoryCount();
         }
       } finally {
         if (ticket === historyGeneration) {
@@ -1786,10 +2499,6 @@
         paintVisibleId(id);
       }
       return result.message;
-    }
-
-    function operationId() {
-      return `hub-${Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
     }
 
     async function writeControl(id, action, revision, { text } = {}) {
@@ -1887,28 +2596,39 @@
       const receipt = view.receipt;
       const control = receipt?.control;
       const state = receipt?.state || item.state;
-      const route = detailRoute(address(item.from), address(item.to));
+      const acknowledged = state === 'acknowledged';
+      const deliveryState = receipt?.deliveryState || item.deliveryState;
+      const deliveryText = receipt?.control?.paused ? '投递已暂停' : stateName(deliveryState || state);
+      const method = methods.get(receipt?.actualDeliveryMethod) || '暂无投递方式证据';
+      const route = detailRoute(address(item.from), address(item.to), {
+        stateText: acknowledged ? '接收会话已确认' : '尚未确认接收', waiting: !acknowledged, methodText: method,
+      });
+      const meters = detailMeters([
+        ['消息状态', stateName(state)], ['投递状态', deliveryText],
+        ['历史状态', control?.archived ? '已移出工作台消息流' : null],
+        ['实际接收会话', receipt?.receiverSessionId],
+        ['原收件地址', item.routing?.mode === 'via-project-main' && item.routing.intendedTarget ? address(item.routing.intendedTarget) : null],
+        ['原消息', item.forwardOfMessageId], ['转投消息', receipt?.forwardedMessageId],
+      ]);
       const timeline = element('ol', null, 'communication-timeline');
       for (const entry of receipt?.timeline || []) {
         const proof = evidence.get(entry.evidenceKind) || entry.evidenceKind;
-        timeline.append(element('li', `${time(entry.recordedAt)} · ${stateName(entry.state)}${proof ? ` · ${proof}` : ''}`));
+        const row = element('li');
+        row.append(element('time', time(entry.recordedAt)), element('span', stateName(entry.state)));
+        if (proof) row.append(element('span', proof, 'communication-timeline-proof'));
+        timeline.append(row);
       }
-      const stateText = state === 'acknowledged' ? '接收会话已确认' : '尚未确认接收';
-      const deliveryState = receipt?.deliveryState || item.deliveryState;
-      const deliveryText = receipt?.control?.paused ? '投递已暂停' : stateName(deliveryState || state);
-      const method = methods.get(receipt?.actualDeliveryMethod);
-      const parties = detailSection('收发与状态', route, element('p', stateText, state !== 'acknowledged' ? 'communication-unconfirmed' : ''),
-        detailFacts([['消息状态', stateName(state)], ['投递状态', deliveryText], ['实际投递方式', method || '暂无可用证据'],
-          ['历史状态', control?.archived ? '已移出工作台消息流' : null],
-          ['实际接收会话', receipt?.receiverSessionId],
-          ['原收件地址', item.routing?.mode === 'via-project-main' && item.routing.intendedTarget ? address(item.routing.intendedTarget) : null],
-          ['原消息', item.forwardOfMessageId], ['转投消息', receipt?.forwardedMessageId]]),
-        element('p', item.messageId, 'communication-detail-id'));
-      const content = element('div', item.text ?? '正文不可用', 'communication-body-text communication-setting-row');
+      const tags = [...new Set([...(item.tags || []), ...(item.tags?.length ? [] : [intentLabels.get(item.intent)])].filter(Boolean))];
+      const content = element('div', item.text ?? '正文不可用', 'communication-body-reading');
       const body = detailSection('消息正文', content);
       paintBodyEditor(body, content, view, { text: item.text, revision: control?.revision, canEdit: control?.canEdit && !control.archived,
         paint: paintDetail, save: () => actOnFormal('edit') });
-      byId('detail-content').replaceChildren(parties, body, ...(timeline.childElementCount ? [detailSection('投递记录', timeline)] : []));
+      paintDetailId(item.messageId);
+      byId('detail-content').replaceChildren(
+        detailSection('收发与状态', route, meters),
+        ...(tags.length ? [detailSection('标签', tagRow(tags))] : []),
+        body,
+        ...(timeline.childElementCount ? [detailSection('投递记录', timeline)] : []));
       const toggle = byId('delivery-toggle');
       toggle.hidden = !control?.canPause && !control?.canResume;
       toggle.textContent = control?.canResume ? '继续投递' : '暂停投递';
@@ -1925,11 +2645,13 @@
       if (activeDetail !== view) return;
       const { draft, editing } = view;
       const body = byId('detail-content');
-      const route = detailRoute(address(draft.sender), address(draft.target));
-      const content = element('div', draft.text, 'communication-body-text communication-setting-row');
+      const route = detailRoute(address(draft.sender), address(draft.target), {
+        stateText: stateName(draft.status), waiting: true, methodText: '确认后进入投递',
+      });
+      paintDetailId(draft.messageId);
+      const content = element('div', draft.text, 'communication-body-reading');
       const editorSection = detailSection('消息正文', content);
-      body.replaceChildren(detailSection('收发与状态', route, element('p', stateName(draft.status), 'communication-unconfirmed'),
-        element('p', draft.messageId, 'communication-detail-id')), editorSection);
+      body.replaceChildren(detailSection('收发与状态', route), editorSection);
       if (draft.review?.blockedReason) body.firstElementChild.append(element('p',
         describe({ reason: draft.review.blockedReason }), 'communication-status'));
       paintBodyEditor(editorSection, content, view, { text: draft.text, revision: draft.review?.revision,
@@ -2133,6 +2855,7 @@
       hasPagedRecent = false;
       historyBusy = false;
       historyIds = [];
+      historyTotal = null;
       cursor = null;
       pushMotions.get(recent)?.stop();
       pushMotions.get(scroll)?.stop();
@@ -2147,7 +2870,7 @@
       byId('status').textContent = '正在读取消息…';
       refreshRecent();
       events.resetScope({ keepDetail });
-      if (history.open) { loadHistory(); loadSetting(); loadTopology(); projectSettings.open(); }
+      if (history.open) { loadHistory(); loadSetting(); loadTopology(); projectSettings.open(); eventPush.open(); }
     }
 
     function chooseScope(project) {
@@ -2157,15 +2880,19 @@
       for (const button of scopeMenu.children) button.toggleAttribute('aria-current', button.dataset.project === project);
       scopeMenu.querySelector('[aria-current]')?.setAttribute('aria-current', 'true');
       if (changed) resetScope();
+      if (changed) approvals.reset();
+      else approvals.show();
     }
 
     function setWorkspace(workspace) {
       posts.clear();
       for (const row of workspace.posts || []) {
         if (row.postId) posts.set(row.postId, { name: row.name || row.domain || row.key || row.postId, project: row.project,
-          layer: row.layer, state: row.state });
+          layer: row.layer, state: row.state, sessionId: row.sessionId || row.ownerSessionId });
       }
+      approvals.show();
       projectSettings.setPosts();
+      eventPush.setPosts();
       const projects = (workspace.projects || []).filter((project) => project?.name && !project.isSystem);
       const key = JSON.stringify(projects.map((project) => project.name));
       if (key === projectKey) return;
@@ -2190,17 +2917,28 @@
     }
 
     const topologyNames = { star: '星形拓扑', hybrid: '混合拓扑', mesh: '网状拓扑' };
+    function updateSettingsSummary() {
+      const mode = setting.value;
+      byId('settings-summary').textContent = [topologyNames[topologySetting.value],
+        mode ? `确认后投递${mode === 'confirm' ? '开启' : '关闭'}` : ''].filter(Boolean).join(' · ');
+    }
     function showTopology(result, notice = '') {
       const source = { deployment: '部署默认', 'deployment-project': '部署项目配置', global: '全局配置', project: '项目配置' }[result.inheritedFrom];
       const options = result.allowedModes.filter((mode) => Object.hasOwn(topologyNames, mode))
         .map((mode) => new Option(topologyNames[mode], mode));
-      topologySetting.replaceChildren(new Option('采用继承设置', ''), ...options);
-      topologySetting.value = result.configuredMode || (result.inheritedFrom === 'deployment-project' ? result.effectiveMode : '');
+      topologySetting.replaceChildren(...options);
+      topologySetting.value = result.effectiveMode;
+      topologySetting.title = source || '';
+      updateSettingsSummary();
       topologySetting.disabled = result.canEdit !== true;
       topologyRevision = result.revision;
-      byId('route-status').textContent = [notice, `当前生效 · ${topologyNames[result.effectiveMode] || '未知'}`,
-        source, !result.canEdit && '当前身份仅可查看'].filter(Boolean).join(' · ');
+      byId('route-status').textContent = [notice || '决定岗位间的消息路由', !result.canEdit && '当前身份仅可查看'].filter(Boolean).join(' · ');
       projectSettings.topologyChanged();
+      eventPush.topologyChanged();
+      if (notice === '已保存') {
+        postTopology(origin, 'refresh-hooks');
+        document.dispatchEvent(new Event('dsh-post-hooks-changed'));
+      }
     }
 
     async function loadTopology(notice = '') {
@@ -2208,6 +2946,7 @@
       topologyRevision = null;
       topologySetting.disabled = true;
       topologySetting.replaceChildren(new Option('读取中', ''));
+      updateSettingsSummary();
       byId('route-status').textContent = notice;
       try {
         const result = await requestUser('settings/topology', `?${new URLSearchParams(settingScope())}`);
@@ -2223,7 +2962,7 @@
     topologySetting.addEventListener('change', async () => {
       if (topologyRevision == null) return;
       const ticket = ++topologyRequest;
-      const input = { ...settingScope(), mode: topologySetting.value || null, expectedRevision: topologyRevision };
+      const input = { ...settingScope(), mode: topologySetting.value, expectedRevision: topologyRevision };
       topologySetting.disabled = true;
       byId('route-status').textContent = '正在保存…';
       try {
@@ -2240,19 +2979,20 @@
 
     function showSetting(result, notice = '') {
       const source = { default: '默认值', global: '全局配置', project: '项目配置', session: '会话配置' }[result.inheritedFrom];
-      const configured = result.overrides?.[result.level];
-      setting.options[0].textContent = '采用继承设置';
-      setting.value = configured || '';
+      setting.replaceChildren(new Option('开启', 'confirm'), new Option('关闭', 'automatic'));
+      setting.value = result.mode;
+      setting.title = source || '';
+      updateSettingsSummary();
       setting.disabled = result.canManage !== true;
-      byId('settings-status').textContent = [notice, `当前${result.mode === 'confirm' ? '开启' : '关闭'}`, source && `生效来源 · ${source}`,
+      byId('settings-status').textContent = [notice || '发送前由用户确认',
         result.canManage !== true && '当前身份仅可查看'].filter(Boolean).join(' · ');
     }
 
     async function loadSetting(notice = '') {
       const ticket = scopeGeneration;
       const status = byId('settings-status');
-      setting.options[0].textContent = '读取中';
-      setting.value = '';
+      setting.replaceChildren(new Option('读取中', ''));
+      updateSettingsSummary();
       setting.disabled = true;
       status.textContent = notice;
       try {
@@ -2268,10 +3008,9 @@
 
     setting.addEventListener('change', async () => {
       const ticket = scopeGeneration;
-      const mode = setting.value || null;
+      const mode = setting.value;
       setting.disabled = true;
-      setting.value = '';
-      setting.options[0].textContent = '正在保存';
+      byId('settings-status').textContent = '正在保存…';
       try {
         const result = await post('/send-confirmation', { ...settingScope(), mode });
         if (ticket === scopeGeneration && history.open) showSetting(result, '已保存');
@@ -2289,16 +3028,19 @@
       loadSetting();
       loadTopology();
       projectSettings.open();
+      eventPush.open();
       events.openHistory();
     });
     history.addEventListener('close', () => {
       projectSettings.close();
+      eventPush.close();
       topologyPreview.clear();
       pushMotions.get(scroll)?.stop();
       topologyRequest++;
       historyGeneration++;
       historyBusy = false;
       historyIds = [];
+      historyTotal = null;
       cursor = null;
       render(grid, []);
       older.hidden = true;
@@ -2327,6 +3069,12 @@
     }, { passive: true });
     byId('latest').addEventListener('click', () => loadHistory());
     byId('detail-close').addEventListener('click', closeDetail);
+    /* 点窗外关闭：消息/事件/审批/提问/二级菜单都走各自的关闭路径，保留未保存修改的确认。 */
+    bindBackdropDismiss(history, () => history.close());
+    bindBackdropDismiss(detail, () => { if (activeDetail) closeDetail(); else detail.close(); });
+    bindBackdropDismiss(byId('event-detail'), () => byId('event-detail').close());
+    bindBackdropDismiss(byId('approval-menu'), () => byId('approval-menu').close());
+    bindBackdropDismiss(byId('approval-detail'), () => byId('approval-detail').close());
     confirm.addEventListener('click', () => {
       if (activeDetail?.draft) { actOnDraft('confirm-send'); return; }
       closeDetail();
@@ -2350,15 +3098,20 @@
     // Snapshots and user errors are available independently of the activity stream.
     // The first cursor still refreshes the snapshots to close the bootstrap race.
     resetScope();
+    approvals.refreshAttention();
     syncActivity();
     setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       refreshRecent();
       refreshOpenDetail();
     }, 5000);
-    setInterval(() => { if (document.visibilityState === 'visible') events.refreshRecent(); }, 15000);
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      events.refreshRecent();
+      approvals.refreshAttention();
+    }, 15000);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') syncActivity();
+      if (document.visibilityState === 'visible') { syncActivity(); approvals.refreshAttention(); }
       else { clearTimeout(activityTimer); beams.clear(); }
     });
     return { setWorkspace };
@@ -2392,5 +3145,5 @@
     });
   }
 
-  window.dshCommunicationView = { mount, drawBeams, beamColors, beamLife, postTopology, readPostHooks, postHookRows };
+  window.dshCommunicationView = { mount, drawBeams, beamColors, beamLife, postTopology, readPostHooks, postHookRows, mountPostPushEditor };
 })();

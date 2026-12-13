@@ -3409,6 +3409,28 @@ await scenario('PC3 edits are fenced and cancelling or archiving preserves disti
   }
 })
 
+await scenario('Project approval settings require management rights and a current revision', () => {
+  const world = bootstrap()
+  const owner = { actorId: 'test-owner', manageProjects: ['alpha'], workspace: true }
+  const reader = { projects: ['alpha'] }
+  const input = { project: 'alpha', questions: 'user', sandbox: 'host', expectedRevision: 0 }
+  try {
+    assert.equal(world.svc.getApprovalSettings(input, reader).canEdit, false)
+    expectFail(() => world.svc.setApprovalSettings(input, reader), 'approval-settings-denied', 403)
+    const saved = world.svc.setApprovalSettings(input, owner)
+    assert.equal(saved.revision, 1)
+    expectFail(() => world.svc.setApprovalSettings(input, owner), 'approval-revision-conflict', 409)
+    const settings = world.svc.handle('approval.settings', { actor: sessionActor('session-B') })
+    assert.equal(settings.questions, 'user')
+    assert.equal(settings.sandbox, 'host')
+    assert.equal(settings.revision, saved.revision)
+    expectFail(() => world.svc.queryUserApprovals({ layer: 'workspace' }, reader), 'approval-not-found', 404)
+    assert.deepEqual(world.svc.queryUserApprovals({ layer: 'workspace' }, owner).approvals, [])
+  } finally {
+    world.close()
+  }
+})
+
 await scenario('AP1 native approvals follow the current project lead and bind one decision to the original call', () => {
   const world = bootstrap({ requestTtlMs: 1000 })
   const call = (operation, session, input = {}) => world.svc.handle(operation, { actor: sessionActor(session), ...input })
@@ -3418,6 +3440,10 @@ await scenario('AP1 native approvals follow the current project lead and bind on
   const consume = (requestId, bindingId) => call('approval.consume', 'session-B', { requestId, bindingId })
   try {
     const first = open('sandbox', 'call-first')
+    const workspace = { layer: 'workspace', state: 'all' }
+    const listFor = project => world.svc.queryUserApprovals(workspace, { manageProjects: [project], workspace: true }).approvals
+    assert.equal(listFor('alpha')[0].requestId, first.requestId)
+    assert.equal(listFor('beta').length, 0)
     const notice = claimKind(world, 'session-A', 'request').job
     assert.equal(notice.request.approvalKind, 'sandbox')
     assert.doesNotMatch(JSON.stringify(notice), /inert_test_tool|probe/)

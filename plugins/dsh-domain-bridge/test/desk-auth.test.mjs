@@ -18,6 +18,7 @@ import {
   claimTicket,
   deskAuthOf,
   deskConnectionOf,
+  hostOwnerAdmission,
   liveAgentOf,
   mintTicket,
   noteTicketUse,
@@ -41,6 +42,18 @@ function ok(condition, message) {
     throw new Error(message)
   }
   passed += 1
+}
+
+// The host owns the route peer. Client input must never supply it.
+{
+  const owner = { principal: { kind: 'owner' }, signal: new AbortController().signal }
+  const legacy = { get: () => ({ admit: () => ({ peer: owner }) }) }
+  ok(hostOwnerAdmission(null, req, owner).ok, 'DSH 0.3 owner peer')
+  ok(hostOwnerAdmission(legacy, req).ok, 'DSH 0.2 legacy admission')
+  ok(!hostOwnerAdmission(null, { ...req, peer: owner }).ok, 'ignore request properties')
+  ok(!hostOwnerAdmission(legacy, req, null).ok, 'no fallback for an explicit missing peer')
+  ok(!hostOwnerAdmission(legacy, req, { principal: { kind: 'viewer' } }).ok, 'no fallback for non-owners')
+  ok(hostOwnerAdmission(legacy, req, { ...owner, signal: AbortSignal.abort() }).status === 401, 'expired peer')
 }
 
 /* 1. 签票：绑会话、有有效期、票值不可猜 */

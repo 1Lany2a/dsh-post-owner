@@ -278,11 +278,15 @@ export function deskConnectionOf(ctx, req) {
 }
 
 /** Require a positive owner admission for workspace operations. */
-export function hostOwnerAdmission(ctx, req) {
+export function hostOwnerAdmission(ctx, req, peer) {
   try {
-    const admitted = safeGet(ctx, 'connection')?.admit?.({ headers: req.headers })
-    if (admitted?.peer?.principal?.kind === 'owner') return { ok: true }
-    if (admitted?.rejection === 401) return { ok: false, status: 401 }
+    // DSH 0.3 supplies the authenticated peer as a separate route argument.
+    // Only 0.2 routes without a peer need the legacy admission service.
+    const admitted = peer === undefined
+      ? safeGet(ctx, 'connection')?.admit?.({ headers: req.headers })
+      : { peer }
+    if (admitted?.rejection === 401 || admitted?.peer?.signal?.aborted) return { ok: false, status: 401 }
+    if (!admitted?.rejection && admitted?.peer?.principal?.kind === 'owner') return { ok: true }
   } catch {
     // Missing or unavailable admission supplies no owner identity.
   }

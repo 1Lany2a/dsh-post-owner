@@ -72,9 +72,9 @@ export function normalizeCommunicationOptions(raw, env = process.env) {
   const delegateQuestionsProjects = projectNames(raw.delegateQuestionsProjects)
   const reviewUserQuestionsProjects = projectNames(raw.reviewUserQuestionsProjects)
   const reviewSandboxApprovals = sandboxReviewProjects(raw.reviewSandboxApprovals)
-  const review = { delegateQuestionsProjects, reviewUserQuestionsProjects, reviewSandboxApprovals }
+  const review = { delegateQuestionsProjects, reviewUserQuestionsProjects, reviewSandboxApprovals, managed: raw.managed === true }
   const endpoint = String(raw.endpoint ?? '').trim()
-  if (!endpoint) return delegateQuestionsProjects.length || reviewUserQuestionsProjects.length || reviewSandboxApprovals.size
+  if (!endpoint) return review.managed || delegateQuestionsProjects.length || reviewUserQuestionsProjects.length || reviewSandboxApprovals.size
     ? { problem: 'endpoint-missing', ...review } : null
   let base
   try {
@@ -241,12 +241,21 @@ function presentQuestionAnswer(agent, callId, { answer, answerSource }) {
 function delegatedProjectOf(stateDir, agent, enabled) {
   const posts = readLedger(stateDir).byOwner.get(agent.id) ?? []
   const lead = new Set(posts.filter((post) => post.layer === 'project').map((post) => post.project))
-  return posts.find((post) => post.layer === 'domain' && enabled.has(post.project) && !lead.has(post.project))?.project
+  return posts.find((post) => post.layer === 'domain' && (!enabled || enabled.has(post.project)) && !lead.has(post.project))?.project
+}
+
+function policyBinding(settings) {
+  return settings?.ok ? {
+    approvalSettingsProject: settings.project,
+    approvalSettingsRevision: settings.revision,
+    approvalSettingsTenure: settings.tenure,
+  } : {}
 }
 
 function registerUnavailableReviews(ctx, stateDir, options) {
   const removeQuestion = registerQuestionDelegation(ctx, {
-    adapter: null, stateDir, projects: options.delegateQuestionsProjects, reviewProjects: options.reviewUserQuestionsProjects,
+    adapter: options.managed ? { resolveApprovalSettings: () => ({ ok: false, reason: 'managed-communication-unavailable' }) } : null,
+    stateDir, projects: options.delegateQuestionsProjects, reviewProjects: options.reviewUserQuestionsProjects,
   })
   const removeSandbox = registerSandboxApprovalDelegation(ctx, { adapter: null, stateDir, projects: options.reviewSandboxApprovals })
   return () => { removeQuestion?.(); removeSandbox?.() }
@@ -271,10 +280,14 @@ export function registerSandboxApprovalDelegation(ctx, { adapter, stateDir, proj
     if (request.signal?.aborted) return 'cancelled'
     // A grant is bound to a live tool callback and never reused across calls.
     if (typeof request.callId !== 'string' || !request.callId.trim() || !request.signal || !adapter?.reviewNativeRequest) return next()
+    const settings = await adapter.resolveApprovalSettings?.({ exec: { agent } })
+    if (settings?.ok ? settings.project !== project || settings.sandbox === 'host'
+      : settings && settings.reason !== 'unknown-operation') return next()
+    if (request.signal.aborted) return 'cancelled'
     const result = await adapter.reviewNativeRequest({
       exec: { agent }, kind: 'sandbox', toolName: request.toolName, bindingId: request.callId,
       targetMode: escalation[1], reason: escalation[2].trim().slice(0, 1000),
-      signal: request.signal, timeoutMs,
+      signal: request.signal, timeoutMs, ...policyBinding(settings),
     })
     if (request.signal.aborted) return 'cancelled'
     if (!result.ok) {
@@ -297,7 +310,8 @@ export function registerQuestionDelegation(ctx, {
 } = {}) {
   const review = new Set(projectNames(reviewProjects))
   const wanted = new Set([...review, ...projectNames(projects)])
-  if (!wanted.size || typeof ctx?.on !== 'function') return () => {}
+  const dynamic = typeof adapter?.resolveApprovalSettings === 'function'
+  if ((!wanted.size && !dynamic) || typeof ctx?.on !== 'function') return () => {}
   function presentAnswer(agent, callId, result) {
     try {
       const receipt = presentQuestionAnswer(agent, callId, result)
@@ -311,12 +325,22 @@ export function registerQuestionDelegation(ctx, {
     if (!agent?.id) return next()
     let project
     try {
-      project = delegatedProjectOf(stateDir, agent, wanted)
+      project = delegatedProjectOf(stateDir, agent, dynamic ? null : wanted)
     } catch (error) {
       throw questionError('QUESTION_DELEGATION_UNAVAILABLE', `严格代答项目无法读取岗位账本：${messageOf(error)}`)
     }
     if (!project) return next()
 
+    const settings = dynamic ? await adapter.resolveApprovalSettings({ exec: { agent } }) : null
+    if (settings && !settings.ok && settings.reason !== 'unknown-operation') {
+      throw questionError('QUESTION_DELEGATION_UNAVAILABLE', '无法确认当前项目的提问审批设置')
+    }
+    if (settings?.ok && settings.project !== project) {
+      throw questionError('QUESTION_DELEGATION_UNAVAILABLE', '读取审批模式时来源岗位已变化')
+    }
+    const mode = settings?.questions ?? (review.has(project) ? 'review' : wanted.has(project) ? 'delegate' : 'user')
+    if (mode === 'user') return next()
+    const binding = policyBinding(settings)
     const questions = Array.isArray(request.questions) ? request.questions : []
     if (!questions.length) throw questionError('UNSUPPORTED_QUESTION_SHAPE', '受控提问缺少 questions')
     const ids = new Set()
@@ -330,14 +354,14 @@ export function registerQuestionDelegation(ctx, {
     if (questions.some((question) => question.intent !== undefined)) {
       throw questionError('UNSUPPORTED_QUESTION_INTENT', '权限/计划审阅类提问不能走普通岗位代答')
     }
-    if (review.has(project)) {
+    if (mode === 'review') {
       if (request.wait?.timed === true) {
         throw questionError('QUESTION_REVIEW_REQUIRES_BLOCKING', '送用户前的审批只支持原生阻塞式提问')
       }
       if (!adapter?.reviewNativeRequest) throw questionError('QUESTION_DELEGATION_UNAVAILABLE', '通信审批不可用')
       const result = await adapter.reviewNativeRequest({
         exec: { agent }, kind: 'user-question', bindingId: request.wait?.callId || randomUUID(),
-        questions: normalizeDelegatedQuestions(questions), signal: request.signal, timeoutMs,
+        questions: normalizeDelegatedQuestions(questions), signal: request.signal, timeoutMs, ...binding,
       })
       if (request.signal?.aborted || !result.ok) throw questionError('QUESTION_REVIEW_CLOSED', '提问审批未有效返回')
       if (result.decision === 'allow-user') return next()
@@ -362,7 +386,7 @@ export function registerQuestionDelegation(ctx, {
         throw questionError('QUESTION_DELEGATION_FAILED', 'timed 提问已被取消')
       }
       const openedTimed = await adapter.openQuestionRequest({
-        exec: { agent }, questions: normalizeDelegatedQuestions(questions),
+        exec: { agent }, questions: normalizeDelegatedQuestions(questions), ...binding,
       })
       if (!openedTimed?.ok || !openedTimed.requestId) {
         throw questionError('QUESTION_DELEGATION_FAILED', `无法创建 timed 提问请求：${openedTimed?.reason || 'unknown'}`)
@@ -404,7 +428,7 @@ export function registerQuestionDelegation(ctx, {
     }
     const opened = await adapter.openQuestionRequest({
       exec: { agent },
-      questions: normalizeDelegatedQuestions(questions),
+      questions: normalizeDelegatedQuestions(questions), ...binding,
     })
     if (!opened?.ok || !opened.requestId) {
       throw questionError('QUESTION_DELEGATION_FAILED', `无法创建提问请求：${opened?.reason || 'unknown'}`)
@@ -502,7 +526,7 @@ export function registerDshCommunication(ctx, { raw, config = {}, env = process.
     const dispose = registerSandboxApprovalDelegation(ctx, { adapter, stateDir, projects: options.reviewSandboxApprovals })
     if (typeof dispose === 'function') disposers.push(dispose)
   }
-  if (options.delegateQuestionsProjects.length || options.reviewUserQuestionsProjects.length) {
+  {
     try {
       const binding = ctx.inject(['userQuestions'], (questionCtx) => {
         if (disposed) return

@@ -20,9 +20,9 @@ export function registerCommunicationUserRoutes(ctx, raw, { env = process.env, f
   }
   const server = ctx.get('webServer')
 
-  async function handler(req, res) {
+  async function handler(req, res, peer) {
     if (!localOnly(req)) return writeJson(res, 403, { ok: false, reason: 'local-only' })
-    const admission = hostOwnerAdmission(ctx, req)
+    const admission = hostOwnerAdmission(ctx, req, peer)
     if (!admission.ok) return writeJson(res, admission.status, { ok: false, reason: 'host-owner-required' })
 
     let url

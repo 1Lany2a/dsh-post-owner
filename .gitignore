@@ -28,6 +28,10 @@ credentials.*
 ## 渲染产物（源是 .data.js，页是产物，删掉重跑能变回原样）
 _pages/*.html
 docs/**/*.png
+!docs/img/workspace.png
+!docs/img/event-routing.png
+!docs/img/message-delivery.png
+!docs/img/review.png
 
 ## 工作台生成数据（含本机实体路径 ⇒ 绝不进版本库）
 ## 静态壳仍然进库：hub.html / topology.html / network.html / v9-tokens.css / README.md

@@ -935,7 +935,11 @@ Agent 调用 `message.send` 命中 `confirm` 时返回 `status:'pending-confirma
 ## 26. 后续接口
 
 - 挂钩事件历史补推、自动转发后续披露、跨项目产物依赖、外部产物权威来源。
-- 计划审阅等其他特殊意图、体系范围请求、通过工作台管理审批模式。
+- 计划审阅等其他特殊意图和体系范围请求。
+
+`approval.settings` 由已登记的来源适配器读取当前普通岗位的项目审批配置、设置版本和来源任期。工作台用 `GET/POST /api/v1/settings/approval` 管理单项目配置，写入需要 `manageProjects` 和 `expectedRevision`。
+
+所有者可用 `GET /api/v1/approvals?layer=workspace&state=all` 分页读取授权项目的审批记录，单项目通过 `project` 查询。含 `nativeBinding` 的回执仅表示该条提问已经批准转给用户并由原调用领取决定。DSH 总览在渲染器的即时交互状态中逐项核对会话和调用后才提醒与跳转。未转送的内核请求仍由工作台详情办理。
 - 请求状态变化的跨项目披露与用户端实时更新。
 - 用户端网关鉴权接线与实时更新。
 - 已提交消息的宿主队列移除及按范围批量暂停。

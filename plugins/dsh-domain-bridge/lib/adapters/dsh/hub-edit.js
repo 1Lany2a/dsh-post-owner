@@ -59,9 +59,9 @@ function statusOf(code) {
  *
  * @returns 已经把回执写进 `res`（页面只读 HTTP，不需要知道内部形状）
  */
-export async function handleHubPostSave(ctx, deps, req, res) {
+export async function handleHubPostSave(ctx, deps, req, res, peer) {
   if (!guardWrite(req, res)) return
-  const admission = hostOwnerAdmission(ctx, req)
+  const admission = hostOwnerAdmission(ctx, req, peer)
   if (!admission.ok) {
     return writeJson(res, admission.status || 403, {
       ok: false,

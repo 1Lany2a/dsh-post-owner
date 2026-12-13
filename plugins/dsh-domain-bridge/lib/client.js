@@ -2089,6 +2089,46 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
         let closeCommandMenu
         let openPostAction
         const pendingActions = new Map()
+        let nativeStatus = null
+
+        function nativeApprovals() {
+          const approvals = []
+          for (const [sessionId, status] of nativeStatus?.getSnapshot?.() || []) {
+            const request = status.pendingInteraction
+            if (!request || !['approval', 'question', 'plan-review'].includes(request.kind)) continue
+            approvals.push({
+              key: request.key, sessionId, kind: request.kind, callId: request.callId,
+              summary: request.kind === 'approval' ? request.displayReason?.zh || request.reason || request.toolName
+                : request.questions?.[0]?.question,
+            })
+          }
+          return approvals
+        }
+
+        function openNativeApproval(request) {
+          const current = nativeApprovals().find((candidate) => candidate.sessionId === request?.sessionId &&
+            candidate.key === request.key && candidate.callId === request.callId)
+          return current ? openSession(current.sessionId)
+            : Promise.resolve({ ok: false, text: '该会话的原生审批已结束，请返回审批列表。' })
+        }
+
+        ctx.inject(['uiSession'], (approvalCtx) => {
+          const status = approvalCtx.get('uiSession')?.sessionStatus
+          if (!status?.subscribe) return
+          nativeStatus = status
+          function notifyApprovals() {
+            for (const frame of view.frames) {
+              try { frame.dispatchEvent(new frame.Event('dsh-native-approvals-changed')) } catch {}
+            }
+          }
+          const unsubscribe = status.subscribe(notifyApprovals)
+          notifyApprovals()
+          return () => {
+            unsubscribe()
+            if (nativeStatus === status) nativeStatus = null
+            notifyApprovals()
+          }
+        })
 
         function rememberSession(sessionId) {
           const next = String(sessionId || '')
@@ -2128,6 +2168,8 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
               win.__dshPostDeskHost = {
                 ...(!props.hub && { execCommand: (sessionId, line) => runCommand(sessionId, line) }),
                 ...(props.hub && {
+                  nativeApprovals,
+                  openNativeApproval,
                   openPostAction: (request, trigger) => openPostAction?.(request, trigger)
                     || { ok: false, text: '操作窗口还未就绪，请稍后再试。' },
                 }),
@@ -2140,6 +2182,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
                 openSession: (sessionId) => openSession(sessionId),
                 currentSession: () => view.sessionId,
               }
+              if (props.hub && typeof win.Event === 'function') win.dispatchEvent(new win.Event('dsh-native-approvals-changed'))
             } catch (error) {
               console.warn('[dsh-post-owner] 岗位台直连通道挂不上（退 postMessage）：', error)
             }
@@ -2564,7 +2607,7 @@ body[data-ds-dark-theme] .dbhm-foot,.dbhp-host[data-dbhp-theme="dark"] .dbhm-foo
           function HubPage() {
             return react.createElement(
               'div',
-              { style: { width: '100%', height: '100%', minHeight: '100vh' } },
+              { style: { width: '100%', height: '100%', minHeight: 0, minWidth: 0 } },
               react.createElement(DeskFrame, { src: HUB_URL, hub: true, title: '体系总览' }),
             )
           }
