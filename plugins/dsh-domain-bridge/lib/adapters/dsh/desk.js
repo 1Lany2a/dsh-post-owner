@@ -1009,16 +1009,16 @@ export function deskRouteDefs(deps) {
     {
       kind: 'exact',
       path: `${PREFIX}/hub/post`,
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
         if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
         const method = String(req.method || 'GET').toUpperCase()
         /* 同一个地址两种方法：GET = 读详情（只读），POST = 保存详情弹窗里的一段。
            写分支过 `/hub/manage` 同一把门，权限与写入规则仍在原语里（见 `hub-edit.js`）。 */
-        if (method === 'POST') return handleHubPostSave(deps.ctx, deps, req, res)
+        if (method === 'POST') return handleHubPostSave(deps.ctx, deps, req, res, peer)
         if (method !== 'GET') {
           return writeJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED' })
         }
-        const admission = hostOwnerAdmission(deps.ctx, req)
+        const admission = hostOwnerAdmission(deps.ctx, req, peer)
         if (!admission.ok) return writeJson(res, admission.status, { ok: false, code: 'HOST_OWNER_REQUIRED' })
 
         const query = queryOf(req)

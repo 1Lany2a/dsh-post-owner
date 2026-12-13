@@ -471,7 +471,7 @@ export function createDshCommunicationAdapter({
     }
   }
 
-  async function openQuestionRequest({ exec, questions, operationId } = {}) {
+  async function openQuestionRequest({ exec, questions, operationId, approvalSettingsProject, approvalSettingsRevision, approvalSettingsTenure } = {}) {
     const who = identityOf(exec)
     if (!who) return { ok: false, reason: 'no-host-identity' }
     if (!Array.isArray(questions) || !questions.length) return { ok: false, reason: 'empty-questions' }
@@ -480,6 +480,9 @@ export function createDshCommunicationAdapter({
       actor: actorFor(who.sessionId),
       operationId: String(operationId || '').trim() || `question-${randomUUID()}`,
       questions,
+      approvalSettingsProject,
+      approvalSettingsRevision,
+      approvalSettingsTenure,
     })
   }
 
@@ -717,6 +720,7 @@ export function createDshCommunicationAdapter({
     cancelQuestionRequest,
     listRequests,
     answerRequest,
+    resolveApprovalSettings: ({ exec }) => postApproval(exec, 'approval.settings', {}),
     reviewNativeRequest,
     listApprovals,
     decideApproval,

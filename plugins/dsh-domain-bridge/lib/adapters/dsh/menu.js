@@ -418,13 +418,13 @@ const OWNER_POST_ACTIONS = new Map([
   ['post', 'post'], ['claim', 'claim'], ['handoff', 'handoff'], ['exit', 'release'], ['terminate', 'terminate'],
 ])
 
-async function managePostAsOwner(ctx, deps, req, res) {
+async function managePostAsOwner(ctx, deps, req, res, peer) {
   /* 同一个地址两种方法：**GET = 开岗表单要显示的项目现状（只读）**，POST = 岗位管理。
      这样公开路由面一条都不多——`/hub/manage` 本来就是"宿主所有者办理岗位事务"的那扇门。 */
-  if (String(req.method || 'GET').toUpperCase() === 'GET') return readNewPostForm(ctx, deps, req, res)
+  if (String(req.method || 'GET').toUpperCase() === 'GET') return readNewPostForm(ctx, deps, req, res, peer)
   if (!guardWrite(req, res)) return
   if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: '岗位管理只接受 POST。' })
-  const admission = hostOwnerAdmission(ctx, req)
+  const admission = hostOwnerAdmission(ctx, req, peer)
   if (!admission.ok) return writeJson(res, admission.status, {
     ok: false, code: 'HOST_OWNER_REQUIRED', error: '请通过已登录的 DSH 宿主办理岗位管理操作。',
   })
@@ -626,12 +626,12 @@ function rereadFields(deps, postId) {
  *
  * 门禁与 `/hub/post` 同一把尺子：本机 + 宿主承认的登录所有者。字段本身不含任何身份。
  */
-async function readNewPostForm(ctx, deps, req, res) {
+async function readNewPostForm(ctx, deps, req, res, peer) {
   if (!localOnly(req)) return writeJson(res, 403, { ok: false, error: 'local-only' })
   if (String(req.method || 'GET').toUpperCase() !== 'GET') {
     return writeJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: '开岗表单的现状查询只接受 GET。' })
   }
-  const admission = hostOwnerAdmission(ctx || null, req)
+  const admission = hostOwnerAdmission(ctx || null, req, peer)
   if (!admission.ok) {
     return writeJson(res, admission.status || 403, { ok: false, code: 'HOST_OWNER_REQUIRED', error: '请通过已登录的 DSH 宿主打开体系总览。' })
   }
@@ -797,7 +797,7 @@ export function registerMenuRoutes(ctx, deps) {
       }
     },
   })
-  register({ kind: 'exact', path: `${ROUTE_PREFIX}/hub/manage`, handler: (req, res) => managePostAsOwner(ctx, deps, req, res) })
+  register({ kind: 'exact', path: `${ROUTE_PREFIX}/hub/manage`, handler: (req, res, peer) => managePostAsOwner(ctx, deps, req, res, peer) })
 
   /* ── 2026-11-28（用户项4 / B6 补齐项3）：项目文件的受控出口 ──────────────────
      GET  /hub/project-files?project=<名>   列出受控材料（账本 / PROJECT.md / 变更记录）与实际路径

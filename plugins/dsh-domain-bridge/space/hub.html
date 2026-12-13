@@ -1052,10 +1052,14 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .workspace-column{display:flex;flex-direction:column;min-width:0;min-height:0}
 .workspace-column>#paneRight{flex:1 1 auto}
 #paneRight>.pane-bd-flush{border-radius:0 0 calc(var(--r-card) + 3px) calc(var(--r-card) + 3px)}
+#paneRight::before{
+  content:"";position:absolute;inset:-1px;z-index:3;pointer-events:none;
+  border:1px solid var(--hair2);border-radius:inherit;
+}
 html[data-hub-view="sessions"] .workspace-column{display:none}
 
 .panes{
-  display:grid;grid-template-columns:minmax(0,var(--left,1fr)) 8px minmax(0,2fr);
+  display:grid;grid-template-columns:minmax(0,var(--left,1fr)) 8px minmax(0,2fr);grid-template-rows:minmax(0,1fr);
   /* 底边留白从 padding 挪到 margin（视觉完全一致：面板下方仍是 14px 空隙），
      这样 .panes 的盒底 = 视口底 - 14px，验收口径「panes.bottom ≤ innerHeight - 14」直接成立，
      也不会因为 padding 计入盒高而让底部那行参数贴着 iframe 边界。 */
@@ -1157,7 +1161,7 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
      底部状态条（节点 / 方位 / 数据 · 页面版本）被推到折叠线以下，看起来就是"被窗口切掉"。
      改成 640 后：750 仍是左右两栏，整页高度＝视口高度（485），两块面板都完整可见；
      只有真正窄到 640 以下（手机）才堆叠。 */
-  .panes{grid-template-columns:minmax(0,1fr);flex:none;height:auto;min-height:0;margin:0;padding:12px}
+  .panes{grid-template-columns:minmax(0,1fr);grid-template-rows:none;flex:none;height:auto;min-height:0;margin:0;padding:12px}
   .split{display:none}
   #paneLeft{max-height:56vh}
   #paneRight{height:78vh;min-height:420px;margin-top:12px}
@@ -1479,7 +1483,12 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
     </defs></svg>
     <header class="pane-hd communication-header">
       <h2 class="pane-title">消息流-事件流</h2>
-      <div class="communication-counts"><span id="communication-message-count">消息 —</span><span id="communication-event-count">事件 —</span></div>
+      <div class="communication-counts">
+        <span id="communication-message-count">消息 —</span><span id="communication-event-count">事件 —</span>
+        <button type="button" class="blk-all communication-approval-open" id="communication-approval-open"
+                aria-haspopup="dialog" aria-controls="communication-approval-menu">审批与提问<span id="communication-approval-count" class="communication-approval-count" aria-hidden="true" hidden></span></button>
+        <span class="communication-visually-hidden" id="communication-approval-reminder" role="status"></span>
+      </div>
       <div class="communication-header-tools">
         <button class="blk-all communication-scope-button" type="button" id="communication-scope" popovertarget="communication-scope-menu" data-tip="切换通信展示范围">
           <span id="communication-scope-label">整个体系</span><svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-scope"/></svg>
@@ -1506,57 +1515,128 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
         </div>
       </section>
     </div>
-    <dialog class="communication-dialog" id="communication-history" aria-labelledby="communication-history-title">
+    <dialog class="communication-dialog communication-approval-dialog" id="communication-approval-menu" aria-labelledby="communication-approval-title">
       <header class="post-details-head">
-        <h2 id="communication-history-title">消息与事件流 <span class="communication-lane-scope" id="communication-history-scope">整个体系</span></h2>
-        <form method="dialog"><button class="act post-details-close" type="submit" aria-label="关闭消息与事件流" data-tip="关闭消息与事件流">
-          <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M4 4l6 6m0-6-6 6"/></svg>
+        <h2 id="communication-approval-title">审批与提问 <span class="communication-lane-scope" id="communication-approval-menu-scope"></span></h2>
+        <form method="dialog"><button class="act post-details-close" type="submit" aria-label="关闭审批与提问">
+          <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
         </button></form>
       </header>
-      <div class="communication-history-layout">
-      <section class="communication-settings post-detail-section" aria-labelledby="communication-settings-title">
-        <h3 id="communication-settings-title">通信设置</h3>
-        <div class="communication-setting-line">
-          <div><label for="communication-route-setting">路由拓扑</label>
-            <p class="communication-status" id="communication-route-status" role="status"></p></div>
-          <select id="communication-route-setting" disabled><option>读取中</option></select>
-        </div>
-        <div class="communication-setting-line">
-          <span>审批模式</span><span class="communication-setting-value">暂未开放配置</span>
-        </div>
-        <div class="communication-setting-line">
-          <div><label for="communication-confirmation-setting">消息确认后投递</label>
-            <p class="communication-status" id="communication-settings-status" role="status"></p></div>
-          <select id="communication-confirmation-setting" disabled>
-            <option value="">采用继承设置</option><option value="confirm">开启</option><option value="automatic">关闭</option>
-          </select>
-        </div>
-        <div id="communication-project-settings" hidden>
-          <div class="communication-setting-line">
-            <div><label for="communication-event-delivery-setting">新建挂钩的默认投递方式</label>
-              <p class="communication-status" id="communication-event-delivery-status" role="status"></p></div>
-            <select id="communication-event-delivery-setting" disabled><option>读取中</option></select>
+      <div class="post-details-body communication-approval-body">
+        <details class="communication-settings-fold communication-approval-settings-fold">
+          <summary>审批设置 <small id="communication-approval-scope"></small></summary>
+          <div class="communication-settings-group" id="communication-approval-settings" hidden>
+            <div class="communication-setting-line">
+              <div><label for="communication-approval-questions">向用户提问</label></div>
+              <select id="communication-approval-questions" disabled><option>读取中</option></select>
+            </div>
+            <div class="communication-setting-line">
+              <div><label for="communication-approval-sandbox">原生沙箱审批</label>
+                <p class="communication-status">项目主岗只审批部署已授权的工具和权限，批准限本次调用。</p></div>
+              <select id="communication-approval-sandbox" disabled><option>读取中</option></select>
+            </div>
+            <p class="communication-status" id="communication-approval-status" role="status"></p>
           </div>
-          <details class="communication-project-control" id="communication-post-links">
-            <summary>混合拓扑 · 岗位直连</summary>
-            <p class="communication-status" id="communication-post-links-status" role="status"></p>
-            <ul class="communication-project-list" id="communication-post-links-list"></ul>
-            <form class="communication-filters" id="communication-post-links-form" hidden>
-              <label>岗位一 <select name="left" required><option value="">选择普通岗位</option></select></label>
-              <label>岗位二 <select name="right" required><option value="">选择普通岗位</option></select></label>
-              <button class="blk-all" type="submit">授权直连</button>
-            </form>
-          </details>
-          <details class="communication-project-control" id="communication-requests">
-            <summary>原生提问待答</summary>
-            <p class="communication-status" id="communication-requests-status" role="status"></p>
-            <ul class="communication-project-list" id="communication-requests-list"></ul>
-          </details>
+        </details>
+        <div class="communication-approval-toolbar">
+          <span class="communication-approval-toolbar-title">记录</span>
+          <span class="communication-board-count" id="communication-approval-menu-count"></span>
+          <label class="communication-approval-filter">状态 <select id="communication-approval-filter">
+            <option value="all">全部</option><option value="pending">待处理</option>
+            <option value="decided">已处理</option><option value="cancelled">已取消</option><option value="expired">已过期</option>
+          </select></label>
         </div>
-      </section>
+        <p class="communication-status" id="communication-approval-menu-status" role="status"></p>
+        <div class="communication-well communication-approval-well">
+          <ul class="communication-approval-cards" id="communication-approval-cards"></ul>
+        </div>
+        <button type="button" class="blk-all" id="communication-approval-older" hidden>查看更多</button>
+      </div>
+    </dialog>
+    <dialog class="communication-dialog communication-detail communication-approval-dialog" id="communication-approval-detail"
+            aria-labelledby="communication-approval-detail-title">
+      <header class="post-details-head communication-dialog-head">
+        <div class="communication-detail-heading">
+          <h2 id="communication-approval-detail-title">审批详情</h2>
+          <p class="communication-detail-meta" id="communication-approval-detail-id"></p>
+        </div>
+        <form method="dialog"><button class="act post-details-close" type="submit" aria-label="关闭审批详情">
+          <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
+        </button></form>
+      </header>
+      <div class="post-details-body communication-approval-body">
+        <p class="communication-status" id="communication-approval-detail-status" role="status"></p>
+        <div id="communication-approval-detail-content"></div>
+      </div>
+    </dialog>
+    <dialog class="communication-dialog" id="communication-history" aria-labelledby="communication-history-title">
+      <header class="post-details-head">
+        <h2 id="communication-history-title">消息流与事件流</h2>
+        <div class="communication-history-heading-actions">
+          <span class="communication-lane-scope" id="communication-history-scope">整个体系</span>
+          <form method="dialog"><button class="act post-details-close" type="submit" aria-label="关闭消息与事件流" data-tip="关闭消息与事件流">
+            <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M4 4l6 6m0-6-6 6"/></svg>
+          </button></form>
+        </div>
+      </header>
+      <div class="communication-history-layout">
+      <details class="communication-settings communication-settings-fold post-detail-section" aria-labelledby="communication-settings-title">
+        <summary><strong id="communication-settings-title">通信设置</strong>
+          <small id="communication-settings-summary"></small></summary>
+        <div class="communication-settings-groups">
+          <section class="communication-settings-group" aria-labelledby="communication-routing-heading">
+            <h3 id="communication-routing-heading">消息路由与投递</h3>
+            <div class="communication-setting-line">
+              <div><label for="communication-route-setting">路由拓扑</label>
+                <p class="communication-status" id="communication-route-status" role="status"></p></div>
+              <select id="communication-route-setting" disabled><option>读取中</option></select>
+            </div>
+            <div class="communication-setting-line">
+              <div><label for="communication-confirmation-setting">消息确认后投递</label>
+                <p class="communication-status" id="communication-settings-status" role="status"></p></div>
+              <select id="communication-confirmation-setting" disabled><option>读取中</option></select>
+            </div>
+            <details class="communication-project-control communication-settings-links" id="communication-post-links" hidden>
+              <summary>混合拓扑 · 消息直连授权<small id="communication-post-links-count"></small></summary>
+              <p class="communication-status" id="communication-post-links-status" role="status"></p>
+              <ul class="communication-project-list" id="communication-post-links-list"></ul>
+              <form class="communication-link-form" id="communication-post-links-form" hidden>
+                <label>岗位一 <select name="left" required><option value="">选择普通岗位</option></select></label>
+                <label>岗位二 <select name="right" required><option value="">选择普通岗位</option></select></label>
+                <button class="blk-all" type="submit">授权直连</button>
+              </form>
+            </details>
+          </section>
+          <section class="communication-settings-group" aria-labelledby="communication-event-push-heading">
+            <h3 id="communication-event-push-heading">事件推送</h3>
+            <div id="communication-project-settings" hidden>
+              <div class="communication-setting-line">
+                <div><label for="communication-event-delivery-setting">默认投递方式</label>
+                  <p class="communication-status" id="communication-event-delivery-status" role="status"></p></div>
+                <select id="communication-event-delivery-setting" disabled><option>读取中</option></select>
+              </div>
+            </div>
+            <p class="communication-status" id="communication-event-project-hint">选择一个项目以查看默认投递方式与推送关系。</p>
+            <div class="communication-push-block" id="communication-event-push" data-push-relations hidden>
+              <div class="communication-push-head" title="内核规则：本项目任一岗位发布匹配事件都会推送给目标岗位"><b>推送关系</b>
+                <span class="communication-push-count" id="communication-push-count"></span></div>
+              <ul class="communication-push-list" id="communication-push-list"></ul>
+              <form class="communication-push-form" id="communication-push-form" hidden>
+                <select name="sourceProject" aria-label="来源项目" title="来源项目：该项目的岗位发布匹配事件后推送给目标岗位" required></select>
+                <span class="communication-push-arrow" aria-hidden="true">→</span>
+                <select name="targetPostId" aria-label="推送目标岗位" required></select>
+                <select name="eventTypes" aria-label="推送事件类型" required></select>
+                <button class="blk-all" type="submit">添加</button>
+              </form>
+              <p class="communication-status" id="communication-push-status" role="status"></p>
+            </div>
+          </section>
+        </div>
+      </details>
       <section class="communication-history-main post-detail-section" aria-labelledby="communication-history-messages">
         <header class="communication-board-head">
           <h3 id="communication-history-messages">消息历史</h3>
+          <span class="communication-board-count" id="communication-history-message-count"></span>
           <div class="communication-history-tools">
             <button class="blk-all blk-ico" type="button" id="communication-message-filter-toggle" aria-label="展开消息筛选"
                     data-tip="展开消息筛选" aria-expanded="false" aria-controls="communication-filters">
@@ -1590,6 +1670,7 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
       <section class="communication-history-events post-detail-section" aria-labelledby="communication-history-event-title">
         <header class="communication-board-head">
           <h3 id="communication-history-event-title">事件历史 <span class="communication-lane-scope" id="communication-event-history-scope"></span></h3>
+          <span class="communication-board-count" id="communication-history-event-count"></span>
           <div class="communication-history-tools">
             <button class="blk-all blk-ico" type="button" id="communication-event-filter-toggle" aria-label="展开事件筛选"
                     data-tip="展开事件筛选" aria-expanded="false" aria-controls="communication-event-filters">
@@ -1623,7 +1704,11 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
       <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
     </dialog>
     <dialog class="communication-dialog communication-detail" id="communication-event-detail" aria-labelledby="communication-event-detail-title">
-      <header class="post-details-head communication-dialog-head"><h2 id="communication-event-detail-title">事件详情</h2>
+      <header class="post-details-head communication-dialog-head">
+        <div class="communication-detail-heading">
+          <h2 id="communication-event-detail-title">事件详情</h2>
+          <p class="communication-detail-meta" id="communication-event-detail-id"></p>
+        </div>
         <form method="dialog"><button class="blk-all blk-ico" type="submit" aria-label="关闭事件详情" data-tip="关闭事件详情" autofocus>
           <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
         </button></form></header>
@@ -1631,12 +1716,20 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
         <p class="communication-status" id="communication-event-detail-status" role="status"></p>
         <div id="communication-event-detail-content"></div>
       </div>
-      <footer><button class="blk-all" type="button" id="communication-event-archive" hidden>归档</button>
-        <form method="dialog"><button class="blk-all" type="submit">确认</button></form></footer>
+      <footer class="communication-detail-footer">
+        <div class="communication-detail-secondary">
+          <button class="blk-all" type="button" id="communication-event-archive" hidden>归档</button>
+        </div>
+        <form method="dialog"><button class="blk-all communication-primary" type="submit">确认</button></form>
+      </footer>
       <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
     </dialog>
     <dialog class="communication-dialog communication-detail" id="communication-detail" aria-labelledby="communication-detail-title">
-      <header class="post-details-head communication-dialog-head"><h2 id="communication-detail-title">消息详情</h2>
+      <header class="post-details-head communication-dialog-head">
+        <div class="communication-detail-heading">
+          <h2 id="communication-detail-title">消息详情</h2>
+          <p class="communication-detail-meta" id="communication-detail-id"></p>
+        </div>
         <button class="blk-all blk-ico" type="button" id="communication-detail-close" aria-label="关闭消息详情" data-tip="关闭消息详情" autofocus>
           <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
         </button></header>
@@ -1644,22 +1737,15 @@ html[data-hub-view="sessions"] .workspace-column{display:none}
         <p class="communication-status" id="communication-detail-status" role="status"></p>
         <div id="communication-detail-content"></div>
       </div>
-      <footer><button class="blk-all" type="button" id="communication-draft-reject" hidden>拒绝投递</button>
-        <button class="blk-all" type="button" id="communication-delivery-toggle" hidden>暂停投递</button>
-        <button class="blk-all" type="button" id="communication-message-cancel" hidden>取消投递</button>
-        <button class="blk-all" type="button" id="communication-message-archive" hidden>归档</button>
-        <button class="blk-all" type="button" id="communication-detail-confirm">确认</button></footer>
-      <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
-    </dialog>
-    <dialog class="communication-dialog communication-detail" id="communication-request-detail" aria-labelledby="communication-request-title">
-      <header class="post-details-head communication-dialog-head"><h2 id="communication-request-title">原生提问</h2>
-        <form method="dialog"><button class="blk-all blk-ico" type="submit" aria-label="关闭提问" data-tip="关闭提问">
-          <svg viewBox="0 0 14 14" aria-hidden="true"><use href="#communication-icon-close"/></svg>
-        </button></form></header>
-      <div class="communication-detail-body">
-        <p class="communication-status" id="communication-request-status" role="status"></p>
-        <div id="communication-request-content"></div>
-      </div>
+      <footer class="communication-detail-footer">
+        <div class="communication-detail-secondary">
+          <button class="blk-all" type="button" id="communication-draft-reject" hidden>拒绝投递</button>
+          <button class="blk-all" type="button" id="communication-delivery-toggle" hidden>暂停投递</button>
+          <button class="blk-all" type="button" id="communication-message-cancel" hidden>取消投递</button>
+          <button class="blk-all" type="button" id="communication-message-archive" hidden>归档</button>
+        </div>
+        <button class="blk-all communication-primary" type="button" id="communication-detail-confirm">确认</button>
+      </footer>
       <div class="tipbox" aria-hidden="true" hidden><b></b><code></code></div>
     </dialog>
   </section>
@@ -3471,6 +3557,21 @@ function setTheme(t){
   }
   detailDialog.addEventListener('cancel', clearPostDetails);
   detailDialog.addEventListener('close', () => { if (!detailDialog.open) clearPostDetails(); });
+  /* 2026-12-12：岗位详情也支持点窗外空白关闭；正在编辑段落时不关，避免丢掉输入。
+     只认按下与抬起都在窗外的点击，窗内选字拖到窗外不会误关。 */
+  let detailPressedOutside = false;
+  detailDialog.addEventListener('pointerdown', (event) => {
+    const rect = detailDialog.getBoundingClientRect();
+    detailPressedOutside = event.target === detailDialog &&
+      (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom);
+  });
+  detailDialog.addEventListener('pointercancel', () => { detailPressedOutside = false; });
+  detailDialog.addEventListener('click', (event) => {
+    if (!detailPressedOutside) return;
+    detailPressedOutside = false;
+    if (detailEditing) return;
+    detailDialog.close();
+  });
 
   function detailUnavailable(result) {
     detailStatus.textContent = result?.code === 'HOST_OWNER_REQUIRED'
@@ -3575,12 +3676,16 @@ function setTheme(t){
     const card = detailInfo?.querySelector('[data-post-hooks]');
     const api = window.dshCommunicationView;
     if (!card || !detailOpen) return;
-    const rows = api?.postHookRows(detailOpen.hooks || [],
-      (id) => STATE?.posts?.find((row) => row.postId === id)?.name || id) || [];
-    card.querySelectorAll('dl, .pd-note').forEach((node) => node.remove());
-    if (rows.length) infoRows(card, rows);
-    else infoNote(card, !api ? '当前挂钩暂不可用。' : detailOpen.hooks === undefined ? '正在读取当前挂钩…' :
-      detailOpen.hooks === null ? '当前挂钩暂不可用。' : '暂无当前事件挂钩。');
+    const editor = card.querySelector('[data-post-push-editor]');
+    if (editor && !detailOpen.pushEditor?.uses(editor)) {
+      const { postId, info } = detailOpen;
+      detailOpen.pushEditor = api?.mountPostPushEditor(editor, {
+        origin: ORIGIN, postId, project: info.project, layer: info.layer,
+        postName: (id) => STATE?.posts?.find((row) => row.postId === id)?.name || id,
+      });
+      if (!detailOpen.pushEditor) editor.textContent = '推送关系暂不可用。';
+    }
+    detailOpen.pushEditor?.update(detailOpen.hooks);
   }
 
   async function refreshDetailHooks() {
@@ -3593,7 +3698,17 @@ function setTheme(t){
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(6000)]);
     const result = await api.readPostHooks(ORIGIN, view.postId, signal).catch(() => null);
     if (detailHooksRequest !== request || detailOpen?.postId !== view.postId || !detailDialog.open) return;
-    detailOpen.hooks = result;
+    // Daily builds may return a project selector without individual source IDs.
+    detailOpen.hooks = result?.map((relation) => {
+      if (relation.kind !== 'project' || relation.direction !== 'in' ||
+          !relation.from?.project || relation.sourcePostIds?.length) return relation;
+      const sourcePostIds = (STATE?.posts || []).filter((post) =>
+        post.project === relation.from.project && ['domain', 'project'].includes(post.layer) &&
+        post.state !== 'terminated' && !post.terminatedAt && post.postId !== view.postId)
+        .sort((a, b) => (a.name || a.postId).localeCompare(b.name || b.postId, 'zh-Hans-CN'))
+        .map((post) => post.postId);
+      return { ...relation, sourcePostIds };
+    }) ?? null;
     paintDetailHooks();
   }
 
@@ -3616,8 +3731,11 @@ function setTheme(t){
       ['进行中的交接', info.pendingHandoff ? `→ ${shortSession(info.pendingHandoff.to)}（到 ${info.pendingHandoff.expiresAt || '未记'}）` : null],
     ]);
     detailInfo.append(base);
-    const hooks = infoCard('事件挂钩');
+    const hooks = infoCard('事件推送');
     hooks.dataset.postHooks = '';
+    const pushEditor = document.createElement('div');
+    pushEditor.dataset.postPushEditor = '';
+    hooks.append(pushEditor);
     detailInfo.append(hooks);
     paintDetailHooks();
 

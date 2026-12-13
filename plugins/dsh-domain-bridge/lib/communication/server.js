@@ -110,6 +110,7 @@ export function userGatewayEndpoint(pathname) {
   if (pathname === USER_POST_HOOKS_PATH) return { action: 'post-hooks', methods: ['GET'] }
   if (pathname === USER_RUNTIME_PATH) return { action: 'runtime', methods: ['GET'] }
   if (pathname === `${USER_API_PREFIX}/activity`) return { action: 'activity', methods: ['GET'] }
+  if (pathname === `${USER_API_PREFIX}/settings/approval`) return { action: 'approval-settings', methods: ['GET', 'POST'] }
   if (pathname === `${USER_API_PREFIX}/settings/topology`) return { action: 'topology', methods: ['GET', 'POST'] }
   if (pathname === `${USER_API_PREFIX}/settings/event-delivery`) return { action: 'event-delivery-settings', methods: ['GET', 'POST'] }
   if (pathname === `${USER_API_PREFIX}/settings/post-links`) return { action: 'post-links', methods: ['GET', 'POST'] }
@@ -191,7 +192,7 @@ async function routeUserRequest({ request, url, service, authorizeUser }) {
   }, grants)
   if (action === 'request') return service.getUserRequest({ requestId: endpoint.requestId }, grants)
   if (action === 'approvals') return service.queryUserApprovals({
-    project: query.get('project'), state: query.get('state'), after: query.get('after'),
+    layer: query.get('layer'), project: query.get('project'), state: query.get('state'), after: query.get('after'),
     limit: query.has('limit') ? Number(query.get('limit')) : undefined,
   }, grants)
   if (action === 'approval') return service.getUserApproval({ requestId: endpoint.requestId }, grants)
@@ -218,6 +219,7 @@ async function routeUserRequest({ request, url, service, authorizeUser }) {
   }
 
   if (request.method === 'GET') {
+    if (action === 'approval-settings') return service.getApprovalSettings({ project: query.get('project') }, grants)
     if (action === 'topology') return service.getTopologySettings({ level: query.get('level'), project: query.get('project') }, grants)
     if (action === 'event-delivery-settings') return service.getProjectEventDeliveryDefaults({ project: query.get('project') }, grants)
     if (action === 'post-links') return service.queryProjectPostLinks({ project: query.get('project') }, grants)
@@ -248,6 +250,7 @@ async function routeUserRequest({ request, url, service, authorizeUser }) {
       eventId: endpoint.eventId, scope: { layer: query.get('layer'), project: query.get('project') },
       operationId, confirmed: body.confirmed,
     }, grants)
+    case 'approval-settings': return service.setApprovalSettings({ project, questions: body.questions, sandbox: body.sandbox, expectedRevision }, grants)
     case 'topology': return service.setTopologySettings({ level, project, mode, expectedRevision }, grants)
     case 'event-delivery-settings': return service.setProjectEventDeliveryDefaults({ project, policy: body.policy }, grants)
     case 'post-links': return service.setProjectPostLink({ project, operationId, postIds: body.postIds, enabled: body.enabled }, grants)

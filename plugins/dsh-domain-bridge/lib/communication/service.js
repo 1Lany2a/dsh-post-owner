@@ -38,6 +38,7 @@ export const OPERATIONS = Object.freeze({
   'request.answer': (store, actor, body) => store.answerRequest(actor, body),
   'request.get': (store, actor, body) => store.getRequest(actor, body),
   'request.cancel': (store, actor, body) => store.cancelRequest(actor, body),
+  'approval.settings': (store, actor) => store.resolveApprovalSettings(actor),
   'approval.open': (store, actor, body) => store.openApproval(actor, body),
   'approval.list': (store, actor, body) => store.listApprovals(actor, body),
   'approval.decide': (store, actor, body) => store.decideApproval(actor, body),
@@ -84,6 +85,8 @@ export function createCommunicationService({ store, warn = () => {} } = {}) {
       if (grants?.workspace !== true || grants?.manageGlobal !== true) fail('runtime-access-denied', 403, '需要工作区所有者权限')
       return { ...store.health(), pid: process.pid, startedAt, counts: store.stats() }
     },
+    getApprovalSettings: (input, grants) => store.getApprovalSettings(input, grants),
+    setApprovalSettings: (input, grants) => store.setApprovalSettings(input, grants),
     getTopologySettings: (input, grants) => store.getTopologySettings(input, grants),
     setTopologySettings: (input, grants) => store.setTopologySettings(input, grants),
     // Reserved for an authenticated user gateway, outside the Agent operation table.

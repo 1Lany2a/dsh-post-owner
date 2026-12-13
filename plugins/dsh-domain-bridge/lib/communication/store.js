@@ -32,6 +32,7 @@ import { createManagementQuery } from './management.js'
 import { queryPostEvents } from './post-events.js'
 import { createSendConfirmation, SEND_CONFIRMATION_SCHEMA } from './send-confirmation.js'
 import { createTopologySettings, TOPOLOGY_SETTINGS_SCHEMA } from './topology-settings.js'
+import { createApprovalSettings, APPROVAL_SETTINGS_SCHEMA } from './approval-settings.js'
 import { createUserActivity, USER_ACTIVITY_SCHEMA } from './user-activity.js'
 import { queryWorkEventFeed } from './work-event-feed.js'
 import { createTaskDependencies, TASK_DEPENDENCY_SCHEMA } from './task-dependencies.js'
@@ -323,6 +324,7 @@ export function openCommunicationStore({
     ${TASK_DEPENDENCY_SCHEMA}
     ${SEND_CONFIRMATION_SCHEMA}
     ${TOPOLOGY_SETTINGS_SCHEMA}
+    ${APPROVAL_SETTINGS_SCHEMA}
     ${USER_ACTIVITY_SCHEMA}
     ${WORK_EVENT_TRACE_SCHEMA}
   `)
@@ -397,6 +399,7 @@ export function openCommunicationStore({
   }
 
   const snapshot = () => readLedger(stateDir)
+  const approvalSettings = createApprovalSettings({ one, run, snapshot })
   const topologySettings = createTopologySettings({ one, run, now, snapshot, deployedDefault: topology,
     deployedOverride: (project) => hybrid.has(project) ? 'hybrid' : mesh.has(project) ? 'mesh' : null })
   const topologyOf = topologySettings.modeOf
@@ -1764,6 +1767,13 @@ export function openCommunicationStore({
     rejectRequestFields(input)
     const book = snapshot()
     const source = requestSource(book, actor)
+    if (input?.approvalSettingsRevision !== undefined) {
+      const current = approvalSettings.forProject(source.project)
+      if (input.approvalSettingsRevision !== current.revision || input.approvalSettingsProject !== source.project ||
+          input.approvalSettingsTenure !== tenureOf(source)) {
+        fail('approval-policy-changed', 409, '发起审批前，项目设置或来源岗位任期已变化')
+      }
+    }
     const main = requestMainPost(book, source.project)
     if (main.ownerSessionId === actor.id) fail(approval ? 'approval-self-review-forbidden' : 'request-self-review-forbidden', 403)
     const questions = approval?.kind === 'sandbox' ? [] : requestQuestions(input)
@@ -2080,6 +2090,13 @@ export function openCommunicationStore({
     return post
   }
 
+  function resolveApprovalSettings(actor) {
+    requireSessionActor(actor, { touch: false })
+    const book = snapshot()
+    const source = requestSource(book, actor)
+    return { ok: true, project: source.project, tenure: tenureOf(source), ...approvalSettings.forProject(source.project) }
+  }
+
   function openApproval(actor, input) {
     const kind = input?.kind
     if (!['sandbox', 'user-question'].includes(kind)) fail('invalid-approval-kind', 400)
@@ -2132,20 +2149,43 @@ export function openCommunicationStore({
     }
   }
 
-  function queryApprovals(input, project, book) {
+  function projectApprovalView(row, book, stamp) {
+    const item = approvalItem(row, book, stamp)
+    const canMatchNative = row.approval_kind === 'user-question' && item.decision === 'allow-user' &&
+      row.consumed != null && approvalSourceCurrent(row, book)
+    return { ...item, handling: { kind: 'workbench' }, requiresUserAttention: false,
+      ...(canMatchNative && row.host_call ? { nativeBinding: { sessionId: row.source_session, callId: row.host_call } } : {}) }
+  }
+
+  function queryApprovals(input, projects, book, owner = false) {
     const limit = input?.limit ?? 20
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) fail('invalid-request-limit', 400)
     const state = input?.state ?? 'pending'
     if (!['pending', 'decided', 'cancelled', 'expired', 'all'].includes(state)) fail('invalid-approval-state', 400)
-    const cursor = input?.after == null ? null : one('SELECT * FROM requests WHERE project=? AND id=? AND approval_kind IS NOT NULL',
-      project, requireText(input.after, 'after', 200))
+    const projectSet = JSON.stringify(projects)
+    const where = 'project IN (SELECT value FROM json_each(?)) AND approval_kind IS NOT NULL'
+    const cursor = input?.after == null ? null : one(`SELECT id, created FROM requests WHERE ${where} AND id=?`,
+      projectSet, requireText(input.after, 'after', 200))
     if (input?.after != null && !cursor) fail('invalid-approval-cursor', 400)
     const stamp = now()
-    const rows = all(`SELECT * FROM requests WHERE project=? AND approval_kind IS NOT NULL
-      AND (? IS NULL OR (created,id)>(?,?)) ORDER BY created,id`, project, cursor?.created ?? null, cursor?.created ?? null, cursor?.id ?? null)
-    const items = rows.map((row) => approvalItem(row, book, stamp)).filter((item) => state === 'all' || item.state === state)
+    const recentFirst = owner && state === 'all'
+    const order = recentFirst ? 'DESC' : 'ASC'
+    const operator = recentFirst ? '<' : '>'
+    const coarseState = state === 'all' ? null : state === 'expired' ? 'pending' : state
+    const rows = statement(`SELECT * FROM requests WHERE ${where}
+      AND (? IS NULL OR (created,id)${operator}(?,?))
+      AND (? IS NULL OR state=? OR (?='expired' AND state='expired'))
+      ORDER BY created ${order},id ${order}`).iterate(projectSet, cursor?.created ?? null, cursor?.created ?? null,
+      cursor?.id ?? null, coarseState, coarseState, state)
+    const items = []
+    for (const row of rows) {
+      const item = owner ? projectApprovalView(row, book, stamp) : approvalItem(row, book, stamp)
+      if (state !== 'all' && item.state !== state) continue
+      items.push(item)
+      if (items.length > limit) break
+    }
     const approvals = items.slice(0, limit)
-    return { ok: true, project, approvals, nextCursor: items.length > limit ? approvals.at(-1).requestId : null }
+    return { ok: true, approvals, nextCursor: items.length > limit ? approvals.at(-1).requestId : null }
   }
 
   function listApprovals(actor, input) {
@@ -2153,7 +2193,7 @@ export function openCommunicationStore({
     const project = requireText(input?.project, 'project', 200)
     const book = snapshot()
     requireRequestMain(book, accessOf(book, actor.id), project)
-    return queryApprovals(input, project, book)
+    return { ...queryApprovals(input, [project], book), project }
   }
 
   function approvalUserScope(project, grants) {
@@ -2161,9 +2201,16 @@ export function openCommunicationStore({
   }
 
   function queryUserApprovals(input, grants) {
+    if (input?.layer === 'workspace') {
+      if (input.project != null) fail('invalid-approval-scope', 400)
+      if (grants?.workspace !== true) fail('approval-not-found', 404)
+      const projects = Array.isArray(grants.manageProjects) ? grants.manageProjects : []
+      return { ...queryApprovals(input, projects, snapshot(), true), scope: { layer: 'workspace' } }
+    }
+    if (input?.layer != null && input.layer !== 'project') fail('invalid-approval-scope', 400)
     const project = requireText(input?.project, 'project', 200)
     approvalUserScope(project, grants)
-    return queryApprovals(input, project, snapshot())
+    return { ...queryApprovals(input, [project], snapshot(), true), project, scope: { layer: 'project', project } }
   }
 
   function getUserApproval(input, grants) {
@@ -2171,7 +2218,7 @@ export function openCommunicationStore({
     approvalUserScope(row.project, grants)
     const audit = all('SELECT action, actor_session, at FROM request_audit WHERE request_id=? ORDER BY id', row.id)
       .map((entry) => ({ action: entry.action, actorId: entry.actor_session, at: iso(entry.at) }))
-    return { ok: true, approval: approvalItem(row, snapshot(), now()), audit }
+    return { ok: true, approval: projectApprovalView(row, snapshot(), now()), audit }
   }
 
   function decideApproval(actor, input) {
@@ -3531,6 +3578,9 @@ export function openCommunicationStore({
     list: (actor, input) => transaction(() => list(actor, input)),
     getTopologySettings: (input, grants) => transaction(() => topologySettings.settings(input, grants), { write: false }),
     setTopologySettings: (input, grants) => transaction(() => topologySettings.settings(input, grants, true)),
+    resolveApprovalSettings: (actor) => transaction(() => resolveApprovalSettings(actor), { write: false }),
+    getApprovalSettings: (input, grants) => transaction(() => approvalSettings.access(input, grants), { write: false }),
+    setApprovalSettings: (input, grants) => transaction(() => approvalSettings.access(input, grants, true)),
     getSendConfirmationSettings: (input, grants) => transaction(() => sendConfirmationSettings(input, grants)),
     setSendConfirmationSettings: (input, grants) => transaction(() => sendConfirmationSettings(input, grants, true)),
     listSendDrafts: sendConfirmation.list,

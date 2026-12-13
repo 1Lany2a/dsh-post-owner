@@ -163,10 +163,11 @@ async function exerciseDesktopUserRoutes(messageId, revision, event) {
   assert.equal(config.topology, 'hybrid', 'startup without an override defaults to hybrid')
   assert.throws(() => registerCommunicationUserRoutes(ctx, raw, { env: { ADAPTER_TEST: token, OWNER_TEST: token } }), /不能复用/)
   const dispose = registerCommunicationUserRoutes(ctx, raw, { env: { ADAPTER_TEST: token, OWNER_TEST: gatewayToken } })
+  let routePeer
   const desktop = createServer((req, res) => {
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname
     const match = routes.get(pathname) ?? [...routes.values()].find((route) => route.kind === 'prefix' && pathname.startsWith(`${route.path}/`))
-    if (match) void match.handler(req, res)
+    if (match) void match.handler(req, res, routePeer)
     else res.writeHead(404).end()
   })
   await new Promise((resolve, reject) => desktop.once('error', reject).listen(0, '127.0.0.1', resolve))
@@ -186,6 +187,13 @@ async function exerciseDesktopUserRoutes(messageId, revision, event) {
   try {
     assert.equal((await fetch(`${route}?layer=project&project=alpha`, { headers: { authorization: `Bearer ${gatewayToken}` } })).status, 401)
     assert.equal((await fetch(`${route}/${messageId}`, { headers: { authorization: `Bearer ${viewerCredential}` } })).status, 403)
+    routePeer = { principal: { kind: 'owner' } }
+    const desktopListing = await fetch(`${route}?layer=project&project=alpha`)
+    assert.equal(desktopListing.status, 200)
+    assert.ok((await desktopListing.json()).messages.some((item) => item.messageId === messageId))
+    routePeer = { principal: { kind: 'viewer' } }
+    assert.equal((await fetch(`${route}?layer=project&project=alpha`, { headers: ownerHeaders })).status, 403)
+    routePeer = undefined
     const listing = await fetch(`${route}?layer=project&project=alpha`, { headers: ownerHeaders })
     assert.equal(listing.status, 200)
     assert.ok((await listing.json()).messages.some((item) => item.messageId === messageId))

@@ -17,6 +17,52 @@ html[data-theme="dark"] {
 .communication-header { flex-wrap: wrap; }
 .communication-counts, .communication-header-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .communication-header-tools { flex: 0 1 auto; margin-inline-start: auto; }
+.communication-approval-open { margin: 0; }
+.communication-approval-count {
+  display: inline-block;
+  margin-inline-start: 0.35em;
+  font-variant-numeric: tabular-nums;
+}
+.communication-approval-count[hidden] { display: none; }
+.communication-approval-open[data-attention] {
+  border-color: var(--receipt-wait);
+  box-shadow: inset 0 0 0 1px var(--receipt-wait);
+}
+.communication-visually-hidden {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.communication-approval-body { display: grid; align-content: start; gap: 8px; }
+.communication-approval-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 2px; }
+.communication-approval-toolbar-title { font-size: 11.5px; font-weight: 600; color: var(--dim); }
+.communication-approval-filter {
+  display: flex; align-items: center; gap: 6px; margin-inline-start: auto; font-size: 11px; color: var(--dim);
+}
+.communication-approval-cards { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.communication-approval-card { padding: 8px 10px; min-height: 0; }
+.communication-approval-card:hover { border-color: var(--line2); }
+.communication-approval-card[data-unconfirmed]:hover { border-color: var(--receipt-wait); }
+.communication-approval-well { padding: 7px; }
+.communication-approval-card .communication-message-open { --preview-lines: 2; gap: 4px; }
+.communication-approval-head { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.communication-approval-head .communication-identity { flex: 0 1 auto; }
+.communication-approval-kind {
+  flex: none; color: var(--dim); font-size: 10px; line-height: 1.2; padding: 1px 5px;
+  border: 1px solid var(--hair2); border-radius: 4px;
+}
+.communication-approval-card time { color: var(--dim2); font-size: 10px; align-self: center; }
+.communication-approval-identity { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.communication-approval-form { display: grid; gap: 8px; }
+#communication-approval-detail-content { display: grid; gap: 8px; }
+#communication-approval-detail-content .pd-rows {
+  margin-top: 0; padding: 8px; border: 1px solid var(--slot-line); border-radius: var(--r-well);
+  background: var(--well);
+}
+.communication-detail-text {
+  margin: 0; padding: 8px 10px; border: 1px solid var(--slot-line); border-radius: var(--r-well);
+  background: var(--well); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.communication-approval-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 2px; }
+.communication-approval-dialog :is(button, select, textarea):focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .communication-scope-button { display: inline-flex; gap: 5px; align-items: center; min-inline-size: 0; max-inline-size: 12rem; }
 .communication-scope-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .communication-scope-button svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; }
@@ -99,6 +145,12 @@ html[data-theme="dark"] {
   height: var(--communication-height, clamp(154px, 24vh, 196px));
   min-width: 0; padding: 2px 10px 9px; box-sizing: border-box;
 }
+@media (min-width: 641px) and (max-height: 410px) {
+  .communication-lanes {
+    height: min(var(--communication-height, 142px), 38dvh);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+}
 .communication-lane {
   display: flex; flex-direction: column; gap: 3px;
   min-width: 0; min-height: 0; padding: 4px 6px 5px;
@@ -108,12 +160,23 @@ html[data-theme="dark"] {
 .communication-lane-scope { color: var(--dim); font-weight: 400; font-size: 11px; }
 .communication-lane-scope::before { content: " · "; }
 .communication-lane-scope:empty { display: none; }
-.communication-lane-well, .communication-history-area {
+.communication-lane-well {
   position: relative;
   flex: 1;
   min-height: 0;
   padding: 0;
   overflow: hidden;
+}
+/* 历史承载槽：记录放在凹槽里，而不是直接摊在模块底板上。
+   1px 内缘 + 7px 网格内边距 = 卡片到槽沿统一 8px。 */
+.communication-history-area {
+  position: relative; flex: 1; min-height: 0; padding: 1px; overflow: hidden;
+  border: 1px solid var(--hair2); border-radius: calc(var(--r-well) + 3px);
+  background: var(--well); box-shadow: var(--slot-inset-deep, inset 0 1px 2px rgba(0, 0, 0, .10));
+}
+.communication-history-area > .communication-well-status {
+  position: absolute; inset: 0; display: block;
+  padding: 12px 12px 0; text-align: start; color: var(--dim2); font-size: 11.5px;
 }
 .communication-lane-well { container: communication-flow / inline-size; }
 .communication-history-area { container: communication-history-cards / inline-size; }
@@ -220,35 +283,212 @@ html[data-theme="dark"] {
 .communication-dialog-head { align-items: center; gap: 8px; padding: 10px 12px; }
 .communication-dialog h2 { font-size: 14px; }
 .communication-dialog h3 { font-size: 12px; }
-#communication-history { height: min(760px, calc(100% - 24px)); background: var(--c-card); }
+:is(.communication-dialog, #post-details) { --communication-select-width: 9rem; }
+:is(.communication-dialog, #post-details) select {
+  box-sizing: border-box; inline-size: var(--communication-select-width); max-inline-size: 100%; min-inline-size: 0;
+  text-overflow: ellipsis;
+}
+#communication-history { height: min(780px, calc(100% - 24px)); background: var(--c-card); }
+#communication-history > .post-details-head { align-items: center; }
+/* 2026-12-12：弹窗内滚动区不画原生滚动条（滚动照常），与岗位详情正文保持一致。
+   二级菜单里"消息历史/事件历史"自己的细条（.communication-history-scroll）不受影响。 */
+.communication-history-layout,
+.communication-detail-body,
+.communication-approval-body,
+.communication-scope-menu {
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.communication-history-layout::-webkit-scrollbar,
+.communication-detail-body::-webkit-scrollbar,
+.communication-approval-body::-webkit-scrollbar,
+.communication-scope-menu::-webkit-scrollbar {
+  width: 0; height: 0; display: none;
+}
+.communication-history-heading-actions { display: flex; align-items: center; gap: 13px; }
+.communication-history-heading-actions > form { display: flex; align-items: center; }
+.communication-history-heading-actions .post-details-close { margin: 0; }
 .communication-history-layout {
-  flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 16px;
-  display: grid; grid-template-rows: auto repeat(2, minmax(132px, 1fr)); gap: 10px;
+  flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; padding: 12px 16px 16px;
+  display: grid; grid-template-rows: max-content repeat(2, minmax(min-content, 1fr)); gap: 12px;
+  container: communication-history / inline-size;
   overscroll-behavior: contain;
 }
 .communication-settings, .communication-history-main, .communication-history-events {
-  display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; margin: 0;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0;
 }
-.communication-settings > h3 { margin-bottom: 3px; }
+.communication-history-main, .communication-history-events { min-height: 124px; background: var(--c-card); }
+.communication-history-layout > :is(.communication-history-main, .communication-history-events) { padding: 10px; }
+.communication-history-layout .communication-history-area { min-block-size: 92px; }
+/* 2026-12-12：通信设置是一体化折叠标题栏，不是"空白区上放一行字"。
+   展开后两块分组按内容高度顶部对齐（align-items:start），不再被拉成等高空框。 */
+details.communication-settings {
+  display: block; margin: 0; padding: 0; overflow: clip;
+  background: var(--c-card); border: 1px solid var(--hair2); border-radius: var(--r-well);
+}
+details.communication-settings > summary {
+  display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 12px;
+  list-style: none; cursor: pointer; font-size: 12.5px; color: var(--fg);
+}
+details.communication-settings > summary::-webkit-details-marker { display: none; }
+details.communication-settings > summary::before {
+  content: ''; flex: none; inline-size: 5px; block-size: 5px; margin-inline: 2px 3px;
+  border: solid var(--dim); border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg) translateY(1px); transition: transform 160ms ease;
+}
+details.communication-settings[open] > summary::before { transform: rotate(135deg) translateY(-1px); }
+details.communication-settings > summary > strong { font-weight: 600; }
+details.communication-settings > summary > small {
+  margin-inline-start: auto; min-width: 0; color: var(--dim); font-weight: 400; font-size: 11.5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+details.communication-settings[open] > summary { border-bottom: 1px solid var(--hair2); }
+.communication-settings-groups {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+  gap: 10px; padding: 10px 12px 12px;
+}
+.communication-settings-group {
+  display: grid; align-content: start; gap: 4px; padding: 8px 10px 9px; min-width: 0;
+  border: 1px solid var(--slot-line); border-radius: var(--r-well); background: var(--well);
+}
+@container communication-history (width < 610px) {
+  .communication-settings-groups { grid-template-columns: minmax(0, 1fr); }
+}
+@container communication-history (width < 385px) {
+  details.communication-settings > summary > small { margin-inline-start: 6px; }
+}
+.communication-settings-group > h3,
+#communication-history .communication-board-head { display: flex; align-items: center; gap: 8px; }
+.communication-settings-group > h3::after,
+#communication-history .communication-board-head::after {
+  content: ''; flex: 1; border-bottom: 1px solid var(--hair2);
+}
+#communication-history .communication-board-head::after { order: 1; }
+#communication-history .communication-history-tools { order: 2; }
+.communication-settings-group[hidden] { display: none; }
+.communication-settings-group > h3 { margin: 0 0 2px; font-size: 11.5px; font-weight: 600; color: var(--dim); }
+.communication-setting-line > div { display: grid; gap: 1px; min-width: 0; }
+.communication-setting-line label { flex: none; }
+.communication-settings-links { min-width: 0; }
+.communication-settings-fold > summary > small { margin-inline-start: 8px; color: var(--dim); font-weight: 400; }
+.communication-approval-settings-fold { padding: 0; border: 1px solid var(--hair2); border-radius: var(--r-well); }
+#post-details [data-post-hooks] {
+  padding-inline: 0; border: 0; border-top: 1px solid var(--hair2); border-radius: 0; background: transparent;
+}
+/* 岗位详情的事件推送：只读，按「推送到 / 接收自」两组排列，不给下拉和按钮。 */
+.post-push-list { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; }
+.post-push-group > h5 {
+  margin: 0; font-size: 11px; font-weight: 600; color: var(--dim2); letter-spacing: .02em;
+}
+.post-push-group > ul { display: grid; gap: 2px; list-style: none; margin: 3px 0 0; padding: 0; }
+.post-push-group li {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  font-size: 11.5px; padding: 2px 0;
+}
+.post-push-endpoint { min-width: 0; overflow-wrap: anywhere; }
+.post-push-types { flex: none; color: var(--dim); font-size: 10.5px; text-align: end; }
+.post-push-group > .pd-note { margin: 2px 0 0; }
 .communication-setting-line {
-  display: flex; align-items: center; justify-content: space-between;
-  min-height: 30px; gap: 12px; font-size: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--communication-select-width);
+  align-items: center; gap: 10px; padding: 5px 0; font-size: 12px;
 }
-.communication-setting-line + .communication-setting-line { border-top: 1px solid var(--hair2); padding-top: 4px; }
+.communication-setting-line + .communication-setting-line {
+  border-top: 1px solid var(--hair2); margin-top: 1px; padding-top: 6px;
+}
 .communication-setting-line :is(output, .communication-setting-value) { color: var(--dim); }
-.communication-setting-line .communication-status { font-size: 10px; margin-top: 2px; }
-.communication-setting-line select { flex: none; }
-.communication-project-control { padding-block: 6px; border-top: 1px solid var(--hair2); }
-.communication-project-control > summary { cursor: pointer; font-size: 12px; }
+.communication-setting-line .communication-status {
+  font-size: 10.5px; line-height: 1.35; margin: 1px 0 0; color: var(--dim2);
+}
+.communication-setting-line select { justify-self: end; }
+@container communication-history (width < 335px) {
+  .communication-setting-line { grid-template-columns: minmax(0, 1fr); }
+  .communication-setting-line select { justify-self: start; }
+}
+/* 直连授权是左侧分组的次级折叠操作区：默认收起，标题行给出现有关系数量。 */
+.communication-project-control { margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--hair2); }
+.communication-project-control > summary {
+  display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer;
+  font-size: 11.5px; color: var(--dim); min-height: 18px;
+}
+.communication-project-control > summary::-webkit-details-marker { display: none; }
+.communication-project-control > summary::before {
+  content: ''; flex: none; inline-size: 4px; block-size: 4px; margin-inline: 1px 2px;
+  border: solid var(--dim2); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg) translateY(1px);
+  transition: transform 160ms ease;
+}
+.communication-project-control[open] > summary::before { transform: rotate(135deg) translateY(-1px); }
+.communication-project-control > summary > small {
+  margin-inline-start: auto; color: var(--dim2); font-size: 10.5px; font-variant-numeric: tabular-nums;
+}
 .communication-project-control > .communication-status { margin-top: 5px; }
-.communication-project-list { display: grid; gap: 5px; max-height: 145px; overflow: auto; list-style: none; margin: 6px 0 0; padding: 0; }
+.communication-project-list { display: grid; gap: 4px; list-style: none; margin: 6px 0 0; padding: 0; }
 .communication-project-list:empty { display: none; }
-.communication-project-list > li { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.communication-project-list > li {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  overflow-wrap: anywhere; font-size: 11.5px; padding: 3px 0;
+}
 .communication-project-list .blk-all { flex: none; margin: 0; }
-.communication-project-control select { max-width: 10rem; }
-.communication-request-question { display: grid; gap: 6px; margin: 8px 0; min-width: 0; overflow-wrap: anywhere; }
-.communication-request-question label { display: flex; align-items: baseline; gap: 5px; }
-.communication-request-question textarea { width: 100%; }
+.communication-link-form {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; font-size: 11.5px;
+}
+.communication-link-form label {
+  display: flex; align-items: center; gap: 4px; flex: 1 1 45%; min-inline-size: 0;
+}
+/* 这两处是"同排操作关系"，控件宽度按内容走；用 id 前缀压过弹窗统一宽度规则。 */
+#communication-history .communication-link-form select,
+#communication-history .communication-push-form select { inline-size: auto; min-inline-size: 0; max-inline-size: 100%; }
+#communication-history .communication-link-form label { white-space: nowrap; }
+.communication-link-form button { flex: none; margin-inline-start: auto; }
+
+/* 事件推送关系（2026-12-12 从岗位详情迁入二级菜单）：本项目事件 → 目标岗位，单向。
+   关系行保持紧凑：第一行方向与目标，第二行事件类型；移除按钮固定在行尾。 */
+.communication-push-block {
+  display: grid; gap: 2px; margin-top: 2px; padding-top: 7px; border-top: 1px solid var(--hair2);
+}
+.communication-push-block[hidden] { display: none; }
+.communication-push-head {
+  display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--dim2);
+}
+.communication-push-head > b { font-weight: 600; color: var(--dim); font-size: 11.5px; }
+.communication-push-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.communication-push-list {
+  display: grid; gap: 0; list-style: none; margin: 2px 0 0; padding: 0;
+  max-block-size: 168px; overflow: auto; scrollbar-width: none; -ms-overflow-style: none;
+}
+.communication-push-list::-webkit-scrollbar { width: 0; height: 0; display: none; }
+.communication-push-list:empty { display: none; }
+.communication-push-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "route action" "types types";
+  gap: 1px 8px; align-items: center; padding: 4px 0; font-size: 11.5px;
+}
+.communication-push-row + .communication-push-row { border-top: 1px solid var(--hair2); }
+.communication-push-route { grid-area: route; display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.communication-push-source { color: var(--dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.communication-push-arrow { color: var(--dim2); flex: none; }
+.communication-push-target { flex: none; max-inline-size: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.communication-push-types { grid-area: types; color: var(--dim2); font-size: 10.5px; overflow-wrap: anywhere; }
+.communication-push-row .blk-all { grid-area: action; margin: 0; }
+.communication-push-form { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.communication-push-form[hidden] { display: none; }
+.communication-push-form .communication-push-source { font-size: 11px; white-space: nowrap; }
+.communication-push-form button { flex: none; }
+
+.communication-question { display: grid; gap: 5px; padding: 2px 0 6px; }
+.communication-question + .communication-question { border-top: 1px solid var(--hair2); padding-top: 8px; }
+.communication-question-title { margin: 0; font-size: 12.5px; font-weight: 600; }
+.communication-question-text { margin: 0; font-size: 11.5px; color: var(--dim); }
+.communication-question label {
+  display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px; min-width: 0; font-size: 12px;
+  border: 1px solid var(--slot-line); border-radius: var(--r-well); background: var(--slot); cursor: pointer;
+}
+.communication-question label:has(input:checked) { border-color: var(--accent-line); }
+.communication-question label:has(input:disabled) { cursor: default; }
+.communication-question label.is-answered { border-color: var(--accent-line); background: var(--slot-main); }
+.communication-question :is(input[type=checkbox], input[type=radio]) { margin: 2px 0 0; flex: none; accent-color: var(--event-push); }
+.communication-question-option-text { display: grid; gap: 1px; }
+.communication-question-option-text small { color: var(--dim); }
+.communication-question textarea { width: 100%; }
+.communication-question-answer { margin: 0; font-size: 11.5px; color: var(--fg); }
 .communication-setting-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding-block: 6px;
@@ -258,10 +498,14 @@ html[data-theme="dark"] {
 .communication-setting-row select { flex: none; }
 .communication-board-head, .communication-history-tools { display: flex; align-items: center; gap: 5px; }
 .communication-board-head { justify-content: space-between; gap: 8px; padding-inline: 2px; }
+.communication-board-count {
+  color: var(--dim2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.communication-board-count:empty { display: none; }
 .communication-history-tools { flex: none; }
 .communication-history-tools [data-new-messages] { color: var(--receipt-wait); border-color: var(--receipt-wait); }
 .communication-filters { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 5px 6px; }
-.communication-filters label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.communication-filters label { display: inline-flex; align-items: center; flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; gap: 4px; font-size: 11px; }
 .communication-filters input:not([type="checkbox"]) { width: 9em; }
 .communication-filters button { margin-inline-start: auto; }
 
@@ -310,22 +554,78 @@ html[data-theme="dark"] {
   .communication-history-grid { --history-columns: 1; }
 }
 
-.communication-detail { width: min(640px, calc(100% - 24px)); }
+.communication-detail { width: min(660px, calc(100% - 24px)); }
+.communication-detail-heading { display: grid; gap: 2px; min-width: 0; }
+.communication-detail-meta {
+  margin: 0; font-family: var(--mono); font-size: 10px; color: var(--dim2);
+  overflow-wrap: anywhere; user-select: all;
+}
+.communication-detail-meta:empty, .communication-detail-meta[hidden] { display: none; }
 .communication-detail-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 12px 12px; overscroll-behavior: contain; }
 .communication-detail-body > .communication-status:not(:empty) { margin: 8px 0; }
 .communication-detail-body .post-detail-section { margin-top: 8px; }
 .communication-detail-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.communication-detail-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
-.communication-detail-party, .communication-body-text { padding: 7px 8px; overflow-wrap: anywhere; }
+/* 收发关系：两侧实体卡 + 中列（接收状态 / 箭头 / 实际投递方式），不占满整行也不失重。 */
+.communication-detail-route {
+  display: grid; grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  align-items: center; gap: 10px;
+}
+.communication-detail-party {
+  display: grid; gap: 2px; padding: 7px 9px; min-width: 0;
+  background: var(--slot); border: 1px solid var(--slot-line); border-top-color: var(--slot-lip);
+  border-radius: calc(var(--r-well) + 1px); box-shadow: var(--shadow-slot);
+}
 .communication-detail-party b, .communication-detail-party small { display: block; }
-.communication-detail-party small { color: var(--dim); }
+.communication-detail-party small { color: var(--dim); font-size: 10.5px; }
+.communication-detail-party b { font-size: 12.5px; overflow-wrap: anywhere; }
+.communication-detail-link { display: grid; justify-items: center; gap: 3px; min-width: 0; padding-inline: 2px; }
+.communication-detail-receipt { font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+.communication-detail-receipt.is-waiting { color: var(--receipt-wait); }
+.communication-detail-arrow { color: var(--dim2); font-size: 13px; line-height: 1; }
+.communication-detail-method {
+  font-size: 10px; color: var(--dim2); max-inline-size: 100%; text-align: center; overflow-wrap: anywhere;
+}
+.communication-meters {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 8px 0 0; padding: 0;
+  font-size: 11px; color: var(--dim);
+}
+.communication-meters li { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.communication-meters li > b { font-weight: 500; color: var(--fg); overflow-wrap: anywhere; }
+.communication-tag-row { margin: 6px 0 0; }
+.communication-body-reading {
+  margin: 5px 0 0; padding: 2px 2px 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 12.5px; line-height: 1.75; color: var(--fg); min-height: 1.75em;
+}
+.communication-timeline { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 0; font-size: 11.5px; }
+.communication-timeline li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline;
+  gap: 10px; padding: 4px 0; overflow-wrap: anywhere;
+}
+.communication-timeline li + li { border-top: 1px solid var(--hair2); }
+.communication-timeline time { color: var(--dim2); font-size: 10.5px; white-space: nowrap; }
+.communication-timeline-proof { color: var(--dim); font-size: 10.5px; text-align: end; }
+.communication-event-identity { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.communication-event-source { font-size: 13px; }
+.communication-event-kind { color: var(--dim); font-size: 11px; }
+.communication-event-items { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 0; }
+.communication-event-items li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px;
+  align-items: baseline; padding: 4px 0; overflow-wrap: anywhere;
+}
+.communication-event-items li + li { border-top: 1px solid var(--hair2); }
+.communication-event-target { font-size: 11.5px; min-width: 0; }
+.communication-event-delivery { color: var(--dim); font-size: 10.5px; text-align: end; }
+.communication-event-items .communication-detail-id { grid-column: 1 / -1; font-size: 9.5px; color: var(--dim2); }
+.communication-detail-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; border-top: 1px solid var(--hair2);
+}
+.communication-detail-secondary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.communication-detail-footer button { margin: 0; }
+.communication-primary { margin-inline-start: auto; }
+.communication-body-text { white-space: pre-wrap; margin-top: 5px; min-height: 42px; }
 .communication-detail-id { font-family: var(--mono); font-size: 10.5px; color: var(--dim); overflow-wrap: anywhere; }
 .communication-unconfirmed { color: var(--receipt-wait); }
-.communication-body-text { white-space: pre-wrap; margin-top: 5px; min-height: 42px; }
-.communication-event-items, .communication-timeline { font-size: 11.5px; margin: 5px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
-.communication-event-items li, .communication-timeline li { margin-bottom: 4px; }
 .communication-draft-edit { display: grid; gap: 8px; margin-top: 5px; }
 .communication-draft-edit textarea { width: 100%; min-height: 110px; resize: vertical; }
 .communication-draft-edit > div { display: flex; justify-content: flex-end; gap: 6px; }
-.communication-detail footer { display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--hair2); gap: 6px; }
-.communication-detail footer button, .communication-draft-edit button { margin: 0; }
