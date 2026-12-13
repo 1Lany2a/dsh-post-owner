@@ -6,6 +6,10 @@
 
 [中文](#zh) · [English](#en) · [使用指南 / User guide](docs/USER-GUIDE.md) · [开发指南 / Developer guide](docs/DEVELOPER-GUIDE.md)
 
+[![DSH 岗位体系动态预览 · DSH Post Owner in action](docs/img/overview.gif)](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)
+
+**[下载完整演示视频 · Download the full demo](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)** · English · 1:08 · MP4 · 1080p60 · 175 MB
+
 <a id="zh"></a>
 
 ## 中文
@@ -98,7 +102,7 @@ With the plugin installed, run `/status` and `/context` in a DSH session. Both c
 The screenshots show an isolated demo of the **1.1.1 desktop UI**. This revision supports DSH 0.2 and 0.3.0-rc.1. Fully quit DSH Desktop before installing the local archive. Reopen the overview and check that both feeds load. See [deployment and rollback](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md).
 
 ```powershell
-dsh plugin --profile desktop add ./dsh-post-owner-1.1.1.tgz
+dsh plugin --profile desktop add dsh-post-owner@1.1.1
 ```
 
 ## 开发与资料 · Development and documentation

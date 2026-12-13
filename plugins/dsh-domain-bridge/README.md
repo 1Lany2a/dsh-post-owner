@@ -4,6 +4,10 @@
 
 本插件提供岗位治理、桌面工作台和独立通信服务。宿主命令、工具与本机 CLI 共用岗位账本。消息、事件、投递回执及审批记录由通信内核保存。 [桌面部署手册](lib/communication/DESKTOP-DEPLOY.md)
 
+[![DSH 岗位体系动态预览 · DSH Post Owner in action](https://raw.githubusercontent.com/1Lany2a/dsh-post-owner/v1.1.1/docs/img/overview.gif)](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)
+
+**[下载完整演示视频 · Download the full demo](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)** · English · 1:08 · MP4 · 1080p60 · 175 MB
+
 ## 这是什么
 
 - **五条原语**：`post`（开岗）/ `claim`（认领）/ `handoff`（交接）/ `release`（退出任职）/ `terminate`（终结）。语义只有一份实现：`lib/core/primitives.js`。
@@ -47,14 +51,14 @@
 
 ## 安装
 
-发布包是一个 tarball（`dsh-post-owner-<version>.tgz`）。两种装法，装进去的是同一份代码：
+安装前请完全退出 DSH 桌面端。以下命令使用桌面配置，其他配置请替换 `desktop`。
 
 ```bash
-# ① 发布包（验收/生产用这一条）
-dsh plugin --profile <profile> add <path-to>/dsh-post-owner-1.1.1.tgz
+# Install from npm
+dsh plugin --profile desktop add dsh-post-owner@1.1.1
 
-# ② 仓库目录（只给开发调试：会链接整个目录，含 test/ 与 scripts/）
-dsh plugin --profile <profile> add link:<package-dir>
+# Or install the downloaded release archive
+dsh plugin --profile desktop add ./dsh-post-owner-1.1.1.tgz
 ```
 
 dsh 会应用包内的 `cordis.patch.yml`（入口 `lib/bridge.js`）。装完**重启 dsh**（或重开窗口）生效；验收时先看两件事：
