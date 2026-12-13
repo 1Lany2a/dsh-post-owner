@@ -4,6 +4,15 @@
 
 本插件提供岗位治理、桌面工作台和独立通信服务。宿主命令、工具与本机 CLI 共用岗位账本。消息、事件、投递回执及审批记录由通信内核保存。 [桌面部署手册](lib/communication/DESKTOP-DEPLOY.md)
 
+| npm | 包名 / Package | 用途 / Usage |
+| --- | --- | --- |
+| **当前版本 / Latest** | [`dsh-post-owner`](https://www.npmjs.com/package/dsh-post-owner) | 新安装和升级请使用此包。Use this package for installs and upgrades. |
+| 已弃用 / Deprecated | [`dsh-domain-bridge`](https://www.npmjs.com/package/dsh-domain-bridge) | 仅保留历史版本。Historical releases only. |
+
+从旧包迁移时，请保留项目数据，先停用旧插件，再启用新插件。
+
+When migrating, keep your project data and disable the old plugin before enabling the new one.
+
 [![DSH 岗位体系动态预览 · DSH Post Owner in action](https://raw.githubusercontent.com/1Lany2a/dsh-post-owner/v1.1.1/docs/img/overview.gif)](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)
 
 **[下载完整演示视频 · Download the full demo](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)** · English · 1:08 · MP4 · 1080p60 · 175 MB

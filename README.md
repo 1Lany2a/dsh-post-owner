@@ -6,6 +6,15 @@
 
 [中文](#zh) · [English](#en) · [使用指南 / User guide](docs/USER-GUIDE.md) · [开发指南 / Developer guide](docs/DEVELOPER-GUIDE.md)
 
+| npm | 包名 / Package | 用途 / Usage |
+| --- | --- | --- |
+| **当前版本 / Latest** | [`dsh-post-owner`](https://www.npmjs.com/package/dsh-post-owner) | 新安装和升级请使用此包。Use this package for installs and upgrades. |
+| 已弃用 / Deprecated | [`dsh-domain-bridge`](https://www.npmjs.com/package/dsh-domain-bridge) | 仅保留历史版本。Historical releases only. |
+
+从旧包迁移时，请保留项目数据，先停用旧插件，再启用新插件。
+
+When migrating, keep your project data and disable the old plugin before enabling the new one.
+
 [![DSH 岗位体系动态预览 · DSH Post Owner in action](docs/img/overview.gif)](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)
 
 **[下载完整演示视频 · Download the full demo](https://github.com/1Lany2a/dsh-post-owner/releases/download/v1.1.1/dsh-post-owner-final3-en.mp4)** · English · 1:08 · MP4 · 1080p60 · 175 MB
@@ -47,6 +56,12 @@
 
 ### 上手与版本
 
+完全退出 DSH 桌面端后，运行以下命令从 npm 安装 1.1.1。
+
+```powershell
+dsh plugin --profile desktop add dsh-post-owner@1.1.1
+```
+
 已安装插件的 DSH 会话可以先运行以下只读命令。
 
 ```text
@@ -56,7 +71,7 @@
 
 尚未任职时，从空岗菜单认领，或执行 `/claim example:p7`，把示例地址换成实际空岗 ID。换任前确认工作记录已保存，再执行 `/handoff example:p7 --to <接任会话ID>`。使用 `/exit` 可以退出当前任职，保留岗位和记录。
 
-本文截图来自 **1.1.1 桌面界面的隔离演示项目**。本修订版支持 DSH 0.2 系列和 0.3.0-rc.1。桌面端请先完全退出 DSH，再安装本地包。重新打开后，进入「体系总览」核对消息与事件是否可读。详见[部署与回滚](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md)。
+本文截图来自 **1.1.1 桌面界面的隔离演示项目**。本修订版支持 DSH 0.2 系列和 0.3.0-rc.1。重新打开后，进入「体系总览」核对消息与事件是否可读。详见[部署与回滚](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md)。
 
 ---
 
@@ -99,7 +114,7 @@ Open Approvals and Questions (审批与提问) to see who requested a decision, 
 
 With the plugin installed, run `/status` and `/context` in a DSH session. Both commands are read-only. To claim a vacancy, replace `example:p7` in `/claim example:p7` with a real vacant post ID. Save your handoff notes before running `/handoff example:p7 --to <session-id>`. Use `/exit` to leave the post and retain its records.
 
-The screenshots show an isolated demo of the **1.1.1 desktop UI**. This revision supports DSH 0.2 and 0.3.0-rc.1. Fully quit DSH Desktop before installing the local archive. Reopen the overview and check that both feeds load. See [deployment and rollback](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md).
+The screenshots show an isolated demo of the **1.1.1 desktop UI**. This revision supports DSH 0.2 and 0.3.0-rc.1. Fully quit DSH Desktop before running the npm install command below. After restarting DSH, open the overview and check that both feeds load. See [deployment and rollback](plugins/dsh-domain-bridge/lib/communication/DESKTOP-DEPLOY.md).
 
 ```powershell
 dsh plugin --profile desktop add dsh-post-owner@1.1.1
